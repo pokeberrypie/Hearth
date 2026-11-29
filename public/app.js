@@ -2063,7 +2063,7 @@ function renderRoom() {
   const way = chatMeta?.turn_order ?? "";
   any.textContent = S.speaker
     ? S.cast.find((m) => m.id === S.speaker)?.name + " replies next"
-    : way === "named" ? "whoever you name replies next" : way === "list" ? "next in the list replies" : "quietest replies next";
+    : way === "named" ? "whoever you name last replies" : way === "list" ? "next in the list replies" : "quietest replies next";
   bar.appendChild(any);
 
   // Adding or dropping someone should not require hunting through the menu.

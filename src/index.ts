@@ -1107,18 +1107,28 @@ export function nextSpeaker(chat: any, wanted?: string, roll: () => number = Mat
   if (order === "named") {
     const latest = db.query("SELECT role, content, character_id FROM messages WHERE chat_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 2")
       .all(chat.id) as { role: string; content: string; character_id: string | null }[];
-    // Named, and in the scene: "I write to my brother Emeric at the Eyrie" named him, and he answered — from the
-    // Eyrie, a whole scene of reading a letter not yet sent. Someone the record has elsewhere is spoken of, not to.
-    const reachable = getSettings().story_world === "0" ? cast : (() => { const h = inScene(chat, chronicleOf(chat.id)); return cast.filter((m) => h(m.name)); })();
-    // Spoken to by name, they answer, wherever the record last had them: the record is a reply behind the story
-    // more often than the player is wrong about who is in front of her.
-    const spokenTo = latest[0]?.role === "user" ? addressed(latest[0].content, cast) : undefined;
-    if (spokenTo) return spokenTo;
-    for (const [i, msg] of latest.entries()) {
-      if (i > 0 && msg.role === "user") break;
-      const named = calledOn(msg.content, reachable.length ? reachable : cast, msg.role === "user" ? null : (msg.character_id ?? ""));
+    // Who can answer: whoever the record has in the scene, and anyone who has spoken in the last few messages — the
+    // record is often a reply behind, and someone who just spoke is plainly there. Not someone only written to:
+    // "I write to my brother Emeric at the Eyrie" named him, and he answered from the Eyrie.
+    const lately = new Set((db.query("SELECT character_id FROM messages WHERE chat_id = ? AND role = 'assistant' ORDER BY created_at DESC, rowid DESC LIMIT 8")
+      .all(chat.id) as any[]).map((r) => r.character_id).filter(Boolean));
+    const reachable = getSettings().story_world === "0" ? cast
+      : (() => { const h = inScene(chat, chronicleOf(chat.id)); return cast.filter((m) => h(m.name) || lately.has(m.id)); })();
+    const mine = latest[0]?.role === "user" ? latest[0] : null;
+    if (mine) {
+      // The last of them I name answers: the one the moment ends on — "ignored Jaime and turned to Brienne" is
+      // Brienne's. Spoken to by name, they answer wherever the record last had them.
+      const last = lastNamed(mine.content, reachable.length ? reachable : cast);
+      if (last) return last;
+      const spokenTo = addressed(mine.content, cast);
+      if (spokenTo) return spokenTo;
+    }
+    // Naming nobody, it is the reply before: whoever it speaks to, or turns to — not anyone it merely mentions.
+    // "Jaime thought of Davren's warning" is not a turn handed to Davren.
+    const reply = mine ? latest[1] : latest[0];
+    if (reply && reply.role !== "user") {
+      const named = calledOn(reply.content, reachable.length ? reachable : cast, reply.character_id ?? "");
       if (named) return named;
-      if (msg.role !== "user") break;
     }
   }
   // Nobody named: the next is someone in the scene. Left to the list or to whoever has spoken least, Tywin at his
@@ -1281,11 +1291,28 @@ api.post("/chats/:id/turns", async (c) => {
 export function calledOn(text: string, cast: any[], speaker: string | null = null): any | undefined {
   const others = cast.filter((m) => m.id !== speaker);
   const said = String(text ?? "").match(/"[^"]*"|“[^”]*”/g)?.join(" ") ?? "";
-  for (const where of speaker !== null ? [said, String(text ?? "")] : [String(text ?? "")]) {
+  // In the telling, a name that only owns something — "Davren's warning", "Arys's horse" — is not someone turned to.
+  const told = speaker !== null ? String(text ?? "").replace(/"[^"]*"|“[^”]*”/g, " ").replace(/\b([A-Z][\w-]*)['’]s\b/g, " ") : String(text ?? "");
+  for (const where of speaker !== null ? [said, told] : [told]) {
     const first = others.map((m) => ({ m, at: firstMention(where, m.name) })).filter((x) => x.at >= 0).sort((a, b) => a.at - b.at)[0];
     if (first) return first.m;
   }
   return undefined;
+}
+
+/** The last of the cast a message names, by their own name, as a whole word — the one the moment ends on. */
+export function lastNamed(text: string, cast: any[]): any | undefined {
+  const t = String(text ?? "").toLowerCase();
+  let best: { m: any; at: number } | undefined;
+  for (const m of cast) {
+    const own = ownWordOf(m.name).toLowerCase().replace(/[^a-z']/g, "");
+    if (!own) continue;
+    const re = new RegExp(`(^|[^a-z])${own}(?=[^a-z]|$)`, "g");
+    let hit: RegExpExecArray | null, at = -1;
+    while ((hit = re.exec(t))) at = hit.index + hit[1].length;
+    if (at >= 0 && (!best || at > best.at)) best = { m, at };
+  }
+  return best?.m;
 }
 
 const TITLES = new Set(["ser", "lord", "lady", "king", "queen", "prince", "princess", "maester", "septa", "septon", "bronze", "the", "old", "young", "little", "grand", "high", "sir", "dame"]);

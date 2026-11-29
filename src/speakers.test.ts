@@ -55,13 +55,16 @@ describe("who answers", () => {
     expect(next()).toBe("Davren Baratheon");
   });
 
-  test("whoever I name first answers — by their own name; naming nobody, down the list", () => {
+  test("whoever I name last answers — the one the moment ends on, by their own name; naming nobody, down the list", () => {
     seed("named");
     spoke("j");
     player("Davren, Arys — keep watch on the road.");
-    expect(next()).toBe("Davren Baratheon");
-    player("Ser Arys, walk with me. Davren can wait.");
     expect(next()).toBe("Ser Arys Oakheart");
+    player("Davren can wait. Ser Arys, walk with me.");
+    expect(next()).toBe("Ser Arys Oakheart");
+    // Last is last, even when it is only an aside: the cost of the rule, and a plain one to learn.
+    player("Ser Arys, walk with me. Davren can wait.");
+    expect(next()).toBe("Davren Baratheon");
     // A house is not a person: "the Lannisters" does not call on Jaime. And my message before it is not a reply,
     // so its naming Davren is spent: down the list, after Jaime.
     player("Davren, go.");
