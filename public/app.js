@@ -2059,9 +2059,11 @@ function renderRoom() {
 
   const any = document.createElement("span");
   any.className = "casthint";
+  // What will actually happen: the face picked, else the chat's own way of choosing.
+  const way = chatMeta?.turn_order ?? "";
   any.textContent = S.speaker
     ? S.cast.find((m) => m.id === S.speaker)?.name + " replies next"
-    : "quietest replies next";
+    : way === "named" ? "whoever you name replies next" : way === "list" ? "next in the list replies" : "quietest replies next";
   bar.appendChild(any);
 
   // Adding or dropping someone should not require hunting through the menu.
@@ -2291,6 +2293,7 @@ function wireTurns(sel) {
     }).catch(() => null);
     if (!r || r.error) return toast("That could not be saved.");
     if (chatMeta) chatMeta.turn_order = r.order;
+    renderRoom();
   };
 }
 
@@ -3746,6 +3749,9 @@ async function run(mode, content = "", forcedGuide = "") {
       fail(why);
       return;
     }
+    // A face picked in the cast bar is for this one reply: after it, whoever the chat's way says answers again.
+    // Kept, it overrode that way for every reply after — "whoever was just named" never ran once a face was tapped.
+    if (S.speaker && (mode === "reply" || mode === "silent")) { S.speaker = null; renderRoom(); }
     const reader = res.body.getReader();
     const dec = new TextDecoder();
     let buf = "";
