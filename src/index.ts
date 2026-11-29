@@ -1116,19 +1116,28 @@ export function nextSpeaker(chat: any, wanted?: string, roll: () => number = Mat
       : (() => { const h = inScene(chat, chronicleOf(chat.id)); return cast.filter((m) => h(m.name) || lately.has(m.id)); })();
     const mine = latest[0]?.role === "user" ? latest[0] : null;
     if (mine) {
-      // The last of them I name answers: the one the moment ends on — "ignored Jaime and turned to Brienne" is
-      // Brienne's. Spoken to by name, they answer wherever the record last had them.
-      const last = lastNamed(mine.content, reachable.length ? reachable : cast);
-      if (last) return last;
+      // The first of them the latest message names answers. Spoken to by name, they answer wherever the record last
+      // had them.
       const spokenTo = addressed(mine.content, cast);
       if (spokenTo) return spokenTo;
+      const first = calledOn(mine.content, reachable.length ? reachable : cast, null);
+      if (first) return first;
     }
-    // Naming nobody, it is the reply before: whoever it speaks to, or turns to — not anyone it merely mentions.
-    // "Jaime thought of Davren's warning" is not a turn handed to Davren.
     const reply = mine ? latest[1] : latest[0];
     if (reply && reply.role !== "user") {
-      const named = calledOn(reply.content, reachable.length ? reachable : cast, reply.character_id ?? "");
-      if (named) return named;
+      if (mine) {
+        // My message names nobody: I am answering whoever spoke last — "according to you something is at my door" is
+        // said to Nick, and Nick answers, not Abel because Nick's reply mentioned him, nor the next down the list.
+        // Unless that reply spoke to someone by name — "Abel, grab the crate" — and then the one asked answers.
+        const asked = addressed(reply.content, cast.filter((m) => m.id !== reply.character_id));
+        if (asked) return asked;
+        const lastOne = cast.find((m) => m.id === reply.character_id);
+        if (lastOne) return lastOne;
+      } else {
+        // Sent empty, to let the scene go on: whoever the last reply speaks to, or names, takes it up.
+        const named = calledOn(reply.content, reachable.length ? reachable : cast, reply.character_id ?? "");
+        if (named) return named;
+      }
     }
   }
   // Nobody named: the next is someone in the scene. Left to the list or to whoever has spoken least, Tywin at his
@@ -1291,29 +1300,13 @@ api.post("/chats/:id/turns", async (c) => {
 export function calledOn(text: string, cast: any[], speaker: string | null = null): any | undefined {
   const others = cast.filter((m) => m.id !== speaker);
   const said = String(text ?? "").match(/"[^"]*"|“[^”]*”/g)?.join(" ") ?? "";
-  // In the telling, a name that only owns something — "Davren's warning", "Arys's horse" — is not someone turned to.
-  const told = speaker !== null ? String(text ?? "").replace(/"[^"]*"|“[^”]*”/g, " ").replace(/\b([A-Z][\w-]*)['’]s\b/g, " ") : String(text ?? "");
-  for (const where of speaker !== null ? [said, told] : [told]) {
+  for (const where of speaker !== null ? [said, String(text ?? "")] : [String(text ?? "")]) {
     const first = others.map((m) => ({ m, at: firstMention(where, m.name) })).filter((x) => x.at >= 0).sort((a, b) => a.at - b.at)[0];
     if (first) return first.m;
   }
   return undefined;
 }
 
-/** The last of the cast a message names, by their own name, as a whole word — the one the moment ends on. */
-export function lastNamed(text: string, cast: any[]): any | undefined {
-  const t = String(text ?? "").toLowerCase();
-  let best: { m: any; at: number } | undefined;
-  for (const m of cast) {
-    const own = ownWordOf(m.name).toLowerCase().replace(/[^a-z']/g, "");
-    if (!own) continue;
-    const re = new RegExp(`(^|[^a-z])${own}(?=[^a-z]|$)`, "g");
-    let hit: RegExpExecArray | null, at = -1;
-    while ((hit = re.exec(t))) at = hit.index + hit[1].length;
-    if (at >= 0 && (!best || at > best.at)) best = { m, at };
-  }
-  return best?.m;
-}
 
 const TITLES = new Set(["ser", "lord", "lady", "king", "queen", "prince", "princess", "maester", "septa", "septon", "bronze", "the", "old", "young", "little", "grand", "high", "sir", "dame"]);
 /** The word a person is called by: the first of their name that is not a title — "Jaime" of "Ser Jaime Lannister". */

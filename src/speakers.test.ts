@@ -55,16 +55,13 @@ describe("who answers", () => {
     expect(next()).toBe("Davren Baratheon");
   });
 
-  test("whoever I name last answers — the one the moment ends on, by their own name; naming nobody, down the list", () => {
+  test("whoever I name first answers — by their own name; naming nobody, down the list", () => {
     seed("named");
     spoke("j");
     player("Davren, Arys — keep watch on the road.");
-    expect(next()).toBe("Ser Arys Oakheart");
-    player("Davren can wait. Ser Arys, walk with me.");
-    expect(next()).toBe("Ser Arys Oakheart");
-    // Last is last, even when it is only an aside: the cost of the rule, and a plain one to learn.
-    player("Ser Arys, walk with me. Davren can wait.");
     expect(next()).toBe("Davren Baratheon");
+    player("Ser Arys, walk with me. Davren can wait.");
+    expect(next()).toBe("Ser Arys Oakheart");
     // A house is not a person: "the Lannisters" does not call on Jaime. And my message before it is not a reply,
     // so its naming Davren is spent: down the list, after Jaime.
     player("Davren, go.");
@@ -104,7 +101,9 @@ describe("who answers", () => {
     db.query("UPDATE chat_members SET muted = 1 WHERE character_id = 'd'").run();
     spoke("a");
     player("Davren, say something.");
-    expect(next()).toBe("Jaime Lannister");
+    // Never Davren: naming only the muted names no one, so whoever I am answering answers.
+    expect(next()).not.toBe("Davren Baratheon");
+    expect(next()).toBe("Ser Arys Oakheart");
   });
 
   test("the way is saved, and only the ways there are", async () => {

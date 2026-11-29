@@ -1,6 +1,6 @@
 /**
- * "Whoever was just named answers", as people write: the last one named, whoever has plainly just spoken counted as
- * there, and a reply's passing mention of someone ("Davren's warning") never handing them the turn.
+ * "The first person named in the latest message answers", as people write: whoever has plainly just spoken counts as
+ * there, whatever the record says of where they were last; someone far off who is only written to does not answer.
  */
 import { expect, test } from "bun:test";
 import { db, setSettings, wipe } from "./test-support";
@@ -19,12 +19,14 @@ const player = (content: string) => db.query("INSERT INTO messages (id, chat_id,
 const where = (who: string, place: string) => db.query("INSERT INTO chronicle (id, chat_id, kind, subject, field, title, source, created_at) VALUES (?, 'ch', 'status', ?, 'location', ?, 'steward', ?)").run(`l${Math.random()}`, who, place, ++t);
 const next = () => nextSpeaker(db.query("SELECT * FROM chats WHERE id = 'ch'").get() as any)?.name;
 const cases: [string, () => void, string][] = [
-  ["narration naming two: the one she turns to", () => { spoke("j"); player("Yvenna ignored Jaime entirely and turned to Brienne, chin raised."); }, "Brienne of Tarth"],
-  ["she speaks to the last one", () => { spoke("j"); player("\"Enough of that, Jaime.\" She looked to Davren. \"Well? You were there.\""); }, "Davren Baratheon"],
+  ["narration naming two: the first named", () => { spoke("j"); player("Yvenna ignored Jaime entirely and turned to Brienne, chin raised."); }, "Jaime Lannister"],
+  ["the first she names, spoken to", () => { spoke("j"); player("\"Enough of that, Jaime.\" She looked to Davren. \"Well? You were there.\""); }, "Jaime Lannister"],
   ["the record is a reply behind: Brienne spoke a moment ago, the record still has her in the yard", () => {
     where("Yvenna Hightower", "the solar"); where("Brienne of Tarth", "the training yard"); spoke("b", "\"My lady.\""); spoke("j"); player("Yvenna glanced at Brienne.");
   }, "Brienne of Tarth"],
-  ["named in Jaime's narration only, not spoken to: down the list, not Davren", () => { spoke("j", "Jaime thought of Davren's warning and poured the wine."); player("Yvenna said nothing."); }, "Arys Oakheart"],
+  ["my message names nobody: whoever I am answering, not someone their reply mentioned", () => { spoke("j", "Jaime thought of Davren's warning and poured the wine."); player("\"According to you something is at my door, so I guess I'm running barefoot.\""); }, "Jaime Lannister"],
+  ["my message names nobody, and their reply named nobody: still them, not the next down the list", () => { spoke("a"); spoke("j", "\"Something is at your door.\""); player("\"Bad news. They're not in my bedroom.\""); }, "Jaime Lannister"],
+  ["unless their reply spoke to someone: then the one asked answers", () => { spoke("j", "\"Davren, get the crate from under the bed.\""); player("She pulled on her socks."); }, "Davren Baratheon"],
   ["a letter to someone far away does not summon him", () => { where("Yvenna Hightower", "the solar"); where("Davren Baratheon", "Storm's End"); spoke("j"); player("Yvenna wrote to Davren at Storm's End, then looked up at Arys."); }, "Arys Oakheart"],
 ];
 for (const [name, set, want] of cases) test(name, () => { seed(); set(); expect(next()).toBe(want); });
