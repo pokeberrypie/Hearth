@@ -630,7 +630,8 @@ async function paintOffstage() {
         <div class="wdwhen">${t.hidden ? "out of sight — the story does not know of it" : "a thread the story has"} · ${t.open ? "open" : "settled"}</div>
         ${t.notes.length ? `<ul>${t.notes.map((n) => `<li><span class="wdwhen">${txt(n.when)}${n.by ? ` · ${txt(n.by)}` : ""} · ${MOVE[n.move] ?? txt(n.move)}</span> ${txt(n.text)}</li>`).join("")}</ul>` : ""}</li>`).join("");
     const HOW = { saw: "saw", found: "found", told: "was told" };
-    const whispers = (l.whispers ?? []).map((k) => `<li><div><b>${txt(k.holder)}</b> ${HOW[k.source] ?? ""}${k.from ? ` by ${txt(k.from)}` : ""}: “${txt(k.version)}”</div>
+    const whispers = (l.whispers ?? []).map((k) => `<li><div><b>${txt(k.holder)}</b> ${HOW[k.source] ?? ""}${k.from ? ` by ${txt(k.from)}` : ""}: “${txt(k.version)}”
+        <button type="button" class="linkish wdnobody" data-nobody="${txt(k.holder)}" title="Not someone who can hear or tell anything">Not a person</button></div>
         <div class="wdwhen">${k.distortion ? `${k.distortion}% garbled` : "as it was"}${k.blames ? ` · blames ${txt(k.blames)}` : ""} · ${k.by.includes(k.holder) ? "it is about them" : k.spreads ? "will pass it on" : "keeps it to themselves"}</div></li>`).join("");
     const told = [...l.told.facts.map((f) => `<li>True now: ${txt(f.text)}</li>`), ...l.told.hooks.map((h) => `<li>Could be noticed: ${txt(h.text)}</li>`)].join("");
     body.innerHTML = `${off}
@@ -643,6 +644,10 @@ async function paintOffstage() {
       ${news ? `<div class="wdkicker">News on its way to you</div><ul class="wdledger">${news}</ul>` : ""}
       ${threads ? `<div class="wdkicker">Threads, behind the scenes</div><ul class="wdledger">${threads}</ul>` : ""}
       ${whispers ? `<div class="wdkicker">Who knows what</div><ul class="wdledger">${whispers}</ul>` : ""}
+      ${(l.notPeople ?? []).length ? `<div class="wdkicker">Not people</div>
+        <p class="hint">Left out of the world: they hear nothing, tell nothing, are blamed for nothing and want nothing.</p>
+        <ul class="wdledger">${l.notPeople.map((n) => `<li class="wdrow"><span>${txt(n.who)} <span class="wdwhen">· ${n.byYou ? "you set them aside" : "Hearth read them as no one"}</span></span>
+          <button type="button" class="linkish" data-someone="${txt(n.who)}">${n.byYou ? "Undo" : "They are a person"}</button></li>`).join("")}</ul>` : ""}
       <div class="wdkicker">What the story has been told</div>${told ? `<ul class="wdledger">${told}</ul>` : `<p class="hint">Nothing yet.</p>`}
       ${l.problem ? `<div class="wdhealth bad">The Offstage's last run failed, so nobody moved: <i>${txt(l.problem)}</i> If this keeps happening, try a different model under Story World settings → Living World → ⚙ The Offstage's model.</div>` : ""}
       <div class="wdkicker">What they did</div>${acts ? `<ul class="wdledger">${acts}</ul>` : `<p class="hint">Nothing yet.</p>`}`;
@@ -653,6 +658,10 @@ async function paintOffstage() {
       body: JSON.stringify({ who: sel.dataset.manner, discretion: sel.value }) }).catch(() => toast("That could not be saved."));
   }
   $("#wdReseal")?.addEventListener("click", () => { W.ledgerOpen = false; paintOffstage(); });
+  const personCall = (who, person) => api(`/chats/${S.chatId}/offstage/person`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ who, person }) })
+    .catch(() => ({ error: "That could not be saved." })).then((r) => { if (r?.error) toast(r.error); else toast(person ? `${who} is someone again.` : `${who} is left out of the world now.`); paintOffstage(); });
+  for (const b of body.querySelectorAll("[data-nobody]")) b.onclick = () => personCall(b.dataset.nobody, false);
+  for (const b of body.querySelectorAll("[data-someone]")) b.onclick = () => personCall(b.dataset.someone, true);
   const goalCall = (url, init) => api(url, init).catch(() => ({ error: "That could not be saved." })).then((r) => { if (r?.error) toast(r.error); paintOffstage(); });
   for (const b of body.querySelectorAll("[data-goaldone]")) {
     b.onclick = () => goalCall(`/chats/${S.chatId}/offstage/goal/${b.dataset.goaldone}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ status: "achieved" }) });

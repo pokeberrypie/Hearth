@@ -8673,3 +8673,6 @@ body.voice-ready:not(.guest) .voiceonly { display: block; }
   body[data-msgstyle="banner"].voice-ready:not(.guest) .platename,
   body[data-msgstyle="banner"].voice-ready:not(.guest) .meta-line { padding-right: 9.8rem; }
 }
+
+/* "Not a person", beside a rumour's holder: quiet until wanted. */
+.wdledger .wdnobody { margin-left: 0.4rem; font-size: 0.78em; opacity: 0.7; }

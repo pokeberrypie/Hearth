@@ -73,6 +73,7 @@ import { listModels } from "./models";
 import { readZip, planBackup, eachZipEntry, type Entry } from "./backup";
 import { listDir, collect, places, isWanted } from "./localfs";
 import { audioKind, playlistOf, rangeOf, titleOf } from "./music";
+import { A_PERSON, NOT_A_PERSON, nonPeople } from "./persons";
 import { normaliseBook, normaliseEntry, activate, place, stampEntries, recencyOf, type LoreEntry } from "./lore";
 import {
   PRESET_FIELDS, DEFAULT_BLOCKS, fromHearth, fromSillyTavern, isHearthPreset, keptOnly, normaliseBlocks,
@@ -5089,7 +5090,7 @@ const cannotAct = (fields: Record<string, { title: string } | undefined> | undef
 /** How careful each person is, as the author last set it. */
 function discretions(entries: ChronicleEntry[]): Record<string, Discretion> {
   const out: Record<string, Discretion> = {};
-  for (const e of liveEntries(entries)) if (e.kind === "trait" && e.subject) out[e.subject] = discretionOf(e.title);
+  for (const e of liveEntries(entries)) if (e.kind === "trait" && e.subject && e.object !== NOT_A_PERSON && e.object !== A_PERSON) out[e.subject] = discretionOf(e.title);
   return out;
 }
 
@@ -5675,11 +5676,13 @@ async function offstageTurnOf(chatId: string, o: { manual?: boolean; midday?: bo
   // finished, given up or put away does not take its person out of the world. Without them, every court
   // intrigue that ended took its schemer with it, until there was nobody left offstage to move.
   const notInWorld = outsideTheWorld(chat, s);
+  // Nor what is no one: an unborn child, a beast, a dragon's bones (src/persons.ts).
+  const nobodies = nonPeople(entries, status);
   const pastAims = agendasOf(entries.map((e) => (e.kind === "agenda" ? { ...e, undone_at: null } : e)))
     .filter((g) => g.who && g.status !== "active").sort((a, b) => (a.ended ?? a.since) - (b.ended ?? b.since));
   const lastAim = new Map(pastAims.map((g) => [g.who, g]));
   const once = [...pastAims.map((g) => g.who), ...liveEntries(entries).filter((e) => e.kind === "offstage" && e.subject).map((e) => e.subject!)];
-  const cast = [...new Set([...goals.map((g) => g.who), ...peopleOfChat(chatId), ...once])].filter((p) => p && p !== player && !dead.has(p) && !notInWorld.has(p));
+  const cast = [...new Set([...goals.map((g) => g.who), ...peopleOfChat(chatId), ...once])].filter((p) => p && p !== player && !dead.has(p) && !notInWorld.has(p) && !nobodies.has(p));
 
   // News that travels: who has died lately. A death is the world's business, not a secret of the story's.
   const news = liveEntries(entries).filter((e) => e.kind === "status" && e.field === "physical" && isDead({ physical: { title: e.title } })
@@ -5911,10 +5914,13 @@ function knowingEntry(k: Knowing, base: Record<string, unknown>, at: number) {
 }
 
 function knowingsOf(entries: ChronicleEntry[]): Knowing[] {
-  return liveEntries(entries).filter((e) => e.kind === "knows" && e.subject).map((e) => {
+  // Nothing is known by, or blamed on, what is no one: an unborn child, a dragon's bones (src/persons.ts).
+  const nobody = nonPeople(entries, statusOf(entries));
+  return liveEntries(entries).filter((e) => e.kind === "knows" && e.subject && !nobody.has(e.subject)).map((e) => {
     const d = dataOf(e);
+    const blames = String(d.blames ?? "");
     return { holder: e.subject!, version: e.title, of: String(d.of ?? ""), source: d.source === "saw" || d.source === "found" ? d.source : "told",
-      from: String(d.from ?? ""), distortion: Number(d.distortion) || 0, blames: String(d.blames ?? ""), spreads: !!d.spreads,
+      from: String(d.from ?? ""), distortion: Number(d.distortion) || 0, blames: nobody.has(blames) ? "" : blames, spreads: !!d.spreads,
       day: Number.isFinite(Number(d.day)) ? Number(d.day) : e.day ?? 0, by: Array.isArray(d.by) ? d.by.map(String) : [] };
   });
 }
@@ -6383,6 +6389,9 @@ api.get("/chats/:id/offstage", (c) => {
     })(),
     // Who knows what: every version, where it came from, and whether it is still going around.
     whispers: knowingsOf(entries).reverse().slice(0, 60),
+    // Names the world treats as no one (src/persons.ts), and whether that was the author's word or Hearth's reading.
+    notPeople: [...nonPeople(entries, statusOf(entries))].map((who) => ({ who,
+      byYou: liveEntries(entries).some((e) => e.kind === "trait" && e.subject === who && e.object === NOT_A_PERSON) })),
     // Matters moving out of sight, and what was done offstage to the ones the story has.
     threads: threadsOf(entries, { hidden: true }).filter((t) => t.hidden || t.notes.some((n) => n.private))
       .map((t) => ({ key: t.key, title: t.title, open: t.open, hidden: t.hidden, notes: t.notes.filter((n) => n.private).map((n) => ({ ...n, when: n.day === null ? "" : formatDate(cal, { day: n.day, minute: 0 }) })) })),
@@ -6404,7 +6413,8 @@ function peopleOfChat(chatId: string): string[] {
   const entries = chronicleOf(chatId);
   const named = [...Object.keys(statusOf(entries)), ...bondsOf(entries).flatMap((b) => [b.from, b.to])];
   const outside = outsideTheWorld(chat, getSettings());
-  return [...new Set([...peopleOf(chat).map((p: any) => p.name), ...named])].filter((n) => n && n !== player && !outside.has(n));
+  const nobody = nonPeople(entries, statusOf(entries));
+  return [...new Set([...peopleOf(chat).map((p: any) => p.name), ...named])].filter((n) => n && n !== player && !outside.has(n) && !nobody.has(n));
 }
 
 api.post("/chats/:id/offstage/goal", async (c) => {
@@ -6428,6 +6438,22 @@ api.post("/chats/:id/offstage/trait", async (c) => {
   copyChronicle([normaliseChronicleEntry({ id: uid(), kind: "trait", subject: who, title: discretionOf(b.discretion),
     visibility: "private", source: "user", created_at: now() })], chatId);
   return c.json({ ok: true, discretion: discretions(chronicleOf(chatId)) });
+});
+
+/**
+ * The author's word on whether a name is someone: "not a person" sets it aside — it hears nothing, tells nothing, is
+ * blamed for nothing and wants nothing — and "a person" takes that back, or overrules Hearth's own reading.
+ */
+api.post("/chats/:id/offstage/person", async (c) => {
+  const chatId = c.req.param("id");
+  if (!db.query("SELECT 1 FROM chats WHERE id = ?").get(chatId)) return c.json({ error: "No such chat." }, 404);
+  const b = await c.req.json().catch(() => ({}));
+  const who = String(b.who ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
+  if (!who) return c.json({ error: "Who?" }, 400);
+  copyChronicle([normaliseChronicleEntry({ id: uid(), kind: "trait", subject: who, object: b.person ? A_PERSON : NOT_A_PERSON, title: "",
+    visibility: "private", source: "user", created_at: now() })], chatId);
+  const entries = chronicleOf(chatId);
+  return c.json({ ok: true, notPeople: [...nonPeople(entries, statusOf(entries))] });
 });
 
 api.post("/chats/:id/offstage/goal/:goal", async (c) => {

@@ -2018,3 +2018,59 @@ describe("a story that never leaves its first day", () => {
     expect((await ledger()).waiting.watching).toBe(true);
   });
 });
+
+describe("only someone hears, tells, is blamed or acts", () => {
+  const status = (who: string, title: string) =>
+    db.query("INSERT INTO chronicle (id, chat_id, kind, subject, field, title, source, created_at) VALUES (?, 'ch', 'status', ?, 'physical', ?, 'steward', ?)").run(`st-${who}`, who, title, Date.now());
+  const knows = (holder: string, blames = "") =>
+    db.query("INSERT INTO chronicle (id, chat_id, kind, subject, title, source, visibility, created_at, data) VALUES (?, 'ch', 'knows', ?, 'A raven quill in the maester''s hearth', 'offstage', 'private', ?, ?)")
+      .run(`k-${holder}-${blames}`, holder, Date.now(), JSON.stringify({ of: "x", source: "told", from: "a stable boy", distortion: 10, blames, spreads: true, day: 0, by: ["Cersei Lannister"] }));
+
+  test("an unborn child, and a dragon's bones, are no one: no rumours held, none blamed on them", async () => {
+    seed();
+    status("Yvenna's unborn babe", "quickening");
+    status("Nagga", "a sea dragon's skeleton, ribs like a hall");
+    status("Sandor Clegane", "scarred, burned by fire");
+    knows("Yvenna's unborn babe");
+    knows("Davren Baratheon", "Yvenna's unborn babe");
+    knows("Nagga");
+    knows("Sandor Clegane");
+    const l = await ledger();
+    expect(l.whispers.map((k: any) => k.holder).sort()).toEqual(["Davren Baratheon", "Sandor Clegane"]);
+    expect(l.whispers.find((k: any) => k.holder === "Davren Baratheon").blames).toBe("");
+    expect(l.notPeople.map((n: any) => n.who).sort()).toEqual(["Nagga", "Yvenna's unborn babe"]);
+    expect(l.people).not.toContain("Nagga");
+    expect(l.people).toContain("Sandor Clegane");
+  });
+
+  test("the author's word: set aside as no one, and taken back", async () => {
+    seed();
+    knows("Nagga");                       // nothing in the record says what Nagga is
+    expect((await ledger()).whispers.map((k: any) => k.holder)).toEqual(["Nagga"]);
+    await send("/api/chats/ch/offstage/person", "POST", { who: "Nagga", person: false });
+    let l = await ledger();
+    expect(l.whispers).toEqual([]);
+    expect(l.notPeople).toEqual([{ who: "Nagga", byYou: true }]);
+    await send("/api/chats/ch/offstage/person", "POST", { who: "Nagga", person: true });
+    l = await ledger();
+    expect(l.whispers.map((k: any) => k.holder)).toEqual(["Nagga"]);
+    expect(l.notPeople).toEqual([]);
+    // And the Hound, the Young Wolf: people, whatever their names say.
+    const { namedAsThing } = await import("./persons");
+    for (const n of ["The Hound", "Robb Stark, the Young Wolf", "the Blackfish", "Grey Wind"]) expect(namedAsThing(n)).toBe(false);
+    for (const n of ["Yvenna's unborn babe", "Nagga's bones"]) expect(namedAsThing(n)).toBe(true);
+  });
+
+  test("and no one is given a turn offstage", async () => {
+    seed();
+    status("Nagga", "a sea dragon's skeleton");
+    await goal("Nagga", "be remembered");
+    await goal("Cersei Lannister", "stop the wedding");
+    await send("/api/chats/ch/offstage/run", "POST");
+    await send("/api/chats/ch/offstage/run", "POST");
+    const deciding = sent.map((b) => JSON.stringify(b.messages)).filter((m) => m.includes("You are deciding for:")).map((m) => m.match(/You are deciding for: ([^\\.]+?)[.\\\\]/)?.[1]);
+    expect(deciding.length).toBeGreaterThan(0);
+    expect(deciding.some((d) => d?.startsWith("Cersei"))).toBe(true);
+    expect(deciding.some((d) => d?.startsWith("Nagga"))).toBe(false);
+  });
+});
