@@ -2061,6 +2061,20 @@ describe("only someone hears, tells, is blamed or acts", () => {
     for (const n of ["Yvenna's unborn babe", "Nagga's bones"]) expect(namedAsThing(n)).toBe(true);
   });
 
+  test("the dead hear nothing and are blamed for nothing: on the record, or set down by the author", async () => {
+    seed();
+    status("Robert Baratheon", "dead");               // the record has it
+    knows("Robert Baratheon");
+    knows("Varys", "Robert Baratheon");
+    knows("Jon Arryn");                               // died before the story; nothing says so
+    let l = await ledger();
+    expect(l.whispers.map((k: any) => k.holder).sort()).toEqual(["Jon Arryn", "Varys"]);
+    expect(l.whispers.find((k: any) => k.holder === "Varys").blames).toBe("");
+    expect((await send("/api/chats/ch/offstage/dead", "POST", { who: "Jon Arryn" })).status).toBe(200);
+    l = await ledger();
+    expect(l.whispers.map((k: any) => k.holder)).toEqual(["Varys"]);
+  });
+
   test("and no one is given a turn offstage", async () => {
     seed();
     status("Nagga", "a sea dragon's skeleton");

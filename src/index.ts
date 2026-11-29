@@ -5889,7 +5889,7 @@ async function offstageTurnOf(chatId: string, o: { manual?: boolean; midday?: bo
       .map((e) => ({ id: e.id, text: e.title, by: Array.isArray(dataOf(e).by) ? dataOf(e).by : [], day: e.day ?? at.day }));
     const fresh = gossipDay({ level: g, distortion: Number(s.gossip_distortion) || 0, misinformation: s.gossip_misinfo !== "0",
       decayDays: Number(s.gossip_decay) > 0 ? Number(s.gossip_decay) : 10, day: at.day, knowings, traces,
-      people: peopleOfChat(chatId), player, rng: Math.random,
+      people: (() => { const dead = deadIn(entries); return peopleOfChat(chatId).filter((p) => !dead.has(p)); })(), player, rng: Math.random,
       // Along the story's own ties: how each feels about the other, and who stands together.
       closeness: (() => { const b = new Map(bondsOf(entries).map((x) => [`${x.from}\u0000${x.to}`, x.score])); return (f: string, t: string) => b.get(`${f}\u0000${t}`) ?? 50; })(),
       together: (() => { const fs = factionsOf(entries).map((f) => f.members); return (x: string, y: string) => fs.some((m) => m.includes(x) && m.includes(y)); })() });
@@ -5914,8 +5914,9 @@ function knowingEntry(k: Knowing, base: Record<string, unknown>, at: number) {
 }
 
 function knowingsOf(entries: ChronicleEntry[]): Knowing[] {
-  // Nothing is known by, or blamed on, what is no one: an unborn child, a dragon's bones (src/persons.ts).
-  const nobody = nonPeople(entries, statusOf(entries));
+  // Nothing is known by, or blamed on, what is no one — an unborn child, a dragon's bones (src/persons.ts) — or the
+  // dead: Robert hears no gossip, and did nothing last week for a rumour to lay at his door.
+  const nobody = new Set([...nonPeople(entries, statusOf(entries)), ...deadIn(entries)]);
   return liveEntries(entries).filter((e) => e.kind === "knows" && e.subject && !nobody.has(e.subject)).map((e) => {
     const d = dataOf(e);
     const blames = String(d.blames ?? "");
@@ -6454,6 +6455,23 @@ api.post("/chats/:id/offstage/person", async (c) => {
     visibility: "private", source: "user", created_at: now() })], chatId);
   const entries = chronicleOf(chatId);
   return c.json({ ok: true, notPeople: [...nonPeople(entries, statusOf(entries))] });
+});
+
+/**
+ * Someone the author knows is dead, though the record never said: died before the story began, or off the page. Set
+ * down as a death — and so out of the world, the way every death is: no goals, no turns, no rumours, no blame.
+ */
+api.post("/chats/:id/offstage/dead", async (c) => {
+  const chatId = c.req.param("id");
+  if (!db.query("SELECT 1 FROM chats WHERE id = ?").get(chatId)) return c.json({ error: "No such chat." }, 404);
+  const b = await c.req.json().catch(() => ({}));
+  const who = String(b.who ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
+  if (!who) return c.json({ error: "Who?" }, 400);
+  const at = clockOf(calendarOf(chatId), chronicleOf(chatId));
+  copyChronicle([normaliseChronicleEntry({ id: uid(), kind: "status", subject: who, field: "physical", title: "dead", source: "user",
+    evidence: "Set down by the author: dead.", day: at.day, minute: at.minute, created_at: now(), data: { death: true } })], chatId);
+  endGoalsOf(chatId, [who]);
+  return c.json({ ok: true });
 });
 
 api.post("/chats/:id/offstage/goal/:goal", async (c) => {

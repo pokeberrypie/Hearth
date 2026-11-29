@@ -631,7 +631,8 @@ async function paintOffstage() {
         ${t.notes.length ? `<ul>${t.notes.map((n) => `<li><span class="wdwhen">${txt(n.when)}${n.by ? ` · ${txt(n.by)}` : ""} · ${MOVE[n.move] ?? txt(n.move)}</span> ${txt(n.text)}</li>`).join("")}</ul>` : ""}</li>`).join("");
     const HOW = { saw: "saw", found: "found", told: "was told" };
     const whispers = (l.whispers ?? []).map((k) => `<li><div><b>${txt(k.holder)}</b> ${HOW[k.source] ?? ""}${k.from ? ` by ${txt(k.from)}` : ""}: “${txt(k.version)}”
-        <button type="button" class="linkish wdnobody" data-nobody="${txt(k.holder)}" title="Not someone who can hear or tell anything">Not a person</button></div>
+        <button type="button" class="linkish wdnobody" data-nobody="${txt(k.holder)}" title="Not someone who can hear or tell anything">Not a person</button>
+        <button type="button" class="linkish wdnobody" data-isdead="${txt(k.holder)}" title="Dead: they hear and tell nothing now">Dead</button></div>
         <div class="wdwhen">${k.distortion ? `${k.distortion}% garbled` : "as it was"}${k.blames ? ` · blames ${txt(k.blames)}` : ""} · ${k.by.includes(k.holder) ? "it is about them" : k.spreads ? "will pass it on" : "keeps it to themselves"}</div></li>`).join("");
     const told = [...l.told.facts.map((f) => `<li>True now: ${txt(f.text)}</li>`), ...l.told.hooks.map((h) => `<li>Could be noticed: ${txt(h.text)}</li>`)].join("");
     body.innerHTML = `${off}
@@ -662,6 +663,15 @@ async function paintOffstage() {
     .catch(() => ({ error: "That could not be saved." })).then((r) => { if (r?.error) toast(r.error); else toast(person ? `${who} is someone again.` : `${who} is left out of the world now.`); paintOffstage(); });
   for (const b of body.querySelectorAll("[data-nobody]")) b.onclick = () => personCall(b.dataset.nobody, false);
   for (const b of body.querySelectorAll("[data-someone]")) b.onclick = () => personCall(b.dataset.someone, true);
+  for (const b of body.querySelectorAll("[data-isdead]")) {
+    b.onclick = async () => {
+      const who = b.dataset.isdead;
+      if (!(await askDialog({ title: `${who} is dead?`, text: "Set down as a death: out of the world's rumours, goals and plans from now on. You can take it back from the Chronicle.", confirmLabel: "Dead" }))) return;
+      const r = await api(`/chats/${S.chatId}/offstage/dead`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ who }) }).catch(() => ({ error: "That could not be saved." }));
+      if (r?.error) toast(r.error); else toast(`${who} is dead, in this story.`);
+      paintOffstage();
+    };
+  }
   const goalCall = (url, init) => api(url, init).catch(() => ({ error: "That could not be saved." })).then((r) => { if (r?.error) toast(r.error); paintOffstage(); });
   for (const b of body.querySelectorAll("[data-goaldone]")) {
     b.onclick = () => goalCall(`/chats/${S.chatId}/offstage/goal/${b.dataset.goaldone}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ status: "achieved" }) });
