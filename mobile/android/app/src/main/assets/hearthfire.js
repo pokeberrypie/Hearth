@@ -65,7 +65,7 @@
 .hf-stage > * { position: absolute; }
 .hf-disc { left: 105px; top: 60px; width: 180px; height: 180px; border-radius: 50%; background: radial-gradient(circle at 50% 62%, #241309 0%, #110b08 70%); }
 .hf-iglow { left: 115px; top: 80px; width: 160px; height: 160px; border-radius: 50%; background: radial-gradient(circle at 50% 60%, rgba(231,154,58,.5) 0%, rgba(180,92,28,.16) 45%, rgba(0,0,0,0) 70%); opacity: 0; }
-.hf-icon { left: 130px; top: 76px; width: 130px; height: 144px; display: block; filter: brightness(.55) saturate(.8); }
+.hf-icon { left: 130px; top: 76px; width: 130px; height: 144px; display: block; filter: brightness(.9); }
 .hf-icon .hf-L { opacity: var(--lit, 0); }
 .hf-orbit { left: 45px; top: 0; width: 300px; height: 300px; display: block; overflow: visible; }
 .hf-words { left: 0; right: 0; top: 330px; display: flex; flex-direction: column; align-items: center; gap: 16px; transition: opacity .3s; }
@@ -226,7 +226,7 @@
       s.wisp.setAttribute("opacity", (d < 1 ? 1 : 1 - easeOut(l)).toFixed(3));
       s.core.setAttribute("opacity", (1 - l).toFixed(3));
       s.icon.style.setProperty("--lit", easeOut(l).toFixed(3));
-      s.icon.style.filter = `brightness(${(0.55 + 0.45 * easeOut(l)).toFixed(3)}) saturate(${(0.8 + 0.2 * l).toFixed(3)})`;
+      s.icon.style.filter = `brightness(${(0.9 + 0.1 * easeOut(l)).toFixed(3)})`;
       s.iglow.style.opacity = (easeOut(l) * (0.92 + 0.08 * Math.sin(now / 90))).toFixed(3);
       const o = clamp((e - OPEN_AT) / OPEN_MS, 0, 1);
       if (o > 0) {
