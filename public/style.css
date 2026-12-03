@@ -8676,3 +8676,25 @@ body.voice-ready:not(.guest) .voiceonly { display: block; }
 
 /* "Not a person", beside a rumour's holder: quiet until wanted. */
 .wdledger .wdnobody { margin-left: 0.4rem; font-size: 0.78em; opacity: 0.7; }
+
+/* ---- Hearthside: nothing runs under the face, nothing under the buttons ----------------------------------------------
+   The face floats in the corner and the words wrap round it — but a box's background and border do not wrap: the
+   "Thought for…" box and the swipe bar ran straight across the picture. As boxes of their own (flow-root) they sit
+   beside the face, and take the whole width again below it.
+   And the same fault as Banner's: the gap kept beside the name for the buttons was four buttons wide, ▶ made five.
+   A phone: the buttons on a line of their own, top right, above the name. Wider: the gap the buttons really take. */
+/* (The swipe bar is a flex row, and a flex row already keeps clear of a float: only the box needed it.) */
+body[data-msgstyle="portrait"] .think { display: flow-root; }
+body[data-msgstyle="portrait"] .think { overflow: hidden; }
+@media (max-width: 700px) {
+  body[data-msgstyle="portrait"] .platename,
+  body[data-msgstyle="portrait"] .meta-line { padding-right: 0; }
+  body[data-msgstyle="portrait"] .platename { margin-top: calc(26px + 0.45rem); }
+  body[data-msgstyle="portrait"] .tools { top: 0.5rem; right: 0.6rem; left: auto; }
+}
+@media (min-width: 701px) {
+  body[data-msgstyle="portrait"] .platename,
+  body[data-msgstyle="portrait"] .meta-line { padding-right: 7.8rem; }
+  body[data-msgstyle="portrait"].voice-ready:not(.guest) .platename,
+  body[data-msgstyle="portrait"].voice-ready:not(.guest) .meta-line { padding-right: 9.8rem; }
+}
