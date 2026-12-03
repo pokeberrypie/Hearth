@@ -10,7 +10,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { activate, normaliseBook, normaliseEntry, place, type LoreEntry } from "./lore";
+import { activate, normaliseBook, normaliseEntry, place, bornOf, looksLikeRecap, recencyOf, stampEntries, type LoreEntry } from "./lore";
 
 /** A complete entry with sane defaults, so each test only states what it means. */
 const mk = (raw: Record<string, unknown>): LoreEntry =>
@@ -189,6 +189,19 @@ describe("probability", () => {
     expect(at(40)).toHaveLength(0);   // 50 >= 40
     expect(at(0)).toHaveLength(0);
   });
+
+  test("rolled once a reply, however many passes meet its keys", () => {
+    // The sword is named in the chat and in two other entries that come in: three times its keys are met.
+    const entries = [
+      mk({ id: "sword", keys: ["Oathkeeper"], probability: 30, content: "Oathkeeper is Valyrian steel." }),
+      mk({ id: "jaime", keys: ["Jaime"], content: "Jaime carries Oathkeeper." }),
+      mk({ id: "brienne", keys: ["Brienne"], content: "Brienne was given Oathkeeper." }),
+    ];
+    let rolls = 0;
+    const out = activate(entries, said("Jaime and Brienne talk of Oathkeeper."), { roll: () => { rolls++; return 50; } });
+    expect(out.map((a) => a.entry.id).sort()).toEqual(["brienne", "jaime"]);
+    expect(rolls).toBe(1);
+  });
 });
 
 describe("scan depth", () => {
@@ -298,5 +311,71 @@ describe("placement", () => {
       ),
     );
     expect(got.afterChar).toBe("first\n\nsecond");
+  });
+});
+
+describe("when entries came in and changed", () => {
+  const e = (id: string, content: string, extra: any = {}) => normaliseEntry({ id, keys: [id], content, ...extra });
+
+  test("a new id is new now; changed words change it now; the rest keep what they had", () => {
+    const before = [e("a", "one", { added_at: 5, changed_at: 5 }), e("b", "two", { added_at: 6, changed_at: 6 })];
+    const after = stampEntries(before, [e("a", "one"), e("b", "two, changed"), e("c", "three")], 100);
+    expect(after.map((x) => [x.id, x.added_at, x.changed_at])).toEqual([["a", 5, 5], ["b", 6, 100], ["c", 100, 100]]);
+  });
+
+  test("whatever the client sent for the stamps, the stored ones stand", () => {
+    const before = [e("a", "one", { added_at: 5, changed_at: 5 })];
+    const after = stampEntries(before, [e("a", "one", { added_at: 999, changed_at: 999 })], 100);
+    expect([after[0].added_at, after[0].changed_at]).toEqual([5, 5]);
+  });
+
+  test("recency is the later of the two; an undated entry has none", () => {
+    expect(recencyOf(e("a", "x", { added_at: 5, changed_at: 9 }))).toBe(9);
+    expect(recencyOf(e("a", "x"))).toBe(0);
+  });
+});
+
+describe("when an undated entry was made, from its id", () => {
+  test("a note's id and an editor entry's id carry the time; an imported one's does not", () => {
+    const t = Date.UTC(2026, 5, 1);
+    expect(bornOf(`e${t.toString(36)}3`)).toBe(t);
+    expect(bornOf(`book:new${t}`)).toBe(t);
+    expect(bornOf("0")).toBe(0);
+    expect(bornOf("book:17")).toBe(0);
+    expect(bornOf("e1")).toBe(0);
+  });
+  test("an undated entry is as recent as its id says", () => {
+    const t = Date.UTC(2026, 5, 1);
+    expect(recencyOf(normaliseEntry({ id: `new${t}`, content: "x" }))).toBe(t);
+  });
+});
+
+describe("recaps", () => {
+  test("Hearth's carry-over summaries and entries named as a recap are recaps until marked otherwise", () => {
+    expect(normaliseEntry({ comment: "Carried on from The Road", content: "x" }).recap).toBe(true);
+    expect(normaliseEntry({ comment: "Current state — the night Nyssara arrived", content: "x" }).recap).toBe(true);
+    expect(normaliseEntry({ comment: "The story so far", content: "x" }).recap).toBe(true);
+    expect(normaliseEntry({ comment: "Anything", content: "What has happened so far in The Road:\n\n…" }).recap).toBe(true);
+    expect(normaliseEntry({ comment: "Davren Baratheon", content: "Robert's bastard." }).recap).toBe(false);
+    expect(normaliseEntry({ comment: "Recapture of Riverrun", content: "x" }).recap).toBe(false);
+  });
+  test("marking it settles it", () => {
+    expect(normaliseEntry({ comment: "Current state", content: "x", recap: false }).recap).toBe(false);
+    expect(normaliseEntry({ comment: "Davren", content: "x", recap: true }).recap).toBe(true);
+  });
+  test("looksLikeRecap reads the name, not words inside it — and a fact called a summary is a fact", () => {
+    expect(looksLikeRecap("Previously on The Hand", "")).toBe(true);
+    expect(looksLikeRecap("A recap of nothing", "")).toBe(false);
+    expect(looksLikeRecap("Summary: House Stark", "")).toBe(false);
+    expect(looksLikeRecap("Previously unknown cousin", "")).toBe(false);
+  });
+});
+
+describe("an entry new to a book", () => {
+  test("is dated when its id says it was made — copied in from another book, say — or else now", () => {
+    const made = Date.UTC(2026, 2, 1);
+    const [copied, fresh] = stampEntries([], [normaliseEntry({ id: `new${made}`, content: "x" }), normaliseEntry({ id: "7", content: "y" })], Date.UTC(2026, 5, 1));
+    expect(copied.added_at).toBe(made);
+    expect(fresh.added_at).toBe(Date.UTC(2026, 5, 1));
   });
 });

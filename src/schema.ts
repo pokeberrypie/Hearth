@@ -152,6 +152,83 @@ CREATE TABLE IF NOT EXISTS lorebook_links (
   target_id TEXT
 );
 
+-- Apocrypha: plans for a story, in chapters and scenes. Never canon — see
+-- src/apocrypha.ts. Each chat keeps its own place in one (chats.apocrypha).
+CREATE TABLE IF NOT EXISTS apocrypha (
+  id         TEXT PRIMARY KEY,
+  name       TEXT NOT NULL,
+  premise    TEXT NOT NULL DEFAULT '',
+  chapters   TEXT NOT NULL DEFAULT '[]',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+-- The chronicle: what has happened in one chat's story, appended to and never
+-- rewritten. Each entry is tied to the message it belongs to, so a branch can
+-- take exactly the history it was cut from; the tie clears, rather than the
+-- entry going, when that message is deleted. See src/chronicle.ts.
+CREATE TABLE IF NOT EXISTS chronicle (
+  id         TEXT PRIMARY KEY,
+  chat_id    TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+  message_id TEXT REFERENCES messages(id) ON DELETE SET NULL,
+  kind       TEXT NOT NULL DEFAULT 'event',
+  day        INTEGER,
+  minute     INTEGER,
+  span       INTEGER NOT NULL DEFAULT 0,
+  title      TEXT NOT NULL DEFAULT '',
+  body       TEXT NOT NULL DEFAULT '',
+  visibility TEXT NOT NULL DEFAULT 'table',
+  source     TEXT NOT NULL DEFAULT 'user',
+  evidence   TEXT NOT NULL DEFAULT '',
+  scene_id   TEXT,
+  -- For a status: whose, and which part of them (see STATUS_FIELDS).
+  subject    TEXT,
+  field      TEXT,
+  -- For a bond: towards whom. For a bond or a standing: how far it moved.
+  object     TEXT,
+  amount     INTEGER NOT NULL DEFAULT 0,
+  -- For a faction: its arms and members, as JSON.
+  data       TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  undone_at  INTEGER,
+  -- Waiting for a person to accept it: counts for nothing until then.
+  proposed   INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_chronicle_chat ON chronicle(chat_id, created_at);
+
+-- Every time the Steward was asked, and what came of it: how many findings
+-- were kept, how many were thrown out and why. Quiet on screen, but never
+-- silent - a chat whose Steward keeps failing should be findable. See
+-- src/steward.ts.
+CREATE TABLE IF NOT EXISTS steward_runs (
+  id         TEXT PRIMARY KEY,
+  chat_id    TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+  model      TEXT NOT NULL DEFAULT '',
+  kept       INTEGER NOT NULL DEFAULT 0,
+  proposed   INTEGER NOT NULL DEFAULT 0,
+  dropped    TEXT NOT NULL DEFAULT '[]',
+  problem    TEXT NOT NULL DEFAULT '',
+  answer     TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_steward_chat ON steward_runs(chat_id, created_at);
+
+-- Every time the world offstage was given its turn, and what came of it: who
+-- moved, who took up a goal, or why nothing did. Kept, not held in memory, so
+-- a world that has stood still says why even after the app was closed.
+CREATE TABLE IF NOT EXISTS offstage_runs (
+  id         TEXT PRIMARY KEY,
+  chat_id    TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+  kind       TEXT NOT NULL DEFAULT 'day',
+  note       TEXT NOT NULL DEFAULT '',
+  acted      INTEGER NOT NULL DEFAULT 0,
+  goals      INTEGER NOT NULL DEFAULT 0,
+  problem    TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_offstage_runs_chat ON offstage_runs(chat_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_npcs_chat ON npcs(chat_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_rolls_chat ON rolls(chat_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_links_book ON lorebook_links(book_id);
@@ -197,6 +274,11 @@ export const ALTER_TABLES: string[] = [
    * They come over one at a time, when asked. See worldWhere() in index.ts.
    */
   "ALTER TABLE characters ADD COLUMN world TEXT NOT NULL DEFAULT 'story'",
+  // The ElevenLabs voice a character speaks in on a call (src/voice.ts); empty for the default.
+  "ALTER TABLE characters ADD COLUMN voice TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE personas ADD COLUMN voice TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE chats ADD COLUMN music TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE chats ADD COLUMN offstage_since INTEGER NOT NULL DEFAULT 0",
   // And the same for personas: who you are at the table is not necessarily
   // who you are in your stories, and a mode that arrived already wearing one
   // of your personas has decided something personal on your behalf.
@@ -206,6 +288,15 @@ export const ALTER_TABLES: string[] = [
   // read twice every time you link one.
   "ALTER TABLE lorebooks ADD COLUMN world TEXT NOT NULL DEFAULT 'story'",
   "ALTER TABLE lorebooks ADD COLUMN deleted_at INTEGER",
+
+  /*
+   * Which preset a regex script belongs to. Null is shared: it runs whatever
+   * preset is active, which is what every script that already exists was
+   * doing, so every script that already exists stays null and nothing about
+   * how anyone's chats look changes. A preset imported from here on brings
+   * its scripts bound to it, and they rest while another preset is in use.
+   */
+  "ALTER TABLE regex_scripts ADD COLUMN preset_id TEXT",
 
   /*
    * Taking turns at a shared table.
@@ -228,6 +319,10 @@ export const ALTER_TABLES: string[] = [
     "reasoning TEXT NOT NULL DEFAULT ''",
     "tokens INTEGER NOT NULL DEFAULT 0",
     "ms INTEGER NOT NULL DEFAULT 0",
+    // How long the reply took to begin — the model reading what it was sent — and how much it read, when the
+    // server said. Apart from the writing, because on a phone they are two different slownesses.
+    "wait_ms INTEGER NOT NULL DEFAULT 0",
+    "read_tokens INTEGER NOT NULL DEFAULT 0",
   ].map((col) => `ALTER TABLE messages ADD COLUMN ${col}`),
 
   ...[
@@ -277,6 +372,26 @@ export const ALTER_TABLES: string[] = [
   // global look", which is what every chat that already exists wants.
   "ALTER TABLE chats ADD COLUMN accent TEXT NOT NULL DEFAULT ''",
   "ALTER TABLE chats ADD COLUMN ambience TEXT NOT NULL DEFAULT ''",
+  // This chat's bookmark in an apocryphon, as JSON — see src/apocrypha.ts.
+  // Kept on the chat rather than the book so one plan can run in many chats.
+  "ALTER TABLE chats ADD COLUMN apocrypha TEXT NOT NULL DEFAULT ''",
+  // The calendar this chat counts its days in, as the whole calendar's JSON —
+  // a copy, not a reference, so editing or deleting one in the library can
+  // never quietly move the dates of a story already four hundred messages in.
+  // Empty is Undated. See src/calendar.ts.
+  "ALTER TABLE chats ADD COLUMN calendar TEXT NOT NULL DEFAULT ''",
+  // created_at of the last message the Steward has read, exactly as
+  // auto_lore_at is for the note-taker. Wound back when a message it read is
+  // edited, swiped or deleted, so the new words are read in their turn.
+  "ALTER TABLE chats ADD COLUMN steward_at INTEGER NOT NULL DEFAULT 0",
+  // How hard an apocryphon's plan pulls on the story — see src/apocrypha.ts.
+  "ALTER TABLE apocrypha ADD COLUMN steering TEXT NOT NULL DEFAULT 'gentle'",
+  // The story day the Offstage last took its turn on, so it acts once a day and
+  // never per message. -1 until the Living World is first on in this chat.
+  "ALTER TABLE chats ADD COLUMN offstage_day INTEGER NOT NULL DEFAULT -1",
+  // Who answers when the player sends, in a group: "" the quietest; "list" down the cast in order; "named"
+  // whoever the player's message names first.
+  "ALTER TABLE chats ADD COLUMN turn_order TEXT NOT NULL DEFAULT ''",
 ];
 
 /** Group chats. A chat keeps its `character_id` as the one it was started
@@ -331,6 +446,15 @@ CREATE INDEX IF NOT EXISTS idx_kits_kind ON kits(kind, position, created_at);
 `;
 
 export const CREATE_SHARES = `
+CREATE TABLE IF NOT EXISTS tracks (
+  id         TEXT PRIMARY KEY,
+  title      TEXT NOT NULL,
+  file       TEXT NOT NULL,
+  type       TEXT NOT NULL DEFAULT 'audio/mpeg',
+  size       INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS shares (
   id         TEXT PRIMARY KEY,
   chat_id    TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
@@ -371,6 +495,7 @@ export const DEFAULTS: Record<string, string> = {
   model: "anthropic/claude-sonnet-4.5",
   key_openrouter: "",
   key_nanogpt: "",
+  key_elevenlabs: "",
   key_google: "",
   key_anthropic: "",
   /*
@@ -468,6 +593,81 @@ export const DEFAULTS: Record<string, string> = {
   lore_scan_depth: "4",
   /** How many messages between the notes a chat takes on itself. 0 is off. */
   auto_lore_every: "20",
+  /*
+   * The Steward: the background model that keeps Story World's records. Its
+   * own provider and model, under Connections, so it can be something cheap;
+   * empty means "the same as the story". The rest live under Behaviours: on
+   * or off, how many new messages before it reads again, and how big a jump
+   * in time it may make before asking (in days; -1 never asks, 0 always does).
+   */
+  steward_provider: "",
+  steward_model: "",
+  steward_on: "1",
+  steward_every: "4",
+  steward_ask_days: "7",
+  /*
+   * Who keeps track of how everyone is: "hearth" (the Steward, natively) or
+   * "preset" (the <status> and <tracker> blocks a preset makes the story
+   * model write). Never both — two versions of one character's condition,
+   * each handed to the model, is worse than either. Hearth by default, since
+   * most presets keep no tracker at all.
+   */
+  tracker_source: "hearth",
+  /*
+   * Arms. Whether the rule of tincture is enforced (a blazon that breaks it is
+   * corrected, not refused), and how arms are drawn: "shield", "badge", or
+   * "auto" — a badge for a story on the modern calendar, a shield otherwise.
+   */
+  heraldry_contrast: "1",
+  heraldry_style: "auto",
+  /*
+   * A call (src/voice.ts): ElevenLabs speaking and listening. The voice used when a character has none of its own,
+   * and the narrator's, when the telling is read too; what is read ("speech": what is said aloud, "all": the
+   * telling as well); how long a pause ends what you are saying; and whether speaking over a reply stops it.
+   */
+  voice_default: "",
+  voice_narrator: "",
+  voice_reads: "speech",
+  voice_tts_model: "eleven_flash_v2_5",
+  voice_stability: "",
+  voice_user: "",
+  voice_stt_model: "scribe_v3",
+  voice_pause: "1.2",
+  voice_interrupt: "0",
+  // The Apocrypha played blind: a chat shows only the scenes already reached.
+  apocrypha_blind: "0",
+  // Story World as a whole. Off, and a chat is a plain story: no Steward, no
+  // Offstage, no date read from replies, nothing of it in the prompt.
+  story_world: "1",
+  // The Living World (src/offstage.ts): off until asked for.
+  offstage_level: "balanced",
+  offstage_protection: "fair",
+  offstage_per_day: "4",
+  // How much word of what is done offstage travels to the player's character: 0, only what touches them and
+  // their people; 100, everything that works. And whether word can arrive wrong, as rumour does.
+  news_reach: "50",
+  news_wrong: "1",
+  offstage_provider: "",
+  offstage_model: "",
+  /**
+   * Whispers & Rumours (src/whispers.ts): how much people talk — off, natural,
+   * court or chaotic; how much a rumour drifts with each telling; whether it
+   * can come to blame the wrong person; and after how many days it stops
+   * going around. Natural by default: gossip exists, but a cottage romance is
+   * not a court.
+   */
+  gossip_level: "natural",
+  /** Whether a threat to the player's character waits for a yes before it comes into the story. Off: it just arrives. */
+  offstage_threat_ask: "0",
+  // Finished goals put away after a few story days: achieved ones into the chat's lorebook, the rest cleared.
+  goal_archive: "1",
+  /** Whether the model's own tracker sheets (@Status, <status>…) show in replies. Off: they are left out of what you see. */
+  show_trackers: "0",
+  /** How many of the latest messages keep their tracker sheets in what is sent to the model; 31 keeps them all. */
+  tracker_keep: "4",
+  gossip_distortion: "15",
+  gossip_misinfo: "1",
+  gossip_decay: "10",
   /** "since" the last note, or a "window" of the last `auto_lore_every`. */
   auto_lore_scope: "since",
   lore_budget: "8000",
@@ -495,4 +695,4 @@ export const DEFAULTS: Record<string, string> = {
 };
 
 export const KEY_FIELDS = ["key_openrouter", "key_nanogpt", "key_google", "key_anthropic",
-  "key_custom"];
+  "key_custom", "key_elevenlabs"];

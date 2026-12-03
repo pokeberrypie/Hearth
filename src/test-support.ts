@@ -17,6 +17,7 @@
 import { mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { forgetAll } from "./memory";
 
 export const TEST_DIR = join(tmpdir(), "hearth-test-data");
 
@@ -36,13 +37,16 @@ export function wipe() {
   for (const t of [
     // Before chats, which they hang off: relying on the cascade would make
     // this depend on a pragma rather than on what it says.
-    "npcs", "sheets",
+    "chronicle", "steward_runs", "offstage_runs", "npcs", "sheets",
     "chat_members", "messages", "chats", "characters", "personas",
     "presets", "lorebooks", "lorebook_links", "settings",
     // Extensions run code during generation, so one left behind by an earlier
     // test would quietly rewrite a later test's reply.
-    "extensions", "regex_scripts",
+    "extensions", "regex_scripts", "tracks",
   ]) {
     db.query(`DELETE FROM ${t}`).run();
   }
+  // And what the server holds in memory by chat: tests reuse chat and message ids, and a reading or a lock kept
+  // from the last one would answer for this one.
+  forgetAll();
 }

@@ -1,0 +1,45 @@
+# The Windows installer (dist/HearthSetup.exe), built where it can be: Inno Setup is Windows-only.
+#
+# Runs when asked, never on every push: start it from the Actions tab, or push a commit whose message contains
+# [installer]. It runs scripts/build-installer.ts exactly as on a Windows desktop — the desktop build (icon, version
+# and no console window, which only a Windows build can stamp), the pinned and hash-checked tunnel, and Inno Setup —
+# and keeps HearthSetup.exe, and Hearth.exe on its own, as the run's artifacts.
+name: Build Hearth Windows installer
+on:
+  workflow_dispatch:
+  push:
+    branches: ["ccr-66b4d653-xky31i"]
+permissions:
+  contents: read
+jobs:
+  installer:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[installer]')
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Inno Setup 6
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --version=6.4.3 -y --no-progress }
+          if (-not (Test-Path $iscc)) { Write-Error "Inno Setup 6 is not installed"; exit 1 }
+          & $iscc /? | Select-Object -First 1
+      - name: Build the installer
+        run: bun run scripts/build-installer.ts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HearthSetup
+          path: dist/HearthSetup.exe
+          if-no-files-found: error
+      # And the program on its own, for running without installing: built on Windows, so it carries the icon,
+      # version and no-console stamp a Linux cross-compile cannot.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Hearth-exe
+          path: dist/desktop/Hearth.exe
+          if-no-files-found: error

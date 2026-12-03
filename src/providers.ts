@@ -1,3 +1,4 @@
+import { held_ } from "./memory";
 export type ChatMessage = { role: "user" | "assistant"; content: string };
 
 export type Sampling = {
@@ -47,7 +48,32 @@ export type GenerateArgs = {
   baseUrl?: string;
   /** Which dialect to send, when the provider is `custom`. */
   format?: Wire;
+  /**
+   * When the server says the request is bigger than its context, ask again with the reply's room cut to what is
+   * left. On unless said otherwise: a story reply would rather lose its oldest messages than its length, and does
+   * that itself first.
+   */
+  fitReply?: boolean;
+  /** Already asked again with the provider's smaller room for an answer (see send). */
+  capped?: boolean;
 };
+
+/**
+ * A background asking set aside so a story reply could go first. A model on this phone or this network answers one
+ * request at a time; a reply asked for while the Steward was reading waited the whole reading out. Not a failure:
+ * whoever asked tries again later.
+ */
+export class YieldedToReply extends Error {
+  constructor() { super("Set aside for a story reply; it goes again later."); this.name = "YieldedToReply"; }
+}
+
+/** Background askings in flight to each local server, so a story reply can set them aside. */
+const background = held_(new Map<string, Set<AbortController>>(), (m) => { for (const s of m.values()) for (const c of s) c.abort(); });
+
+/** The server's context is smaller than what was asked: how big each part was, so the asker can make it fit. */
+export class ContextFull extends Error {
+  constructor(message: string, readonly nPrompt: number, readonly nCtx: number, readonly reply: number) { super(message); }
+}
 
 export const PROVIDERS = {
   openrouter: {
@@ -123,11 +149,46 @@ export const LOCAL_SUGGESTIONS: { label: string; base: string; format: Wire }[] 
 export function isLocalBase(base: string): boolean {
   try {
     const h = new URL(base).hostname.toLowerCase().replace(/^\[|\]$/g, "");
-    return h === "localhost" || h === "127.0.0.1" || h === "::1" || h === "0.0.0.0"
-      || h.endsWith(".local");
+    if (h === "localhost" || h === "::1" || h === "0.0.0.0") return true;
+    if ([".local", ".lan", ".home.arpa", ".internal"].some((s) => h.endsWith(s))) return true;
+    // An address, not a name: this machine, or one on the same home network — a phone reaching the computer
+    // that runs the model is 192.168.x.x, never localhost. A name that only looks local is not trusted.
+    const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+    if (v4) {
+      const [a, b] = [Number(v4[1]), Number(v4[2])];
+      return a === 127 || a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31)
+        || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127);
+    }
+    // IPv6: unique-local (fc00::/7) and link-local (fe80::/10).
+    return /^f[cd][0-9a-f]{0,2}:/.test(h) || /^fe[89ab][0-9a-f]?:/.test(h);
   } catch {
     return false;
   }
+}
+
+/**
+ * Why a server could not be reached, said as what to do about it. Node says only "fetch failed"; the reason is in
+ * its cause. On the phone, "localhost" is the phone itself, which is right for a model served there (Termux) and
+ * wrong for one on a computer — said either way.
+ */
+export function unreachable(base: string, e: any): Error | null {
+  const code = String(e?.cause?.code ?? e?.code ?? "");
+  const where = (() => { try { return new URL(base).host; } catch { return base; } })();
+  const onPhone = !!(globalThis as any).__hearthOnPhone;
+  const looped = /^(localhost|127\.|\[?::1)/.test(where);
+  if (code === "ECONNREFUSED") {
+    return new Error(`Nothing is answering at ${where}. Is the model server running${looped && onPhone
+      ? " on this phone (in Termux, or the app serving it)? Here, localhost is the phone itself; a model on your computer needs your computer's address, like 192.168.1.20" : ""}, and on that port?`);
+  }
+  // The runtime's own waiting given up: a server that was reached and was still working, not one that was not there.
+  if (code === "UND_ERR_HEADERS_TIMEOUT" || code === "UND_ERR_BODY_TIMEOUT") {
+    return new Error(`${where} was reached, but had not answered after five minutes, and the connection was given up on. A model reading a long story on a slow processor can take that long; a smaller Context size makes it read less.`);
+  }
+  if (code === "ENOTFOUND" || code === "EAI_AGAIN") return new Error(`No computer called "${where}" could be found. Check the address, or use its number (like 192.168.1.20).`);
+  if (["EHOSTUNREACH", "ENETUNREACH", "ETIMEDOUT", "UND_ERR_CONNECT_TIMEOUT", "ECONNRESET"].includes(code)) {
+    return new Error(`${where} could not be reached. If the model runs on another computer: is it on the same wifi, and is its server set to accept other devices (LM Studio: "Serve on Local Network"; Ollama: OLLAMA_HOST=0.0.0.0; KoboldCpp and llama-server: --host 0.0.0.0)?`);
+  }
+  return null;
 }
 
 /**
@@ -154,7 +215,42 @@ export function resolveTarget(a: GenerateArgs) {
 export type Chunk =
   | { kind: "text"; text: string }
   | { kind: "reasoning"; text: string }
-  | { kind: "usage"; tokens: number };
+  | { kind: "usage"; tokens: number; read?: number }
+  /** Why the model stopped, when it says: "length", "content_filter", "refusal", "SAFETY"… — how an empty answer is told apart. */
+  | { kind: "stop"; reason: string };
+
+/** How long a background request may take before it is given up on: room for a thinking model to think at length. */
+export const BACKGROUND_TIMEOUT_MS = 4 * 60_000;
+/** The same, for a model on this machine or the home network: a phone's processor reading a long story is slow. */
+export const LOCAL_TIMEOUT_MS = 20 * 60_000;
+
+/**
+ * A model on this phone or this network may take longer than five minutes to say its first word: a phone's processor
+ * reading a long story is that slow. The runtimes' own fetch gave up at five (Node 18, the phone's — "fetch failed",
+ * read as the server being unreachable) or six (Bun), whatever Hearth's own limits said, so past a certain length
+ * of story every reply from a phone model failed however long one was willing to wait. For those servers only, the
+ * runtime's limit is lifted; Hearth's own (see LOCAL_TIMEOUT_MS, and the stop button) still hold. Measured: both
+ * answered after six and a half minutes once lifted. Node's dispatcher is made from the class of its own, which
+ * exists once fetch has been used — no library to bring, and nothing the phone's Node lacks.
+ */
+let patient: unknown = undefined;
+async function untimed(base: string): Promise<Record<string, unknown>> {
+  if (!isLocalBase(base)) return {};
+  if (typeof (globalThis as any).Bun !== "undefined") return { timeout: false };
+  if (patient === undefined) {
+    patient = null;
+    try { await fetch("http://127.0.0.1:1/"); } catch { /* refused at once: it only has to have been tried */ }
+    try {
+      const Agent = (globalThis as any)[Symbol.for("undici.globalDispatcher.1")]?.constructor;
+      if (typeof Agent === "function") patient = new Agent({ headersTimeout: 0, bodyTimeout: 0 });
+    } catch { patient = null; }
+  }
+  return patient ? { dispatcher: patient } : {};
+}
+
+/** The most a provider has been seen to allow for an answer, by server and model (see send). */
+const CAPPED = 2048;
+const outputCap = held_(new Map<string, number>());
 
 export async function* generate(a: GenerateArgs): AsyncGenerator<Chunk> {
   const t = resolveTarget(a);
@@ -168,14 +264,73 @@ export async function* generate(a: GenerateArgs): AsyncGenerator<Chunk> {
     throw new Error(`No API key saved for ${t.label}. Add one in Connection.`);
   }
   a = { ...a, apiKey: key };
+  const known = outputCap.get(`${t.base}|${a.model}`);
+  if (known && Number(a.sampling.maxTokens) > known) a = { ...a, capped: true, sampling: { ...a.sampling, maxTokens: known } };
+  /*
+   * A request nobody is waiting on — the Steward, the Offstage, anything asked in the background — is never left to
+   * wait forever. A connection that dies quietly (a phone asleep, wifi handed to mobile data, a provider that never
+   * finishes) sent no error and no answer, and a run waiting on it held its place until the app was restarted: every
+   * later run refused as "already going". A story reply has its own signal, and its own stop button.
+   */
+  const local = isLocalBase(t.base);
+  const limit = local ? LOCAL_TIMEOUT_MS : BACKGROUND_TIMEOUT_MS;
+  // A background asking: its own time limit, and on a local server, its place given up to a story reply. Made by
+  // hand, not with AbortSignal.any: the phone's Node has no such thing.
+  let own: AbortController | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  if (!a.signal && !a.sampling.stream) {
+    own = new AbortController();
+    const mine = own;
+    timer = setTimeout(() => mine.abort(new DOMException("The operation timed out.", "TimeoutError")), limit);
+    a = { ...a, signal: own.signal };
+    if (local) {
+      if (!background.has(t.base)) background.set(t.base, new Set());
+      background.get(t.base)!.add(own);
+    }
+  } else if (local && a.sampling.stream) {
+    // A story reply: anything the background has waiting on this server steps aside for it.
+    for (const c of background.get(t.base) ?? []) c.abort(new YieldedToReply());
+  }
+  try {
+    yield* send(a, t, key, limit);
+  } finally {
+    clearTimeout(timer);
+    if (own) background.get(t.base)?.delete(own);
+  }
+}
 
-  const res =
-    t.wire === "anthropic" ? await callAnthropic(a, t.base)
-    : t.wire === "responses" ? await callResponses(a, t.base)
-    : await callOpenAI(a, t.base);
+async function* send(a: GenerateArgs, t: ReturnType<typeof resolveTarget>, key: string, limit: number): AsyncGenerator<Chunk> {
+  let res: Response;
+  try {
+    res =
+      t.wire === "anthropic" ? await callAnthropic(a, t.base)
+      : t.wire === "responses" ? await callResponses(a, t.base)
+      : await callOpenAI(a, t.base);
+  } catch (e: any) {
+    const why = a.signal?.aborted ? a.signal.reason : e;
+    if (why instanceof YieldedToReply) throw why;
+    if (why?.name === "TimeoutError" || e?.name === "TimeoutError") throw new Error(`${t.label} had not answered after ${limit / 60000} minutes, and was given up on.`);
+    throw unreachable(t.base, e) ?? e;
+  }
 
   if (!res.ok || !res.body) {
     const detail = await res.text().catch(() => "");
+    // Asked for more room to answer than the provider gives this model: NanoGPT's GLM 5.3 Flash answers 502
+    // "upstream request failed" to anything over 2,048, and every background reading (4,000) failed so. Once, at
+    // 2,048, and remembered for that model, rather than every reading failing.
+    const room = Number(a.sampling.maxTokens) || 0;
+    const contextFull = /exceed_context_size|exceeds the available context size|context.{0,20}(length|window|size).{0,40}exceed/i.test(detail);
+    if (room > CAPPED && [400, 413, 422, 502].includes(res.status) && !a.capped && !contextFull) {
+      console.log(`[cap] ${t.label} refused ${room} tokens of answer for ${a.model} (${res.status}); asking again with ${CAPPED}.`);
+      // Remembered only if that was it: refused again with less room, it was something else, and later askings keep
+      // the room they were given — one filtered reply is no reason to shorten every reply after it.
+      let answered = false;
+      for await (const chunk of generate({ ...a, capped: true, sampling: { ...a.sampling, maxTokens: CAPPED } })) {
+        if (!answered) { answered = true; outputCap.set(`${t.base}|${a.model}`, CAPPED); }
+        yield chunk;
+      }
+      return;
+    }
     const path = WIRES.find((w) => w.id === t.wire)?.path ?? "/chat/completions";
     console.error(
       `\n--- ${t.label} request failed -------------------------\n` +
@@ -190,6 +345,24 @@ export async function* generate(a: GenerateArgs): AsyncGenerator<Chunk> {
       throw new Error(`${t.label} rejected the request (${res.status}). ${trimDetail(detail)}`);
     if (res.status === 404)
       throw new Error(`${t.label} has no model called "${a.model}". ${trimDetail(detail)}`);
+    // llama-server's own words for a story longer than the room it was started with.
+    if (/exceed_context_size|exceeds the available context size|context.{0,20}(length|window|size).{0,40}exceed/i.test(detail)) {
+      // It needs room for the story and for the longest reply allowed: say which is the larger ask.
+      let j: any = {};
+      try { j = JSON.parse(detail)?.error ?? {}; } catch {}
+      const reply = Number(a.sampling.maxTokens) || 0;
+      const nPrompt = Number(j.n_prompt_tokens) || 0, nCtx = Number(j.n_ctx) || 0;
+      // Made to fit, once: the reply given the room that is left, if that is still a reply worth having.
+      const room = nCtx - nPrompt - 64;
+      if (a.fitReply !== false && nPrompt && nCtx && room >= 256 && room < reply) {
+        console.log(`[fit] ${t.label} holds ${nCtx}; ${nPrompt} sent, so the reply's room is cut from ${reply} to ${room}.`);
+        yield* generate({ ...a, fitReply: false, sampling: { ...a.sampling, maxTokens: room } });
+        return;
+      }
+      const sizes = j.n_ctx ? ` It holds ${j.n_ctx} tokens; this asked for ${j.n_prompt_tokens ?? "?"} of story and up to ${reply} for the reply.` : "";
+      const lower = j.n_ctx && reply >= j.n_ctx / 2 ? `Lower "Reply length"` : `Lower "Context size" (or "Reply length")`;
+      throw new ContextFull(`${t.label} has less room than Hearth asked for.${sizes} ${lower} in Hearth's generation settings, or start the server with more context (llama-server's -c).`, nPrompt, nCtx, reply);
+    }
     throw new Error(`${t.label} returned ${res.status}. ${trimDetail(detail)}`);
   }
 
@@ -199,7 +372,11 @@ export async function* generate(a: GenerateArgs): AsyncGenerator<Chunk> {
    * every call site care which mode it asked for.
    */
   if (!a.sampling.stream) {
-    const json: any = await res.json().catch(() => null);
+    const json: any = await res.json().catch((e: any) => {
+      if (a.signal?.reason instanceof YieldedToReply) throw a.signal.reason;
+      if (e?.name === "TimeoutError" || e?.name === "AbortError") throw new Error(`${t.label} had not finished answering after ${limit / 60000} minutes, and was given up on.`);
+      return null;
+    });
     if (!json) throw new Error(`${t.label} sent a reply that could not be read.`);
     if (json.error) throw new Error(json.error.message ?? "Provider reported an error.");
     if (t.wire === "anthropic") {
@@ -209,6 +386,7 @@ export async function* generate(a: GenerateArgs): AsyncGenerator<Chunk> {
         if (block?.type === "text" && block.text) yield { kind: "text", text: block.text };
       }
       if (json.usage?.output_tokens) yield { kind: "usage", tokens: json.usage.output_tokens };
+      if (json.stop_reason) yield { kind: "stop", reason: String(json.stop_reason) };
     } else if (t.wire === "responses") {
       /*
        * The responses shape nests one level deeper than chat completions: a
@@ -226,13 +404,19 @@ export async function* generate(a: GenerateArgs): AsyncGenerator<Chunk> {
         }
       }
       if (json.usage?.output_tokens) yield { kind: "usage", tokens: json.usage.output_tokens };
+      const why = json.incomplete_details?.reason;
+      if (why) yield { kind: "stop", reason: String(why) };
     } else {
       const m = json.choices?.[0]?.message ?? {};
       const think = m.reasoning ?? m.reasoning_content;
       if (typeof think === "string" && think) yield { kind: "reasoning", text: think };
       if (typeof m.content === "string" && m.content) yield { kind: "text", text: m.content };
       if (json.usage?.completion_tokens)
-        yield { kind: "usage", tokens: json.usage.completion_tokens };
+        yield { kind: "usage", tokens: json.usage.completion_tokens, read: readOf(json) };
+      // OpenRouter passes on the model's own reason beside its normalised one; the model's says more ("SAFETY").
+      const c = json.choices?.[0] ?? {};
+      if (typeof m.refusal === "string" && m.refusal) yield { kind: "stop", reason: "refusal" };
+      else if (c.native_finish_reason || c.finish_reason) yield { kind: "stop", reason: String(c.native_finish_reason || c.finish_reason) };
     }
     return;
   }
@@ -257,6 +441,11 @@ export async function* generate(a: GenerateArgs): AsyncGenerator<Chunk> {
       const u = evt.usage ?? evt.message?.usage;
       if (u?.output_tokens) yield { kind: "usage", tokens: u.output_tokens };
     } else if (t.wire === "responses") {
+      // Its failures are events of their own, not an error field: passed over, the reply just ended, empty, with no
+      // word of why.
+      if (evt.type === "error" || evt.type === "response.failed") {
+        throw new Error(String(evt.message ?? evt.response?.error?.message ?? evt.error?.message ?? "The provider stopped with an error."));
+      }
       // Typed events rather than deltas on a choice. Only the text and the
       // reasoning summary are wanted; the rest describe structure we rebuilt
       // ourselves on the way in.
@@ -274,13 +463,81 @@ export async function* generate(a: GenerateArgs): AsyncGenerator<Chunk> {
       const think = d.reasoning ?? d.reasoning_content;
       if (typeof think === "string" && think) yield { kind: "reasoning", text: think };
       if (typeof d.content === "string" && d.content) yield { kind: "text", text: d.content };
-      if (evt.usage?.completion_tokens)
-        yield { kind: "usage", tokens: evt.usage.completion_tokens };
+      if (evt.usage?.completion_tokens || evt.timings?.predicted_n)
+        yield { kind: "usage", tokens: evt.usage?.completion_tokens ?? evt.timings.predicted_n, read: readOf(evt) };
     }
   }
 }
 
-function callOpenAI(a: GenerateArgs, base: string) {
+/** How much the model read, when the server says: the usual usage figure, or llama.cpp's own timings. */
+function readOf(o: any): number | undefined {
+  const n = Number(o?.usage?.prompt_tokens ?? o?.timings?.prompt_n);
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+}
+
+/**
+ * "No thinking", said the way each model family actually listens.
+ *
+ * Most services have no setting that stops an open model thinking — they
+ * ignore reasoning_effort, or only hide the thinking — but the models
+ * themselves were trained on an off switch in the prompt. Nemotron reads
+ * "/no_think" (its first versions, "detailed thinking off"), Qwen3 reads
+ * "/no_think", GLM reads "/nothink". Written into the prompt, it works
+ * wherever the model is served. A family with no switch gets nothing.
+ */
+export function thinkingOffSwitch(model: string): string | null {
+  const m = String(model ?? "").toLowerCase();
+  if (/nemotron/.test(m)) return "detailed thinking off\n/no_think";
+  // Not the 2507 Instruct and Thinking models: one never thinks and the other always does, and neither reads it.
+  if (/qwen-?3/.test(m) && /2507/.test(m)) return null;
+  if (/qwen-?3|qwq/.test(m)) return "/no_think";
+  if (/glm-?4\.[5-9]|glm-?z1|glm-?5/.test(m)) return "/nothink";
+  return null;
+}
+
+/**
+ * "No thinking", as a request: what each service and model family takes for
+ * it, beyond the prompt switch above. Not every model can stop — DeepSeek R1,
+ * Kimi K2-Thinking and o-series models always think, and Gemini 2.5 Pro and
+ * GPT-5 can only be turned down — so this asks for the least there is, and
+ * never for something the service would refuse.
+ */
+export function thinkingOffRequest(provider: string, base: string, model: string): { model: string; extra: Record<string, unknown> } {
+  const m = String(model ?? "").toLowerCase();
+  const host = String(base ?? "").toLowerCase();
+  const extra: Record<string, unknown> = {};
+  let id = model;
+  // The same model without its thinking: NanoGPT's ":thinking" variants, DeepSeek's reasoner.
+  if (/:thinking$/i.test(id)) id = id.replace(/:thinking$/i, "");
+  if (host.includes("api.deepseek.com") && m === "deepseek-reasoner") id = "deepseek-chat";
+  if (provider === "openrouter") {
+    // Told not to think at all, not merely to hide it.
+    extra.reasoning = { enabled: false, exclude: true };
+  } else if (provider === "custom" && isLocalBase(base)) {
+    // A server on this machine (llama.cpp, vLLM, LM Studio) takes the chat template's own switch:
+    // enable_thinking for Qwen and GLM, thinking for DeepSeek's.
+    extra.chat_template_kwargs = { enable_thinking: false, thinking: false };
+  } else if (/(^|\.)z\.ai|bigmodel\.cn/.test(host) && /glm/.test(m)) {
+    extra.thinking = { type: "disabled" };
+  } else if ((provider === "nanogpt" || host.includes("nano-gpt.com")) && /glm/.test(m)) {
+    // NanoGPT's GLM: "/nothink" is not heard, and "none", enabled:false and Zhipu's thinking:disabled are refused
+    // (400). "low" is heard — a token of thinking, then the answer. Measured on GLM 5.3 Flash: unasked, it thought
+    // through all 2,048 tokens of a Steward's reading and never answered.
+    extra.reasoning_effort = "low";
+  } else if (provider === "google" && /gemini/.test(m)) {
+    // Flash can be switched off; Pro and Gemini 3 only turned down.
+    extra.reasoning_effort = /2\.5-flash/.test(m) ? "none" : /2\.5-pro|gemini-3/.test(m) ? "low" : undefined;
+  } else if (/gpt-5/.test(m) && !/gpt-5[\w.-]*-chat/.test(m)) {
+    // GPT-5 thinks a little at the least; 5.1 and later can be told none at all.
+    extra.reasoning_effort = /gpt-5\.\d/.test(m) ? "none" : "minimal";
+  } else if (/(^|\/)o[134](-|$)/.test(m)) {
+    extra.reasoning_effort = "low";
+  }
+  for (const k of Object.keys(extra)) if (extra[k] === undefined) delete extra[k];
+  return { model: id, extra };
+}
+
+async function callOpenAI(a: GenerateArgs, base: string) {
   const headers: Record<string, string> = {
     "content-type": "application/json",
     // NanoGPT requires this for streaming, and would be misled by it otherwise.
@@ -301,12 +558,25 @@ function callOpenAI(a: GenerateArgs, base: string) {
     temperature: s.temperature,
     max_tokens: s.maxTokens,
     top_p: s.topP,
+    // No system message at all when there is nothing to say in one: some
+    // models (Gemma, on Google's own API) refuse the role outright, empty or
+    // not, and their callers fold the instructions into the request instead.
     messages: [
-      { role: "system", content: a.system },
+      ...(a.system ? [{ role: "system", content: a.system }] : []),
       ...a.messages,
       ...(a.prefill ? [{ role: "assistant", content: a.prefill }] : []),
     ],
   };
+  // Thinking off, in the model's own words: at the end of the system message, or of the last thing
+  // the user said when there is no system message to put it in.
+  const offSwitch = s.reasoningEffort === "off" ? thinkingOffSwitch(a.model) : null;
+  if (offSwitch) {
+    const msgs = body.messages as { role: string; content: unknown }[];
+    const sys = msgs.find((m) => m.role === "system" && typeof m.content === "string");
+    const lastUser = [...msgs].reverse().find((m) => m.role === "user" && typeof m.content === "string");
+    const target = sys ?? lastUser;
+    if (target) target.content = `${target.content}\n\n${offSwitch}`;
+  }
   // Only meaningful on a stream; some servers reject it on a plain request.
   if (s.stream) body.stream_options = { include_usage: true };
   // Not universally supported, so only sent when moved off neutral.
@@ -321,13 +591,16 @@ function callOpenAI(a: GenerateArgs, base: string) {
    * the setting is empty, which leaves the model's own default alone.
    */
   if (s.reasoningEffort === "off") {
-    if (a.provider === "openrouter") body.reasoning = { exclude: true, effort: "low" };
+    const off = thinkingOffRequest(a.provider, base, a.model);
+    body.model = off.model;
+    Object.assign(body, off.extra);
   } else if (s.reasoningEffort) {
     if (a.provider === "openrouter") body.reasoning = { effort: s.reasoningEffort };
     else body.reasoning_effort = s.reasoningEffort;
   }
 
   return fetch(`${base}/chat/completions`, {
+    ...(await untimed(base)),
     method: "POST",
     headers,
     signal: a.signal,
@@ -344,7 +617,7 @@ function callOpenAI(a: GenerateArgs, base: string) {
  * every OpenAI-compatible address takes chat/completions, because the ones
  * that don't fail with a 404 that reads like a missing model.
  */
-function callResponses(a: GenerateArgs, base: string) {
+async function callResponses(a: GenerateArgs, base: string) {
   const s = a.sampling;
   const headers: Record<string, string> = {
     "content-type": "application/json",
@@ -355,7 +628,7 @@ function callResponses(a: GenerateArgs, base: string) {
   const body: Record<string, unknown> = {
     model: a.model,
     stream: s.stream,
-    instructions: a.system,
+    ...(a.system ? { instructions: a.system } : {}),
     input: [
       ...a.messages,
       ...(a.prefill ? [{ role: "assistant", content: a.prefill }] : []),
@@ -371,6 +644,7 @@ function callResponses(a: GenerateArgs, base: string) {
   }
 
   return fetch(`${base}/responses`, {
+    ...(await untimed(base)),
     method: "POST",
     headers,
     signal: a.signal,
@@ -383,14 +657,14 @@ const ANTHROPIC_THINKING: Record<string, number> = {
   minimal: 1024, low: 4096, medium: 10000, high: 20000,
 };
 
-function callAnthropic(a: GenerateArgs, base: string) {
+async function callAnthropic(a: GenerateArgs, base: string) {
   const s = a.sampling;
   // Anthropic supports temperature and top_p only. min_p and the repetition
   // penalties have no equivalent, so they are dropped rather than faked.
   const body: Record<string, unknown> = {
     model: a.model,
     stream: s.stream,
-    system: a.system,
+    ...(a.system ? { system: a.system } : {}),
     temperature: Math.min(s.temperature, 1),
     top_p: s.topP,
     max_tokens: s.maxTokens,
@@ -413,6 +687,7 @@ function callAnthropic(a: GenerateArgs, base: string) {
   }
 
   return fetch(`${base}/messages`, {
+    ...(await untimed(base)),
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -440,6 +715,10 @@ async function* sseLines(body: ReadableStream<Uint8Array>) {
       if (line.startsWith("data:")) yield line.slice(5).trim();
     }
   }
+  // The last line, if the stream ended without a newline after it: some servers close straight after their last
+  // event, and its words — the end of the reply, or what it cost — were left in the buffer and lost.
+  buf += decoder.decode();
+  for (const line of buf.split("\n").map((l) => l.trim())) if (line.startsWith("data:")) yield line.slice(5).trim();
 }
 
 function trimDetail(s: string) {

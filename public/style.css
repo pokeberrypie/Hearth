@@ -800,6 +800,9 @@ dialog form { max-height: 76dvh; overflow-y: auto; }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 :focus-visible { outline: 2px solid var(--lumiverse-primary); outline-offset: 2px; }
+/* A dialog's scrolling body takes focus when it opens (browsers now let a
+   scroller hold focus); a ring round the whole panel says nothing. */
+dialog:focus-visible, dialog > form:focus-visible { outline: none; }
 
 /* ---- splash & portraits -------------------------------------------------- */
 
@@ -1462,8 +1465,9 @@ label.check input[type="checkbox"]:checked {
 label.check input[type="checkbox"]:checked::after {
   content: "";
   position: absolute;
-  left: 6px;
-  top: 2px;
+  left: 50%;
+  top: 45%;
+  translate: -50% -50%;
   width: 5px;
   height: 10px;
   border: solid var(--lumiverse-bg-deep);
@@ -1506,7 +1510,7 @@ label.check input[type="checkbox"]:checked::after {
 
 body[data-msgstyle="banner"] .plate,
 body[data-msgstyle="portrait"] .plate {
-  background: color-mix(in srgb, var(--lumiverse-bg-elevated) calc(var(--plate-opacity) * 100%), transparent);
+  background: var(--plate-bg, color-mix(in srgb, var(--lumiverse-bg-elevated) calc(var(--plate-opacity) * 100%), transparent));
   -webkit-backdrop-filter: blur(var(--plate-blur)) saturate(1.15);
           backdrop-filter: blur(var(--plate-blur)) saturate(1.15);
   box-shadow:
@@ -1796,6 +1800,8 @@ body[data-msgstyle="portrait"] .tools { left: 0.7rem; }
 .hc-guided-inner {
   display: flex;
   align-items: center;
+  /* Centred, with the same margin on both sides, whatever is in the row. */
+  justify-content: center;
   gap: 12px;
   margin: 0 2px -1px;                 /* sits flush on the box */
   padding: 9px 14px 11px;
@@ -1806,7 +1812,26 @@ body[data-msgstyle="portrait"] .tools { left: 0.7rem; }
 }
 /* The steer went into the box, so the actions hold the card on their own and
    sit where the field used to leave them: hard right. */
-.hc-guided-actions { display: flex; align-items: center; gap: 7px; flex: none; margin-left: auto; }
+.hc-guided-actions { display: flex; align-items: center; gap: 7px; flex: none; }
+/* The story's own pair, on the left: they move the plan, not the reply. */
+.hc-scenes { display: flex; align-items: center; gap: 7px; flex: none; }
+.hc-scenes[hidden] { display: none; }
+/* Two more buttons than the row was drawn for. On a phone that is the delete
+   button pushed off the edge, so while the pair is showing the spacing gives
+   way first — the buttons themselves stay full size, since they are the
+   things a thumb has to hit. */
+@media (max-width: 480px) {
+  .hc-guided-inner:has(.hc-scenes:not([hidden])) { gap: 6px; padding-left: 10px; padding-right: 10px; }
+  .hc-guided-inner:has(.hc-scenes:not([hidden])) .hc-guided-actions,
+  .hc-guided-inner:has(.hc-scenes:not([hidden])) .hc-scenes { gap: 4px; }
+  .hc-guided-inner:has(.hc-scenes:not([hidden])) .hc-round--apart { margin-left: 6px; }
+}
+/* A smaller phone still needs a few pixels more, and only the buttons have
+   them left to give: 30px is still a comfortable thumb. */
+@media (max-width: 400px) {
+  .hc-guided-inner:has(.hc-scenes:not([hidden])) .hc-round { width: 28px; height: 28px; }
+  .hc-guided-inner:has(.hc-scenes:not([hidden])) .hc-round svg { width: 14px; height: 14px; }
+}
 
 /* ---- the box ---- */
 
@@ -2637,6 +2662,10 @@ body[data-msgstyle="page"] .tools {
 
 .toast {
   position: fixed;
+  /* Shown as a popover, so it is over open dialogs: the browser's popover box (centred, all sides 0) undone. */
+  inset: auto;
+  margin: 0;
+  overflow: visible;
   left: 50%;
   bottom: calc(1.4rem + env(safe-area-inset-bottom));
   z-index: 60;
@@ -2667,7 +2696,7 @@ body[data-msgstyle="page"] .tools {
 .toast .linkish:hover { border-color: var(--lumiverse-primary); }
 
 @media (max-width: 700px) {
-  .toast { left: 0.8rem; right: 0.8rem; transform: translateY(1.4rem); }
+  .toast { left: 0.8rem; right: 0.8rem; width: auto; transform: translateY(1.4rem); }
   .toast.in { transform: none; }
 }
 
@@ -2735,7 +2764,7 @@ body[data-msgstyle="page"].pagefaces .who .medallion.blank { font-size: 1rem; }
 
 body[data-msgstyle="page"] #thread {
   padding: 1.4rem 1.6rem 2.4rem;
-  background: color-mix(in srgb, var(--lumiverse-bg-elevated) calc(var(--plate-opacity) * 100%), transparent);
+  background: var(--plate-bg, color-mix(in srgb, var(--lumiverse-bg-elevated) calc(var(--plate-opacity) * 100%), transparent));
   -webkit-backdrop-filter: blur(var(--plate-blur)) saturate(1.15);
           backdrop-filter: blur(var(--plate-blur)) saturate(1.15);
   border: 1px solid var(--lumiverse-border);
@@ -2934,13 +2963,21 @@ body[data-msgstyle="portrait"] .plate {
   min-height: 5.5rem;
 }
 
-/* Solid enough to read against a bright wallpaper even at low opacity. */
+/* Solid enough to read against a bright wallpaper even at low opacity.
+ *
+ * Only just, though. The floor here used to be 55%, which meant the solidity
+ * slider's whole bottom half did nothing — 0% still drew a plate more than
+ * half opaque, and the default came out at nine tenths. With that much in
+ * front of the wallpaper the blur behind it barely shows either, so both
+ * sliders looked stuck, worst of all on a phone, where the plates cover most
+ * of the screen. 15% keeps text off a bare bright wallpaper and leaves the
+ * rest of the range to the slider. */
 body[data-msgstyle="banner"] .plate,
 body[data-msgstyle="portrait"] .plate,
 body[data-msgstyle="page"] #thread {
-  background-color: color-mix(in srgb,
+  background-color: var(--plate-bg, color-mix(in srgb,
     var(--lumiverse-bg-elevated) calc(var(--plate-opacity) * 100%),
-    color-mix(in srgb, var(--lumiverse-bg-deep) 55%, transparent));
+    color-mix(in srgb, var(--lumiverse-bg-deep) 15%, transparent)));
 }
 
 /* ---- chat options sheet -------------------------------------------------- */
@@ -3068,9 +3105,9 @@ dialog::backdrop {
    sliders entirely, because the extra .mine class outranked them. */
 body[data-msgstyle="banner"] .msg.mine .plate,
 body[data-msgstyle="portrait"] .msg.mine .plate {
-  background-color: color-mix(in srgb,
+  background-color: var(--plate-bg-mine, color-mix(in srgb,
     var(--lumiverse-bg) calc(var(--plate-opacity) * 100%),
-    color-mix(in srgb, var(--lumiverse-bg-deep) 60%, transparent));
+    color-mix(in srgb, var(--lumiverse-bg-deep) 60%, transparent)));
 }
 
 /* ---- folding sections ---------------------------------------------------- */
@@ -3220,6 +3257,12 @@ body[data-msgstyle="portrait"] .msg.mine .plate {
 #bookDialog { width: min(96vw, 46rem); }
 
 .bookhead { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.8rem; }
+.booktitlebox { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.bookcount {
+  padding: 0 0.6rem;
+  font-size: 0.78rem; font-style: italic;
+  color: var(--lumiverse-text-hint);
+}
 .booktitle {
   flex: 1;
   margin: 0;
@@ -3299,11 +3342,151 @@ body[data-msgstyle="portrait"] .msg.mine .plate {
   color: var(--lumiverse-text-hint);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+/* Under the name: what brings it up, and when it was added or last changed. */
+.etitle:has(.emeta) { display: flex; flex-direction: column; white-space: normal; }
+.etitle .ename { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.etitle .emeta {
+  display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; min-width: 0;
+  font-family: var(--lumiverse-font-family);
+  margin-top: 0.3rem;
+}
+.ekey, .ebadge, .ewhen {
+  display: inline-flex; align-items: center;
+  font-size: 0.7rem; line-height: 1;
+  padding: 0.22rem 0.5rem;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.ekey {
+  color: var(--lumiverse-text-dim);
+  background: color-mix(in srgb, var(--lumiverse-primary) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--lumiverse-primary) 22%, transparent);
+  max-width: 9rem; overflow: hidden; text-overflow: ellipsis;
+}
+.ekey.none, .ekey.more { font-style: italic; }
+.ebadge {
+  color: var(--lumiverse-text-dim);
+  border: 1px solid var(--lumiverse-border-hover);
+}
+.ebadge.new {
+  color: var(--lumiverse-bg-deep);
+  background: var(--lumiverse-primary);
+  border-color: var(--lumiverse-primary);
+  font-weight: 600;
+}
+.ewhen {
+  color: var(--lumiverse-text-hint);
+  font-style: italic;
+  padding-left: 0.15rem;
+}
+/* Recaps wear a gold edge; the newest glows a little, the older ones step back. */
+.entry.recap { border-left: 3px solid var(--lumiverse-primary); }
+.entry.recap.newest { box-shadow: 0 0 0 1px color-mix(in srgb, var(--lumiverse-primary) 35%, transparent), 0 4px 18px -8px color-mix(in srgb, var(--lumiverse-primary) 55%, transparent); }
+.entry.recap.older { border-left-color: color-mix(in srgb, var(--lumiverse-primary) 35%, transparent); opacity: 0.72; }
+/* Recaps and entries are two kinds of thing: where the story stands, and facts. */
+.ebookhead {
+  display: flex; align-items: flex-start; gap: 0.65rem;
+  margin: 1rem 0.1rem 0.5rem;
+}
+.ebookhead:first-child { margin-top: 0.2rem; }
+.ebh-icon {
+  flex: none;
+  width: 30px; height: 30px; border-radius: 50%;
+  display: grid; place-items: center;
+  color: var(--lumiverse-primary);
+  background: color-mix(in srgb, var(--lumiverse-primary) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--lumiverse-primary) 30%, transparent);
+}
+.ebh-icon svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.ebh-text { display: flex; flex-direction: column; gap: 0.15rem; min-width: 0; }
+.ebh-title {
+  font-family: var(--lumiverse-font-display);
+  font-size: 0.95rem; letter-spacing: 0.08em;
+  color: var(--lumiverse-primary);
+}
+.ebh-hint {
+  font-size: 0.8rem; line-height: 1.35;
+  font-style: italic;
+  color: var(--lumiverse-text-hint);
+}
 .entry > summary .ico { width: 26px; height: 26px; flex: none; }
 .entry > summary .ico svg { width: 14px; }
 .ebody { padding: 0.2rem 0.7rem 0.7rem; border-top: 1px solid var(--lumiverse-border); }
 .ebody label { margin-bottom: 0.6rem; font-size: 0.78rem; }
 .ebody .check { padding: 0.3rem 0.4rem; margin-bottom: 0.25rem; }
+
+/* ---- the book, made kinder -------------------------------------------------
+   Each entry a little card with its own seal — a scroll for a recap, a star
+   for an entry — a switch for whether it is in use, and its keywords and age
+   in soft pills beneath its name. Recaps glow faintly like old paper. */
+.entry {
+  margin-bottom: 0.55rem;
+  border-radius: 14px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--lumiverse-bg) 70%, transparent), color-mix(in srgb, var(--lumiverse-bg-deep) 40%, transparent));
+  transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+}
+.entry:hover { border-color: var(--lumiverse-border-hover); transform: translateY(-1px); }
+.entry[open] { border-color: color-mix(in srgb, var(--lumiverse-primary) 40%, transparent); }
+.entry > summary { gap: 0.7rem; padding: 0.65rem 0.7rem; }
+.entry.recap {
+  border-left-width: 1px;
+  border-color: color-mix(in srgb, var(--lumiverse-primary) 30%, transparent);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--lumiverse-primary) 13%, transparent), color-mix(in srgb, var(--lumiverse-bg) 60%, transparent) 60%);
+}
+.entry.recap.older { opacity: 0.68; background: color-mix(in srgb, var(--lumiverse-bg) 45%, transparent); }
+.emark {
+  order: 0;
+  flex: none;
+  width: 34px; height: 34px; border-radius: 50%;
+  display: grid; place-items: center;
+  color: var(--lumiverse-primary);
+  background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--lumiverse-primary) 26%, transparent), color-mix(in srgb, var(--lumiverse-primary) 8%, transparent));
+  border: 1px solid color-mix(in srgb, var(--lumiverse-primary) 35%, transparent);
+}
+.emark svg, .ebh-icon svg, button.withicon svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.entry.recap.newest .emark { color: var(--lumiverse-bg-deep); background: var(--lumiverse-primary); border-color: var(--lumiverse-primary); }
+.entry > summary .etitle { order: 1; }
+/* In use: a little switch, not a box. */
+.entry > summary > .pick {
+  order: 2;
+  box-sizing: border-box;
+  width: 34px; height: 20px; min-width: 0;
+  padding: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--lumiverse-bg-deep) 70%, transparent);
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.entry > summary > .pick::after,
+.entry > summary > .pick:checked::after {
+  content: "";
+  position: absolute;
+  top: 50%; left: 3px;
+  translate: 0 -50%;
+  width: 12px; height: 12px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--lumiverse-text-hint);
+  transform: none;
+  transition: left 0.15s ease, background 0.15s ease;
+}
+.entry > summary > .pick:checked::after { left: 17px; background: var(--lumiverse-bg-deep); }
+.entry > summary .ico { order: 3; }
+/* Recaps and entries: a ruled heading between two seals, and what each is for beneath it, in full. */
+.ebookhead { display: block; margin: 1.1rem 0.2rem 0.6rem; text-align: center; }
+.ebookhead:first-child { margin-top: 0.2rem; }
+.ebh-rule { display: flex; align-items: center; gap: 0.55rem; }
+.ebh-rule::before, .ebh-rule::after {
+  content: ""; flex: 1; height: 1px;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--lumiverse-primary) 45%, transparent));
+}
+.ebh-rule::after { background: linear-gradient(270deg, transparent, color-mix(in srgb, var(--lumiverse-primary) 45%, transparent)); }
+.ebh-rule .ebh-icon { width: 24px; height: 24px; border: 0; background: none; }
+.ebh-rule .ebh-icon svg { width: 14px; height: 14px; }
+.ebh-title { font-size: 1rem; letter-spacing: 0.14em; }
+.ebh-hint { margin: 0.35rem auto 0; max-width: 32rem; text-align: center; }
+.eempty { text-align: center; padding: 1.4rem 0.5rem; color: var(--lumiverse-text-dim); }
+.eempty .ebh-icon { margin: 0 auto 0.5rem; }
+button.withicon { display: inline-flex; align-items: center; justify-content: center; gap: 0.45rem; }
 
 /* ---- lorebook scope toggles ---------------------------------------------
    Attaching a book is the thing you do constantly, so it happens in the row
@@ -4232,6 +4415,17 @@ dialog {
    look carved. When a name is fighting for the last few pixels, half of that
    space is worth more as letters than as air between them. */
 .title.tight #barTitle { letter-spacing: 0.02em; }
+/* A group chat's own name, on two lines rather than cut short. The bar's
+   height is the limit fitBarTitle measures against, so no third line. */
+#barTitle.twoline {
+  white-space: normal;
+  text-overflow: clip;
+  text-align: center;
+  line-height: 1.08;
+  max-height: 2.2em;
+  overflow-wrap: anywhere;
+}
+#barTitle.twoline.threeline { max-height: 3.3em; }
 
 /**
  * The sign, when it is also the door. Shelf only — see paintModeSwitch.
@@ -4256,6 +4450,9 @@ dialog {
 #barTitle.switch:hover {
   box-shadow: 0 3px 0 -2px var(--lumiverse-primary);
 }
+/* Renaming is quieter than changing worlds: no rule under it, just a hand. */
+#barTitle.renames { cursor: pointer; }
+#barTitle.renames:focus-visible,
 #barTitle.switch:focus-visible {
   outline: 2px solid var(--lumiverse-primary);
   outline-offset: 4px;
@@ -4466,14 +4663,26 @@ body[data-msgstyle="portrait"] .plate {
   color: var(--lumiverse-text-muted);
 }
 
-/* A wide tree scrolls sideways in its own box rather than pushing the page
-   about. */
-.treecanvas { overflow-x: auto; overflow-y: hidden; padding: 0.5rem 0 1rem; }
+/* A canvas you move about in, rather than a strip that scrolls sideways:
+   dragged with a finger, pinched with two. touch-action: none hands every
+   gesture on it to the script, which is what keeps a pinch from zooming the
+   whole page instead of the tree. */
+.treebox { position: relative; }
+.treecanvas {
+  position: relative;
+  height: clamp(320px, 72dvh, 1100px);
+  overflow: hidden;
+  touch-action: none;
+  cursor: grab;
+}
+.treecanvas:active { cursor: grabbing; }
 /* Everything in here is an icon by default — 22px square, unfilled, stroked in
    the current colour. A drawing is none of those things, so it has to say so. */
 .treecanvas svg {
   display: block;
-  margin: 0 auto;
+  position: absolute;
+  top: 0; left: 0;
+  transform-origin: 0 0;
   width: auto;
   height: auto;
   fill: initial;
@@ -4531,132 +4740,8 @@ body[data-msgstyle="portrait"] .plate {
 }
 
 /* ---- lighting the hearth ---------------------------------------------------
-   What sits over the app while it loads.
-
-   One scene, drawn twice into two halves that sit side by side — together they
-   read as a single hearth. When everything is ready the halves part like a
-   curtain and the app is behind them. Two copies rather than one element split
-   at the end, because a clip-path cannot describe two rectangles with a gap
-   between, and because the parting has to move actual pixels to look like
-   anything.
-
-   Both copies run the same animations and start in the same frame, so they
-   stay in step without being told to. Nothing here is random for that reason. */
-
-/* No background of its own: the halves carry it. When they draw back, a
-   container painting the same dark would still be sitting over the app, and
-   the curtain would open onto nothing. */
-#boot {
-  position: fixed;
-  inset: 0;
-  z-index: 999;
-  pointer-events: none;
-}
-#boot .bh {
-  position: absolute;
-  top: 0;
-  height: 100%;
-  width: 50%;
-  overflow: hidden;
-  background: #16110e;
-  transition: transform .85s cubic-bezier(.6, 0, .3, 1);
-}
-/* A pixel of overlap. Both halves antialias their own copy of the shared
-   edge, and the two soft edges together read as a hairline down the middle of
-   the flame; one half covering the join removes it, and is invisible once they
-   draw back. */
-#boot .bh.l { left: 0; width: calc(50% + 1px); }
-#boot .bh.r { left: 50%; }
-/* The inner scene is full-width in both halves, offset so the right half
-   continues exactly where the left one stops.
-   Sized against the half rather than the viewport: `100vw` counts the
-   scrollbar and the halves do not, so the two scenes drifted apart by its
-   width and left a seam straight down the hearth. 200% of a half is exactly
-   the whole, whatever else is on screen. */
-#boot .bs { position: absolute; top: 0; height: 100%; width: 200%; }
-#boot .bh.l .bs { left: 0; }
-#boot .bh.r .bs { left: -100%; }
-/* The icon rule — 22px square, unfilled, stroked in the current colour — is
-   right for icons and ruinous for a picture: it outlined every stone and drew
-   a hard ring around the firelight. */
-#boot svg {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  display: block;
-  /* The flame is drawn past the top of its own viewBox on purpose. Without
-     this it is clipped at that edge — which, once the scene is fitted and
-     bottom-anchored, is some way below the top of the screen, so the fire
-     stopped just short of leaving it. */
-  overflow: visible;
-  fill: initial;
-  stroke: none;
-  stroke-width: initial;
-}
-
-/* The fire climbs out of the grate and takes the screen. */
-#boot .fire {
-  transform-origin: 54px 78px;
-  animation: bootRise 2.6s cubic-bezier(.32, .5, .2, 1) forwards;
-}
-@keyframes bootRise {
-  0%   { transform: scaleY(0.05) scaleX(0.55); opacity: .75; }
-  35%  { transform: scaleY(0.30) scaleX(0.80); opacity: 1; }
-  /* Tall enough to leave the screen rather than stop at the edge of it: the
-     tip has to clear the top of the fitted scene, not the top of the viewBox. */
-  100% { transform: scaleY(1.42) scaleX(1.08); opacity: 1; }
-}
-
-#boot .fl { animation: bootFlicker 1.15s ease-in-out infinite alternate; }
-#boot .fl.deep { fill: #c2661f; opacity: .82; }
-#boot .fl.mid  { fill: #d8a25f; animation-duration: .87s; }
-#boot .fl.hot  { fill: #f6c877; animation-duration: .64s; }
-@keyframes bootFlicker {
-  from { transform: scaleY(.94) scaleX(1.04) translateX(-1px); }
-  to   { transform: scaleY(1.06) scaleX(.95) translateX(1px); }
-}
-#boot .fl { transform-origin: 54px 78px; }
-
-/* Firelight on the wall. A CSS gradient rather than a giant animated SVG
-   ellipse: the SVG version had to be declared once per half, which meant two
-   elements sharing one gradient id — invalid, and resolved to whichever the
-   parser saw first. This also gives the compositor a single layer to fade
-   instead of a huge shape to rescale every frame. */
-#boot .glow {
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(60% 42% at 50% 78%,
-      rgba(246, 200, 119, 0.30) 0%,
-      rgba(194, 102, 31, 0.11) 55%,
-      rgba(194, 102, 31, 0) 78%);
-  opacity: .25;
-  animation: bootGlowUp 2.6s ease-out forwards;
-  will-change: opacity;
-}
-@keyframes bootGlowUp { from { opacity: .2; } to { opacity: 1; } }
-
-#boot .embers { animation: bootEmber 1.9s ease-in-out infinite alternate; }
-@keyframes bootEmber { from { opacity: .55; } to { opacity: 1; } }
-
-/* Handed over from the activity's own copy, which has been burning while the
-   server woke up: no climb, straight to a fire at full height. */
-#boot.lit .fire {
-  animation: none;
-  transform: scaleY(1.42) scaleX(1.08);   /* the end of bootRise, exactly */
-}
-#boot.lit .glow { animation: none; opacity: 1; }
-
-/* Ready: the halves draw back. */
-#boot.parting .bh.l { transform: translateX(-100%); }
-#boot.parting .bh.r { transform: translateX(100%); }
-
-@media (prefers-reduced-motion: reduce) {
-  /* No climbing, no flicker, no curtain — just a lit hearth that fades. */
-  #boot .fire, #boot .fl, #boot .glow, #boot .embers { animation: none; }
-  #boot .fire { transform: none; }
-  #boot .bh { transition: opacity .3s linear; }
-  #boot.parting .bh.l, #boot.parting .bh.r { transform: none; opacity: 0; }
-}
+   The loading screen's fire lives in public/hearthfire.js, styles and all, so
+   the phone's boot.html and the app draw it from the one file. */
 
 /* ---- extensions -----------------------------------------------------------
    A repository address goes in the box; what comes back is listed underneath
@@ -5783,6 +5868,27 @@ body.nopencil .sheetrow[data-act="select"] { display: none; }
   letter-spacing: 0.04em;
 }
 .turnmark::before { content: "\25B8"; color: var(--lumiverse-primary); }
+
+/* What Story World noticed in the prose: an event kept, a group named, the
+   party's standing moving, supplies running down. Quiet, like the turn mark —
+   a small star or sign and a few words in the display face. */
+.worldmark {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.3rem;
+  font-family: var(--lumiverse-font-display);
+  font-size: 0.86em;
+  color: var(--lumiverse-text-dim);
+  letter-spacing: 0.03em;
+}
+.worldmark::before { color: var(--lumiverse-primary); }
+.worldmark.event::before { content: "\2727"; }
+.worldmark.faction::before { content: "\2691"; }
+.worldmark.supplies::before { content: "\25C6"; }
+.worldmark.standing::before { content: "\2696"; }
+.worldmark.standing b { font-weight: 600; color: var(--hearth-mend); }
+.worldmark.standing.down b { color: var(--hearth-hurt); }
+.scenewhere.passed { font-style: italic; }
 
 /* ---- the storybook ----------------------------------------------------------
    What the game is going to be about, asked once at the top of a new one. It
@@ -6942,3 +7048,1653 @@ body.guest #guideBtn { display: none !important; }
 
 .guidedadd { display: flex; gap: 0.4rem; align-items: center; }
 .guidedadd input { flex: 1; min-width: 0; }
+
+/* ---- apocrypha --------------------------------------------------------------
+   The second shelf. Everything here is drawn from the theme's own variables,
+   so it follows a chat's gilt like the rest of the room. */
+
+.shelfwings { margin: 0 0 0.9rem; }
+.shelfwings button { letter-spacing: 0.06em; }
+
+/* An omen: an idea not yet a book. Slimmer, paler, and a little apart. */
+.spine.omen { filter: saturate(0.55) brightness(0.92); opacity: 0.85; }
+
+.apocdialog label { display: block; margin: 0.5rem 0; }
+.apocchapter {
+  margin: 0.9rem 0;
+  padding: 0.7rem 0.75rem 0.5rem;
+  border: 1px solid var(--lumiverse-border);
+  border-radius: var(--lumiverse-radius-sm);
+  background: color-mix(in srgb, var(--lumiverse-bg-deep) 40%, transparent);
+}
+.apocchead { display: flex; gap: 0.4rem; align-items: center; margin-bottom: 0.4rem; }
+.apocchead input {
+  flex: 1; min-width: 0;
+  font-family: var(--lumiverse-font-display);
+  font-size: 1rem;
+  color: var(--lumiverse-primary);
+}
+.apocchapter > textarea { width: 100%; box-sizing: border-box; margin-bottom: 0.4rem; }
+.apocscene { margin: 0.4rem 0; }
+
+/* The chat's place in its story, in the Scene dialog. */
+#sceneTale, #sceneNotes { width: 100%; margin-bottom: 0.5rem; }
+.talescenes { display: flex; flex-direction: column; gap: 0.25rem; }
+.talechapter {
+  margin: 0.55rem 0 0.15rem;
+  font-family: var(--lumiverse-font-display);
+  font-size: 0.78rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--lumiverse-text-dim);
+}
+.talescene {
+  display: flex; justify-content: space-between; align-items: center; gap: 0.6rem;
+  width: 100%;
+  padding: 0.45rem 0.65rem;
+  text-align: left;
+  background: color-mix(in srgb, var(--lumiverse-bg-deep) 45%, transparent);
+  border: 1px solid var(--lumiverse-border);
+  border-radius: var(--lumiverse-radius-sm);
+  color: var(--lumiverse-text-muted);
+  font: inherit;
+  cursor: pointer;
+}
+.talescene em { font-style: normal; font-size: 0.75rem; letter-spacing: 0.06em; color: var(--lumiverse-text-dim); }
+.talescene.now {
+  border-color: color-mix(in srgb, var(--lumiverse-primary) 60%, transparent);
+  background: color-mix(in srgb, var(--lumiverse-primary) 14%, transparent);
+  color: var(--lumiverse-primary);
+  cursor: default;
+}
+.talescene.now em { color: var(--lumiverse-primary); }
+.talescene.done span, .talescene.skipped span { opacity: 0.6; }
+.talescene.skipped span { text-decoration: line-through; }
+/* Well clear of Cancel and Save: these act at once, and a thumb aiming for
+   one should not land on the other. */
+.taleacts {
+  display: flex; gap: 0.5rem; justify-content: flex-end; flex-wrap: wrap;
+  margin: 0.6rem 0 1.4rem;
+  padding-bottom: 1.1rem;
+  border-bottom: 1px solid var(--lumiverse-border);
+}
+
+/* Zoom, for a press instead of a pinch. Bottom corner, out of the tree's way. */
+.treezoom {
+  position: absolute;
+  right: 0.75rem;
+  bottom: 0.75rem;
+  display: flex;
+  gap: 0.3rem;
+  padding: 0.25rem;
+  border: 1px solid var(--lumiverse-border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--lumiverse-bg-deep) 80%, transparent);
+}
+.treezoom .ico { width: 34px; height: 34px; }
+
+/* Desk mode: an address and a code, set large enough to read across a desk. */
+.deskaddr {
+  margin: 0.3rem 0;
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 1.05rem;
+  color: var(--lumiverse-primary);
+  word-break: break-all;
+  user-select: all;
+}
+.deskcode {
+  margin: 0.2rem 0 0.8rem;
+  font-family: var(--lumiverse-font-display);
+  font-size: 2.2rem;
+  letter-spacing: 0.12em;
+  color: var(--lumiverse-primary);
+}
+.pairbox form { display: flex; gap: 0.5rem; justify-content: center; flex-wrap: wrap; margin-top: 0.8rem; }
+.pairbox input {
+  width: 9rem;
+  text-align: center;
+  font-size: 1.4rem;
+  letter-spacing: 0.15em;
+}
+.seatnote { opacity: 0.75; font-size: 0.92rem; }
+
+/* ---- presets and the grimoire ---------------------------------------------
+   Four views of one thing — the library, how replies are generated, the order
+   of the prompt, the spells — on one strip shared by two panels. Built for a
+   thumb first: every control is a 44px target, names wrap instead of being
+   cut, and the actions on a row live behind its ⋯ rather than in a row of
+   small buttons. */
+
+:root {
+  /* Patterns are code, and code wants a face where every character is the
+     same width and a 0 is not an O. Whatever the device has. */
+  --hearth-mono: ui-monospace, "JetBrains Mono", "Fira Code", "Cascadia Mono", Menlo, Consolas,
+                 "Roboto Mono", "Droid Sans Mono", "Liberation Mono", monospace;
+}
+.mono, textarea.mono, code.mono, pre.mono {
+  font-family: var(--hearth-mono);
+  font-size: 0.86rem;
+  letter-spacing: 0;
+  tab-size: 2;
+}
+textarea.mono { font-size: max(16px, 0.9rem); line-height: 1.45; white-space: pre-wrap; word-break: break-all; }
+
+.pviews {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 2px;
+  margin: 0 0 1rem;
+  padding: 3px;
+  border: 1px solid var(--lumiverse-border);
+  border-radius: var(--lumiverse-radius);
+  background: color-mix(in srgb, var(--lumiverse-bg-deep) 55%, transparent);
+}
+.pviews button {
+  position: relative;
+  min-height: 44px;
+  padding: 0.3rem 0.2rem;
+  border: 0;
+  border-radius: var(--lumiverse-radius-sm);
+  background: none;
+  color: var(--lumiverse-text-muted);
+  font-family: var(--lumiverse-font-display);
+  font-size: 0.82rem;
+  line-height: 1.15;
+  cursor: pointer;
+  /* "Prompt blocks" wraps onto two lines on a phone rather than being cut. */
+  white-space: normal;
+}
+.pviews button.on {
+  color: var(--lumiverse-text);
+  background: color-mix(in srgb, var(--lumiverse-primary) 20%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lumiverse-primary) 45%, transparent);
+}
+.pviews button.dirty::after {
+  content: "";
+  position: absolute; top: 6px; right: 6px;
+  width: 7px; height: 7px; border-radius: 50%;
+  background: var(--lumiverse-primary);
+}
+
+.pbar { display: flex; align-items: flex-end; gap: 0.25rem; margin: 0.2rem 0 0.4rem; }
+.pbar .ico, .listbar .ico { width: 44px; height: 44px; }
+.pbar .sortpick { margin: 0; flex: 0 1 11rem; }
+.pbar .sortpick select { margin-top: 0.2rem; padding: 0.45rem 0.55rem; }
+.pselbar { position: sticky; top: 0; margin: 0 0 0.4rem; z-index: 3; }
+
+/* Cards: the name is the loudest thing on them, and it is never cut short. */
+.cardlist > .rowwrap { margin: 0 0 0.45rem; }
+.pcard, .spellcard, .blockcard {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 56px;
+  padding: 0.45rem 0.3rem 0.45rem 0.7rem;
+  border: 1px solid var(--lumiverse-border);
+  border-radius: var(--lumiverse-radius);
+  background: color-mix(in srgb, var(--lumiverse-bg-deep) 35%, transparent);
+  cursor: default;
+}
+.pcard:hover, .spellcard:hover, .blockcard:hover { background: color-mix(in srgb, var(--lumiverse-bg-hover) 70%, transparent); }
+.pcard.active { border-color: color-mix(in srgb, var(--lumiverse-primary) 55%, transparent); box-shadow: inset 3px 0 0 var(--lumiverse-primary); }
+.pcard .meta, .spellcard .meta, .blockcard .meta {
+  flex: 1; min-width: 0;
+  padding: 0.25rem 0;
+  cursor: pointer;
+}
+.pcard .t, .spellcard .t, .blockcard .t {
+  display: block;
+  font-family: var(--lumiverse-font-display);
+  font-size: 1rem;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.pcard .meta .s, .spellcard .meta .s, .blockcard .meta .s {
+  white-space: normal; overflow: visible;
+  margin-top: 0.15rem;
+}
+.spellcard code.s {
+  display: block;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  color: var(--lumiverse-text-hint);
+  font-size: 0.76rem;
+}
+.pcard > .ico, .spellcard > .ico, .blockcard > .ico { width: 44px; height: 44px; flex: none; }
+.spellcard > .switch, .blockcard > .switch { margin: 0; padding: 0.7rem 0.25rem; flex: none; }
+.spellcard.off .t, .blockcard.off .t { opacity: 0.55; }
+.spellcard.resting { border-style: dashed; }
+.activebadge {
+  font-weight: normal;
+  font-family: var(--lumiverse-font-display);
+  color: var(--lumiverse-primary);
+}
+
+/* Drag by the grip and only by the grip: the rest of the card scrolls. */
+.grip {
+  display: grid; place-items: center;
+  flex: none;
+  width: 30px; height: 44px;
+  margin-left: -0.35rem;
+  color: var(--lumiverse-text-hint);
+  cursor: grab;
+  touch-action: none;
+}
+.grip svg { width: 16px; height: 16px; fill: currentColor; stroke: none; }
+.dragging {
+  position: relative; z-index: 5;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55);
+  transition: none !important;
+}
+.cardlist > .rowwrap, .blocklist > .blockcard { transition: transform 0.12s ease; }
+.list.selecting .grip { display: none; }
+
+/* Chips: the filter row, and the little labels on a card. */
+.chips { display: flex; flex-wrap: wrap; gap: 0.35rem; margin: 0.2rem 0 0.7rem; }
+.chips > button {
+  min-height: 36px;
+  padding: 0.3rem 0.8rem;
+  border: 1px solid var(--lumiverse-border);
+  border-radius: 999px;
+  background: none;
+  color: var(--lumiverse-text-muted);
+  font: inherit; font-size: 0.85rem;
+  cursor: pointer;
+}
+.chips > button.on {
+  color: var(--lumiverse-text);
+  border-color: color-mix(in srgb, var(--lumiverse-primary) 60%, transparent);
+  background: color-mix(in srgb, var(--lumiverse-primary) 16%, transparent);
+}
+.chips.small { margin: 0.25rem 0 0.1rem; gap: 0.25rem; }
+.chips.small i {
+  font-style: normal;
+  font-size: 0.72rem;
+  line-height: 1.5;
+  padding: 0 0.45rem;
+  border-radius: 999px;
+  border: 1px solid var(--lumiverse-border);
+  color: var(--lumiverse-text-muted);
+}
+.chips.small i.owner { color: var(--lumiverse-primary); border-color: color-mix(in srgb, var(--lumiverse-primary) 40%, transparent); }
+.chips.small i.owner.shared { color: var(--lumiverse-text-muted); border-color: var(--lumiverse-border); }
+.chips.small i.rest { border-style: dashed; color: var(--lumiverse-text-dim); }
+.chips.small i.warn { color: var(--hearth-hurt); border-color: color-mix(in srgb, var(--hearth-hurt) 50%, transparent); }
+
+/* Generation: grouped, each group with a word on what it is for. */
+.gengroup {
+  margin: 0 0 0.9rem;
+  padding: 0.2rem 0.85rem 0.3rem;
+  border: 1px solid var(--lumiverse-border);
+  border-radius: var(--lumiverse-radius);
+  background: color-mix(in srgb, var(--lumiverse-bg-deep) 25%, transparent);
+}
+.gengroup h3 { margin-top: 0.9rem !important; }
+.gengroup .hint { margin-top: -0.4rem; }
+.gengroup input[type="range"] { min-height: 32px; }
+.keptlist { display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr); gap: 0.25rem 0.8rem; margin: 0.5rem 0 0; }
+.keptlist dt { color: var(--lumiverse-text-muted); overflow-wrap: anywhere; }
+.keptlist dd { margin: 0; color: var(--lumiverse-text-dim); overflow-wrap: anywhere; }
+
+/* The bar that holds Save while something is unsaved. */
+.savebar {
+  position: sticky; bottom: 0;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem;
+  margin: 0.8rem -1.1rem 0;
+  padding: 0.6rem 1.1rem calc(0.6rem + env(safe-area-inset-bottom, 0px));
+  background: color-mix(in srgb, var(--lumiverse-bg-elevated) 96%, transparent);
+  backdrop-filter: blur(6px);
+  box-shadow: 0 -1px 0 color-mix(in srgb, var(--lumiverse-primary) 30%, transparent);
+  z-index: 4;
+}
+.savebar[hidden] { display: none; }
+.savebar .solid, .savebar .ghost { width: auto; min-height: 44px; margin: 0; padding: 0.5rem 1.2rem; }
+.savebar .wide { flex: 1; }
+.savebar .hint { flex-basis: 100%; margin: 0; }
+.savebar .hint:empty { display: none; }
+.dirtynote { flex: 1; font-size: 0.85rem; color: var(--lumiverse-primary); }
+
+/* Prompt blocks, as cards. */
+.blocklist { display: flex; flex-direction: column; gap: 0.4rem; margin: 0.6rem 0; }
+.blockcard { padding-left: 0.5rem; }
+.blockcard.marker { border-style: dashed; background: none; }
+.blockcard .bdot { margin: 0 0.15rem; }
+
+/* ---- the full-screen editors ---- */
+
+dialog.fulledit {
+  width: 100vw; max-width: 46rem;
+  height: 100dvh; max-height: 100dvh;
+  margin: 0 auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  display: none;
+  flex-direction: column;
+  background: var(--lumiverse-bg-elevated);
+}
+dialog.fulledit[open] { display: flex; }
+dialog.fulledit::before, dialog.fulledit::after { content: none; }
+@media (min-width: 760px) {
+  dialog.fulledit { height: 92dvh; margin: 4dvh auto; border-radius: var(--lumiverse-radius); border: 1px solid var(--lumiverse-border); }
+}
+.fehead {
+  display: flex; align-items: center; gap: 0.4rem;
+  padding: calc(0.5rem + env(safe-area-inset-top, 0px)) 0.6rem 0.5rem;
+  border-bottom: 1px solid var(--lumiverse-border);
+  background: color-mix(in srgb, var(--lumiverse-bg-deep) 50%, transparent);
+}
+.fehead .ico { width: 44px; height: 44px; flex: none; }
+.fehead .ico svg { width: 20px; }
+.fehead .solid { width: auto; min-height: 44px; margin: 0; padding: 0.45rem 1.1rem; flex: none; }
+.fetitle {
+  flex: 1; min-width: 0; margin: 0;
+  background: none; border-color: transparent;
+  font-family: var(--lumiverse-font-display);
+  font-size: 1.1rem;
+  color: var(--lumiverse-primary);
+}
+.fetitle:focus { border-color: var(--lumiverse-border-hover); }
+.fetitle[readonly] { color: var(--lumiverse-text-muted); }
+.febody {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0.6rem 1rem calc(2rem + env(safe-area-inset-bottom, 0px));
+  overscroll-behavior: contain;
+}
+.febody h3 {
+  margin: 1.2rem 0 0.7rem;
+  font-family: var(--lumiverse-font-heading);
+  font-size: 0.8rem; font-weight: 600;
+  letter-spacing: 0.14em; text-transform: uppercase;
+  color: var(--lumiverse-primary-muted, var(--lumiverse-text-muted));
+}
+.febody h4 { margin: 0.9rem 0 0.35rem; font-family: var(--lumiverse-font-display); font-weight: normal; color: var(--lumiverse-text-muted); }
+.febody .row { display: flex; gap: 0.6rem; align-items: flex-end; flex-wrap: wrap; }
+.febody .row > * { flex: 1 1 9rem; }
+.febody .row > .ghost, .febody .row > .solid { min-height: 44px; margin: 0 0 1rem; }
+.febody .check.febig { display: flex; align-items: center; gap: 0.6rem; min-height: 44px; margin: 0 0 0.4rem; font-size: 0.95rem; color: var(--lumiverse-text); }
+.febody .check.febig input { width: 22px; height: 22px; margin: 0; flex: none; }
+.febody .check.notinuse { opacity: 0.6; }
+.feerror {
+  margin: 0.4rem 0 0.8rem;
+  padding: 0.55rem 0.75rem;
+  border-radius: var(--lumiverse-radius-sm);
+  border: 1px solid color-mix(in srgb, var(--hearth-hurt) 55%, transparent);
+  background: color-mix(in srgb, var(--hearth-hurt) 12%, transparent);
+  color: var(--lumiverse-text);
+  font-size: 0.88rem;
+  overflow-wrap: anywhere;
+}
+.feerror[hidden] { display: none; }
+
+.sptabs {
+  display: flex; gap: 0.2rem;
+  overflow-x: auto;
+  padding: 0.35rem 0.6rem;
+  border-bottom: 1px solid var(--lumiverse-border);
+  scrollbar-width: none;
+}
+.sptabs::-webkit-scrollbar { display: none; }
+.sptabs button {
+  flex: none;
+  min-height: 40px;
+  padding: 0.3rem 0.85rem;
+  border: 0; border-radius: 999px;
+  background: none;
+  color: var(--lumiverse-text-muted);
+  font-family: var(--lumiverse-font-display);
+  font-size: 0.88rem;
+  cursor: pointer;
+}
+.sptabs button.on { color: var(--lumiverse-text); background: color-mix(in srgb, var(--lumiverse-primary) 20%, transparent); }
+
+.flagrow { display: flex; flex-wrap: wrap; gap: 0.3rem; margin: -0.5rem 0 0.4rem; }
+.flagrow button {
+  min-height: 36px;
+  padding: 0.2rem 0.6rem;
+  border: 1px solid var(--lumiverse-border);
+  border-radius: var(--lumiverse-radius-sm);
+  background: none;
+  color: var(--lumiverse-text-dim);
+  font-family: var(--hearth-mono);
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+.flagrow button.on { color: var(--lumiverse-text); border-color: color-mix(in srgb, var(--lumiverse-primary) 60%, transparent); background: color-mix(in srgb, var(--lumiverse-primary) 14%, transparent); }
+#sp_compiled { margin-bottom: 1rem; color: var(--lumiverse-text-dim); font-size: 0.78rem; overflow-wrap: anywhere; }
+#sp_compiled.bad, #tc_status.bad { color: var(--hearth-hurt); }
+
+.tcout {
+  min-height: 2.6rem;
+  max-height: 40dvh;
+  overflow: auto;
+  margin: 0;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--lumiverse-border);
+  border-radius: var(--lumiverse-radius-sm);
+  background: var(--lumiverse-bg);
+  color: var(--lumiverse-text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.tcout mark {
+  color: var(--lumiverse-bg-deep);
+  background: color-mix(in srgb, var(--lumiverse-primary) 85%, white);
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--lumiverse-primary) 80%, transparent);
+}
+
+/* The row menu: the panel menu's look, fixed to the screen. */
+.moremenu.popmenu { position: fixed; top: 0; right: 0; z-index: 90; max-width: calc(100vw - 16px); }
+.popmenu .morerow { min-height: 44px; border: 0; background: none; font: inherit; cursor: pointer; }
+.popmenu .morerow svg { stroke: currentColor; fill: none; stroke-width: 1.7; }
+.popmenu .morerow.danger { color: var(--hearth-hurt); }
+
+.chooselist { display: flex; flex-direction: column; gap: 0.35rem; max-height: 60dvh; overflow-y: auto; margin: 0 0 0.8rem; }
+.chooserow {
+  display: block; width: 100%;
+  min-height: 48px;
+  padding: 0.5rem 0.75rem;
+  text-align: left;
+  border: 1px solid var(--lumiverse-border);
+  border-radius: var(--lumiverse-radius-sm);
+  background: none;
+  color: var(--lumiverse-text);
+  font: inherit;
+  cursor: pointer;
+}
+.chooserow:hover { background: var(--lumiverse-bg-hover); }
+.chooserow .t { display: block; font-family: var(--lumiverse-font-display); overflow-wrap: anywhere; }
+.chooserow .s { display: block; font-size: 0.8rem; color: var(--lumiverse-text-dim); }
+.blockcard .s, .pcard .s, .spellcard .meta > .s { display: block; font-size: 0.82rem; color: var(--lumiverse-text-dim); }
+.spellcard .meta code.s { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 0.76rem; color: var(--lumiverse-text-hint); }
+/* A preset's name can be a sentence; on a chip it is a label, and the menu has it in full. */
+.chips.small i.owner { max-width: 13em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Hearth mobile preset editor: manuscript-inspired controls, preserved main rail. */
+.pviews { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.pviews button { min-width:0; min-height:48px; white-space:normal; overflow-wrap:break-word; }
+[data-panel="presets"] .presetname,
+[data-panel="presets"] .presetrow .name,
+[data-panel="presets"] .presetitem .name,
+[data-panel="presets"] .preset-card-title {
+  white-space:normal!important; overflow:visible!important; text-overflow:clip!important;
+  overflow-wrap:anywhere;
+}
+[data-panel="presets"] .presetrow,
+[data-panel="regex"] .regexrow { min-width:0; }
+[data-panel="presets"] .panelhead,
+[data-panel="regex"] .panelhead { border-bottom:1px solid rgba(194,149,78,.52); }
+[data-panel="presets"] .pviews,
+[data-panel="regex"] .pviews { border:1px solid rgba(194,149,78,.32); border-radius:12px; padding:6px; }
+[data-panel="presets"] [data-pview-pane],
+[data-panel="regex"] .list { min-width:0; }
+@media (max-width:650px) {
+  [data-panel="presets"] input, [data-panel="presets"] select,
+  [data-panel="regex"] input, [data-panel="regex"] select { max-width:100%; }
+  [data-panel="presets"] .pviews button, [data-panel="regex"] .pviews button { font-size:.95rem; }
+  [data-panel="presets"] .moremenu, [data-panel="regex"] .moremenu { max-height:70dvh; overflow-y:auto; }
+}
+
+/* Hearth Preset Archive — an original manuscript-style mobile treatment. */
+[data-panel="presets"],[data-panel="regex"] {
+ --archive-gold:#d6ad6e; --archive-dim:#a98a61; --archive-border:rgba(206,164,101,.29);
+ --archive-ink:#e9dfce;
+}
+[data-panel="presets"] .panelhead h2,[data-panel="regex"] .panelhead h2 {
+ font-family:var(--lumiverse-font-heading),"Cinzel",serif; letter-spacing:.055em; font-weight:500;
+}
+.hearth-heading-flourish { color:var(--archive-gold); font-size:.64em; vertical-align:middle; }
+[data-panel="presets"] .pviews,[data-panel="regex"] .pviews {
+ display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;
+ gap:9px!important; padding:12px!important; margin:12px 0 18px!important;
+ border:1px solid var(--archive-border)!important;border-radius:14px!important;
+ background:linear-gradient(155deg,rgba(104,75,42,.19),rgba(23,20,20,.26))!important;
+ box-shadow:inset 0 0 0 3px rgba(0,0,0,.12);
+}
+[data-panel="presets"] .pviews button,[data-panel="regex"] .pviews button {
+ display:flex;align-items:center;justify-content:center;min-height:51px;
+ padding:10px 8px!important; border:1px solid var(--archive-border)!important;
+ border-radius:9px!important; font-family:var(--lumiverse-font-heading),"Cinzel",serif!important;
+ letter-spacing:.02em;white-space:normal;overflow-wrap:anywhere;line-height:1.25;
+ background:rgba(10,10,12,.34)!important;color:#d8c9b2!important;
+}
+[data-panel="presets"] .pviews button.on,[data-panel="regex"] .pviews button.on {
+ color:#ffe5ad!important;border-color:rgba(239,188,103,.77)!important;
+ background:linear-gradient(160deg,rgba(134,95,46,.4),rgba(74,50,27,.28))!important;
+ box-shadow:inset 0 0 0 1px rgba(246,207,139,.17),0 0 13px rgba(174,119,54,.08);
+}
+.hearth-workspace-intro {display:flex;flex-direction:column;align-items:center;gap:4px;
+ padding:0 8px 15px;color:var(--archive-dim);text-align:center;}
+.hearth-ornament {font-size:14px;letter-spacing:.34em;color:var(--archive-gold);}
+.hearth-workspace-name {font-size:10px;letter-spacing:.12em;word-spacing:.28em;text-transform:uppercase;white-space:normal;text-align:center;}
+.hearth-preset-page {min-width:0;padding-bottom:24px;}
+.hearth-section-heading {text-align:center;margin:0 0 22px;padding:0 8px 16px;
+ border-bottom:1px solid var(--archive-border);}
+.hearth-section-heading .hearth-kicker {display:block;font-size:10px;letter-spacing:.24em;
+ text-transform:uppercase;color:var(--archive-gold);margin-bottom:9px;}
+.hearth-section-heading h3 {font-family:var(--lumiverse-font-display),"Marcellus SC",serif!important;
+ font-size:clamp(22px,6vw,29px)!important;font-weight:normal!important;
+ letter-spacing:.035em;margin:0 0 7px;color:#f0dec0;}
+.hearth-section-heading p {font-size:12px;color:#b8aa96;margin:0;line-height:1.55;}
+[data-panel="presets"] .gengroup {border:1px solid var(--archive-border);
+ border-radius:12px;padding:16px 14px;margin:0 0 13px;
+ background:linear-gradient(145deg,rgba(104,75,43,.12),rgba(0,0,0,.07));}
+[data-panel="presets"] .gengroup h3 {font-family:var(--lumiverse-font-display),"Marcellus SC",serif;
+ font-size:19px;font-weight:normal;color:#ebcc9c;letter-spacing:.035em;}
+[data-panel="presets"] .presetcard {border:1px solid var(--archive-border);
+ border-radius:12px;padding:14px;margin:11px 0 19px;background:rgba(127,89,48,.10);}
+[data-panel="presets"] .presetcard .pname {font-family:var(--lumiverse-font-display),"Marcellus SC",serif;
+ font-size:20px;overflow-wrap:anywhere;white-space:normal;}
+[data-panel="presets"] .pcard {border:1px solid var(--archive-border);
+ border-radius:11px;margin-bottom:8px;padding:11px 9px;min-height:63px;
+ background:rgba(106,74,40,.08);}
+[data-panel="presets"] .pcard.active {border-color:rgba(230,181,99,.72);
+ background:rgba(146,100,42,.17);}
+[data-panel="presets"] .pcard .t {font-family:var(--lumiverse-font-display),"Marcellus SC",serif;
+ font-size:16px;white-space:normal!important;overflow-wrap:anywhere;
+ text-overflow:clip!important;display:block;}
+[data-panel="presets"] .pcard .s {font-size:11px;line-height:1.5;
+ white-space:normal!important;overflow-wrap:anywhere;}
+[data-panel="presets"] .blocklist > * {border-color:var(--archive-border);}
+[data-panel="presets"] .savebar {padding:12px 0;}
+[data-panel="presets"] button:focus-visible,[data-panel="regex"] button:focus-visible {
+ outline:2px solid var(--archive-gold);outline-offset:2px;}
+@media(max-width:480px) {
+ [data-panel="presets"] .row {flex-wrap:wrap;}
+ [data-panel="presets"] .row>label {min-width:125px;flex:1;}
+ [data-panel="presets"] .pviews,[data-panel="regex"] .pviews {margin:8px 0 15px!important;}
+ [data-panel="presets"] .listbar {flex-wrap:wrap;gap:7px;}
+ [data-panel="presets"] input,[data-panel="presets"] select {max-width:100%;}
+}
+
+/* Preserve Hearth's bundled typography across the Presets workspace. */
+[data-panel="presets"], [data-panel="regex"] {font-family:var(--lumiverse-font-family),"EB Garamond",serif;}
+.hearth-workspace-name,.hearth-workspace-intro .hearth-workspace-name {font-family:var(--lumiverse-font-heading),"Cinzel",serif;letter-spacing:.1em;word-spacing:.2em;}
+.hearth-section-heading .hearth-kicker,[data-panel="presets"] .pviews button,[data-panel="regex"] .pviews button {font-family:var(--lumiverse-font-display),"Marcellus SC",serif!important;}
+[data-panel="presets"] input,[data-panel="presets"] select,[data-panel="presets"] textarea,[data-panel="presets"] button {font-family:var(--lumiverse-font-family),"EB Garamond",serif;}
+[data-panel="presets"] input[type="text"].regex-pattern,[data-panel="regex"] textarea,[data-panel="regex"] input[data-regex-pattern] {font-family:ui-monospace,SFMono-Regular,Consolas,monospace;}
+/* The knob is placed against the track, not against the label around it.
+   Against the label, the padding that makes a card's switch a decent target
+   pushed the knob up and out of its track entirely. */
+.switch span { position: relative; }
+
+/* Blur set to nothing: no frosted layer whatsoever. Chrome draws a backdrop
+   blur as a layer of its own, and on some graphics drivers it paints that layer
+   in the wrong place over a message — text hidden under a smeared copy of the
+   wallpaper, shifted off to one side. With the slider at zero there is no such
+   layer to misplace; the plates keep their tint from the opacity slider. */
+body.noglass .plate,
+body.noglass .hc-box,
+body.noglass[data-msgstyle="page"] #thread {
+  -webkit-backdrop-filter: none !important;
+          backdrop-filter: none !important;
+}
+
+/* ---- Story World -------------------------------------------------------------
+   What has happened in this chat, and when. A quiet line under the title, and
+   a window over the chat with four pages. The shapes come from the mockup the
+   design was settled on: the date set like an almanac, round icon tabs that
+   say their name when chosen, a gold line of time, a constellation of bonds,
+   threads drawn as threads, and shields. See public/storyworld.js. */
+
+.worldline {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  width: 100%;
+  min-height: 1.9rem;
+  margin: 0;
+  padding: 0.15rem 1rem 0.35rem;
+  border: 0;
+  background: none;
+  font-family: var(--lumiverse-font-family);
+  font-style: italic;
+  font-size: 0.92rem;
+  color: var(--lumiverse-prose-italic);
+  cursor: pointer;
+}
+.worldline:hover { color: var(--lumiverse-prose-dialogue); }
+.worldline .wlstar { color: var(--lumiverse-primary); font-style: normal; font-size: 0.8em; }
+.worldline #worldNote { font-style: normal; color: var(--lumiverse-prose-dialogue); }
+
+.worlddialog {
+  width: min(96vw, 32rem);
+  padding: 0;
+  background:
+    radial-gradient(90% 30% at 50% 0%, color-mix(in srgb, var(--lumiverse-primary) 14%, transparent), transparent 70%),
+    var(--lumiverse-bg-elevated);
+  border-top: 1px solid color-mix(in srgb, var(--lumiverse-primary) 70%, transparent);
+}
+.wdhead { position: relative; padding: 1.1rem 3rem 0; text-align: center; }
+.wdflourish { color: var(--lumiverse-primary); font-size: 0.8rem; }
+.wdhead h2 {
+  margin: 0.1rem 0 0;
+  font-family: var(--lumiverse-font-heading);
+  font-size: 0.78rem;
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+  color: var(--lumiverse-text-muted);
+}
+.wdhead .ico { position: absolute; right: 0.6rem; top: 0.6rem; }
+.wddate { display: flex; align-items: center; justify-content: center; gap: 0.9rem; padding: 0.6rem 1rem 0; }
+.wdmoon { width: 2.1rem; height: 2.1rem; flex: none; }
+.wdmoon circle { fill: var(--lumiverse-bg-hover); stroke: color-mix(in srgb, var(--lumiverse-primary) 60%, transparent); }
+.wdmoon path { fill: var(--lumiverse-text); }
+.wdday { font-family: var(--lumiverse-font-heading); font-weight: 600; font-size: 1.35rem; color: var(--lumiverse-primary-hover); line-height: 1.1; }
+.wdcal { font-style: italic; font-size: 0.95rem; color: var(--lumiverse-prose-italic); }
+.wdviewing { text-align: center; font-size: 0.9rem; color: var(--lumiverse-text-muted); padding-top: 0.4rem; }
+
+.wdtabs { display: flex; justify-content: center; gap: 0.55rem; padding: 0.9rem 0.8rem 0.7rem; }
+.wdtab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 2.75rem;
+  height: 2.75rem;
+  margin: 0;
+  padding: 0 0.7rem;
+  border-radius: 999px;
+  border: 1px solid var(--lumiverse-border-hover);
+  background: transparent;
+  color: var(--lumiverse-primary);
+  justify-content: center;
+}
+.wdtab svg { width: 1.15rem; height: 1.15rem; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.wdtab span { display: none; font-family: var(--lumiverse-font-display); font-size: 0.95rem; }
+.wdtab.on { border-color: var(--lumiverse-primary-hover); background: var(--lumiverse-bg-hover); color: var(--lumiverse-primary-hover); }
+.wdtab.on span { display: inline; }
+
+.wdwaiting { margin: 0 1rem 0.6rem; padding: 0.6rem 0.8rem; border: 1px solid var(--lumiverse-border-hover); border-radius: var(--lumiverse-radius); }
+.wdkicker { font-family: var(--lumiverse-font-heading); font-size: 0.68rem; letter-spacing: 0.22em; text-transform: uppercase; color: var(--lumiverse-text-muted); margin-bottom: 0.3rem; }
+.wdprop { display: flex; align-items: center; gap: 0.6rem; padding: 0.35rem 0; }
+.wdprop > div:first-child { flex: 1; min-width: 0; }
+.wdpropbtns { display: flex; gap: 0.3rem; flex: none; }
+.wdpropbtns .ghost { width: auto; margin: 0; padding: 0.3rem 0.8rem; }
+.wdwhy { font-style: italic; font-size: 0.9rem; color: var(--lumiverse-prose-italic); margin-top: 0.15rem; }
+
+.wdbody { padding: 0.4rem 1.1rem 1.3rem; height: min(58dvh, 34rem); overflow-y: auto; border-top: 1px solid var(--lumiverse-border); }
+
+/* The line of time: a gold thread down the left, a mark for each event. */
+.wdline { list-style: none; margin: 0.6rem 0 0; padding: 0 0 0 1.6rem; position: relative; }
+.wdline::before {
+  content: ""; position: absolute; left: 0.5rem; top: 0.4rem; bottom: 0.4rem; width: 2px;
+  background: linear-gradient(to bottom, transparent, var(--lumiverse-primary-muted) 12%, var(--lumiverse-primary-muted) 88%, transparent);
+}
+.wdline li { position: relative; display: flex; align-items: flex-start; gap: 0.5rem; padding: 0.35rem 0 0.65rem; }
+.wddot { position: absolute; left: -1.38rem; top: 0.62rem; width: 0.7rem; height: 0.7rem; border-radius: 50%; background: var(--lumiverse-primary); box-shadow: 0 0 0 3px var(--lumiverse-bg-elevated); }
+.wdev { flex: 1; min-width: 0; }
+.wdevtitle { color: var(--lumiverse-text); }
+.wdevbody { font-size: 0.92rem; color: var(--lumiverse-text-muted); }
+.wdwhen, .wdsrc { font-size: 0.8rem; color: var(--lumiverse-text-muted); letter-spacing: 0.02em; }
+.wdpassed { justify-content: center; font-style: italic; font-size: 0.9rem; color: var(--lumiverse-prose-italic); }
+.wdpassed span::before, .wdpassed span::after { content: " — "; color: var(--lumiverse-primary-muted); }
+.wdsealed { color: var(--lumiverse-text-muted); font-style: italic; }
+.wdsealed .wddot { background: transparent; border: 1px dashed var(--lumiverse-primary-muted); }
+.wdrowbtns { display: flex; align-items: center; gap: 0.2rem; flex: none; }
+.wdx {
+  width: 1.75rem; height: 1.75rem; margin: 0; padding: 0; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 50%; border: 1px solid var(--lumiverse-border); background: none; color: var(--lumiverse-text-muted);
+}
+.wdx svg { width: 0.8rem; height: 0.8rem; fill: none; stroke: currentColor; stroke-width: 1.8; }
+.wdx:hover { color: var(--lumiverse-danger); border-color: var(--lumiverse-danger); }
+
+.wdtools { margin-top: 0.8rem; padding-top: 0.8rem; border-top: 1px solid var(--lumiverse-border); }
+.wdrow { display: flex; align-items: center; flex-wrap: wrap; gap: 0.45rem; margin: 0.45rem 0; }
+.wdrow input[type="text"], .wdrow input[type="number"] { flex: 1; min-width: 6rem; margin: 0; }
+.wdrow .ghost, .wdrow .solid, .wdrow .filebtn { width: auto; margin: 0; }
+.wdrow label { flex: 1; min-width: 7rem; margin: 0; }
+.wdround {
+  width: 2.5rem; height: 2.5rem; margin: 0; padding: 0; flex: none; border-radius: 50%;
+  border: 1px solid var(--lumiverse-border-hover); background: var(--lumiverse-bg); color: var(--lumiverse-primary-hover);
+}
+.wdmore { margin-top: 0.8rem; }
+.wdmore summary, .wdlog summary { cursor: pointer; color: var(--lumiverse-text-muted); font-size: 0.92rem; }
+.wdrun { padding: 0.4rem 0; border-bottom: 1px solid var(--lumiverse-border); font-size: 0.9rem; }
+.wddrop { font-size: 0.82rem; color: var(--lumiverse-text-muted); }
+.wddrop code { font-size: 0.78rem; word-break: break-word; }
+
+/* Bonds: you in the middle, the people who matter most around you. */
+.wdstars { position: relative; width: min(100%, 18rem); aspect-ratio: 1; margin: 0.6rem auto 1rem; }
+.wdstars svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.wdstars line { stroke: color-mix(in srgb, var(--lumiverse-primary) 70%, transparent); }
+.wdstars line.cold { stroke: var(--hearth-hurt); stroke-dasharray: 2 1.5; }
+.wdstar {
+  position: absolute; transform: translate(-50%, -50%);
+  width: 2.6rem; height: 2.6rem; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  font-family: var(--lumiverse-font-display); color: var(--lumiverse-primary);
+  background: var(--lumiverse-bg); border: 1px solid var(--lumiverse-primary-muted);
+}
+.wdstar.me { width: 3.4rem; height: 3.4rem; border: 2px solid var(--lumiverse-primary-hover); color: var(--lumiverse-text); }
+.wdstar em { position: absolute; top: 100%; margin-top: 0.15rem; white-space: nowrap; font-style: normal; font-family: var(--lumiverse-font-family); font-size: 0.75rem; color: var(--lumiverse-text-muted); }
+.wdbonds { list-style: none; margin: 0; padding: 0; }
+.wdbonds li { padding: 0.55rem 0; border-bottom: 1px solid var(--lumiverse-border); }
+.wdbondhead { display: flex; justify-content: space-between; gap: 0.5rem; }
+.wdbondhead b { color: var(--lumiverse-prose-dialogue); font-weight: 500; }
+.wdarrow { color: var(--lumiverse-primary-muted); }
+.wdbar { height: 3px; margin-top: 0.3rem; border-radius: 2px; background: var(--lumiverse-bg-deep); }
+.wdbar span { display: block; height: 100%; border-radius: 2px; background: var(--lumiverse-primary); }
+.wdbar span.cold { background: var(--hearth-hurt); }
+.wdlabel { font-family: var(--lumiverse-font-heading); font-size: 0.7rem; letter-spacing: 0.16em; text-transform: uppercase; color: var(--lumiverse-text-muted); margin-top: 0.3rem; }
+
+/* Threads, drawn as threads: frayed while open, knotted when settled. */
+.wdthreads { list-style: none; margin: 0; padding: 0; }
+.wdthreads li { display: flex; gap: 0.8rem; padding: 0.6rem 0; border-bottom: 1px solid var(--lumiverse-border); }
+.wdthreads svg { width: 1.6rem; height: 2.2rem; flex: none; fill: none; stroke: var(--lumiverse-primary); stroke-width: 2; stroke-linecap: round; }
+.wdthreads li.tied svg { stroke: var(--lumiverse-primary-muted); }
+.wdthreads li.tied svg circle { fill: var(--lumiverse-primary-muted); stroke: none; }
+.wdthreads li.tied .wdthread { color: var(--lumiverse-text-muted); }
+
+/* Factions: shields, then whichever one was chosen. */
+.wdshields { display: grid; grid-template-columns: repeat(auto-fill, minmax(6rem, 1fr)); gap: 0.6rem; margin: 0.6rem 0; }
+.wdfaction {
+  display: flex; flex-direction: column; align-items: center; gap: 0.35rem;
+  margin: 0; padding: 0.4rem; border: 0; border-radius: var(--lumiverse-radius); background: none; color: var(--lumiverse-text);
+  font-family: var(--lumiverse-font-display); font-size: 0.9rem; text-align: center;
+}
+.wdfaction:hover { background: var(--lumiverse-bg-hover); }
+.wdfaction img { width: 4.2rem; height: 5rem; }
+.wdnoarms { font-size: 2.4rem; color: var(--lumiverse-primary); }
+.wdfdetail { margin-top: 0.6rem; padding: 0.8rem; border: 1px solid var(--lumiverse-border-hover); border-radius: var(--lumiverse-radius); }
+.wdfdetail h3 { margin: 0 0 0.3rem; font-family: var(--lumiverse-font-heading); color: var(--lumiverse-primary-hover); }
+.wdstanding b { color: var(--hearth-mend); }
+.wdstanding.down b { color: var(--hearth-hurt); }
+.wdfedit fieldset { border: 1px solid var(--lumiverse-border); border-radius: var(--lumiverse-radius); margin: 0.6rem 0; padding: 0.6rem; }
+.wdcharges { display: grid; grid-template-columns: repeat(auto-fill, minmax(2.6rem, 1fr)); gap: 0.3rem; max-height: 13rem; overflow-y: auto; margin: 0.5rem 0; }
+.wdcharge {
+  aspect-ratio: 1; margin: 0; padding: 0; border-radius: 8px;
+  border: 1px solid var(--lumiverse-border); background: var(--lumiverse-bg); position: relative;
+}
+/* The charge drawn in the theme's gold with the file as a mask, so a black
+   silhouette is visible on a dark page and takes any theme's colour. */
+.wdcharge::after {
+  content: ""; position: absolute; inset: 14%;
+  background: var(--lumiverse-primary);
+  -webkit-mask: var(--charge) center / contain no-repeat;
+  mask: var(--charge) center / contain no-repeat;
+}
+.wdcharge.none::after { display: none; }
+.wdcharge.none { color: var(--lumiverse-text-muted); }
+.wdcharge.on { border-color: var(--lumiverse-primary-hover); background: var(--lumiverse-bg-hover); box-shadow: 0 0 0 2px color-mix(in srgb, var(--lumiverse-primary) 35%, transparent); }
+
+/* And in the chat, a guest's line looks the same. */
+body.guest .worldline { cursor: pointer; }
+
+/* ---- Hearthside and Banner: the face set into the message ------------------
+   Both draw the portrait inside the plate rather than beside it, so a message
+   and the person saying it are one thing over the wallpaper. Hearthside (the
+   style once called Portrait) sets the face in the top corner and lets the
+   prose wrap round it. Banner stretches it down the whole length of the
+   message, and on a long one the face travels with you as you read: it is
+   sticky inside its own column and the column is clipped to the plate.
+
+   The plate is the glass from further up — its blur and solidity are the
+   Look panel's two sliders — and `.who` is left to Page, which still uses it.
+   This section comes last so that, at the same specificity, it wins over the
+   rules these two styles grew up with. */
+
+:root { --inlay-w: min(calc(var(--banner-w-user, 150px) * 0.66), 32vw); }
+
+body[data-msgstyle="banner"] .msg,
+body[data-msgstyle="portrait"] .msg {
+  display: block;
+  position: relative;
+  min-height: 0;
+  padding: 0 0 1.1rem;
+  border: 0;
+}
+body[data-msgstyle="banner"] .who,
+body[data-msgstyle="portrait"] .who { display: none; }
+body[data-msgstyle="page"] .inlay { display: none; }
+
+body[data-msgstyle="banner"] .plate,
+body[data-msgstyle="portrait"] .plate,
+body.bleed[data-msgstyle="banner"] .plate {
+  position: relative;
+  min-width: 0;
+  max-width: var(--measure);
+  margin: 0 auto;
+  border: 1px solid var(--lumiverse-border);
+  border-left: 1px solid var(--lumiverse-border);
+  border-radius: 14px;
+  overflow: clip;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.045),
+    0 10px 34px rgba(0, 0, 0, 0.42);
+}
+
+.inlayface {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  color: inherit;
+}
+.inlay .medallion {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+  background-size: cover;
+  background-position: center top;
+  box-shadow: none;
+}
+.inlayface:focus-visible { outline: 2px solid var(--lumiverse-primary); outline-offset: -2px; }
+
+/* The name is flush left in both, with room kept clear for the four buttons. */
+body[data-msgstyle="banner"] .platename,
+body[data-msgstyle="portrait"] .platename {
+  display: block;
+  text-align: left;
+  padding-right: 7.2rem;
+  font-family: var(--lumiverse-font-display);
+  font-size: 1.15rem;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--lumiverse-primary);
+  white-space: normal;
+  overflow: visible;
+  margin: 0 0 0.1rem;
+}
+body[data-msgstyle="banner"] .msg.mine .platename,
+body[data-msgstyle="portrait"] .msg.mine .platename { color: var(--lumiverse-text-muted); }
+body[data-msgstyle="banner"] .meta-line,
+body[data-msgstyle="portrait"] .meta-line { text-align: left; justify-content: flex-start; margin-bottom: 0.5rem; }
+body[data-msgstyle="banner"] .swipes,
+body[data-msgstyle="portrait"] .swipes {
+  margin: 0 0 0.8rem;
+  padding-bottom: 0.6rem;
+  border-bottom: 1px solid var(--lumiverse-border);
+}
+body[data-msgstyle="banner"] .msg.mine .body,
+body[data-msgstyle="portrait"] .msg.mine .body { padding-left: 0; border-left: 0; color: var(--lumiverse-text-muted); }
+
+/* Four small round buttons in the plate's top-right corner. */
+body[data-msgstyle="banner"] .tools,
+body[data-msgstyle="portrait"] .tools {
+  position: absolute;
+  top: 0.55rem;
+  right: 0.55rem;
+  left: auto;
+  display: flex;
+  gap: 0.2rem;
+  padding: 0;
+  z-index: 4;
+}
+body[data-msgstyle="banner"] .tools button,
+body[data-msgstyle="portrait"] .tools button {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 50%;
+}
+body[data-msgstyle="banner"] .tools button svg,
+body[data-msgstyle="portrait"] .tools button svg { width: 13px; }
+
+/* -- Hearthside: the face in the corner, the prose round it -- */
+
+body[data-msgstyle="portrait"] .plate {
+  display: flow-root;
+  padding: 0.85rem 1rem 0.9rem;
+}
+body[data-msgstyle="portrait"] .inlay {
+  float: left;
+  width: var(--inlay-w);
+  aspect-ratio: 4 / 5;
+  /* Out to the plate's own corner, so the face is cut by its edge. */
+  margin: -0.85rem 1rem 0.6rem -1rem;
+}
+body[data-msgstyle="portrait"]:not(.bleed) .inlay .medallion {
+  border-bottom-right-radius: 12px;
+  box-shadow: inset -1px -1px 0 color-mix(in srgb, var(--lumiverse-primary) 40%, transparent);
+}
+body.bleed[data-msgstyle="portrait"] .inlay .medallion {
+  -webkit-mask-image:
+    linear-gradient(to right, #000 var(--fade-start), transparent 100%),
+    linear-gradient(to bottom, #000 var(--fade-start), transparent 100%);
+          mask-image:
+    linear-gradient(to right, #000 var(--fade-start), transparent 100%),
+    linear-gradient(to bottom, #000 var(--fade-start), transparent 100%);
+  -webkit-mask-composite: source-in;
+          mask-composite: intersect;
+}
+/* Nobody's picture: a small round monogram, not a big empty card. */
+body[data-msgstyle="portrait"] .inlay:has(.blank) {
+  width: 2.6rem;
+  height: 2.6rem;
+  aspect-ratio: 1;
+  margin: 0 0.8rem 0.3rem 0;
+}
+body[data-msgstyle="portrait"] .inlay .medallion.blank,
+body[data-msgstyle="banner"] .inlay .medallion.blank {
+  display: grid;
+  place-items: center;
+  width: 2.6rem;
+  height: 2.6rem;
+  border-radius: 50%;
+  font-size: 1.1rem;
+  background: var(--lumiverse-bg-hover);
+  box-shadow: 0 0 0 1px var(--lumiverse-border);
+  -webkit-mask-image: none;
+          mask-image: none;
+}
+
+/* -- Banner: the face the length of the message, travelling with you -- */
+
+:root { --banner-w: var(--banner-w-user, 150px); }
+body[data-msgstyle="banner"] .plate,
+body.bleed[data-msgstyle="banner"] .plate {
+  display: grid;
+  grid-template-columns: var(--banner-w) minmax(0, 1fr);
+  column-gap: 1.1rem;
+  align-content: start;
+  min-height: calc(var(--banner-w) * 1.15);
+  padding: 0.85rem 1rem 0.9rem 0;
+}
+body[data-msgstyle="banner"] .plate > * { grid-column: 2; min-width: 0; }
+body[data-msgstyle="banner"] .plate > .inlay {
+  grid-column: 1;
+  grid-row: 1 / span 12;
+  align-self: stretch;
+  position: relative;
+  margin: -0.85rem 0 -0.9rem;
+}
+body[data-msgstyle="banner"] .plate > .tools { grid-column: auto; }
+body[data-msgstyle="banner"] .inlayface {
+  position: sticky;
+  top: 0;
+  display: block;
+  height: 100%;
+  /* Short message: the face is as long as it is. Long one: capped, and it
+     rides down the column as you read. */
+  max-height: min(78dvh, calc(var(--banner-w) * 2.6));
+}
+body[data-msgstyle="banner"]:not(.bleed) .inlay .medallion:not(.blank) {
+  box-shadow: inset -1px 0 0 color-mix(in srgb, var(--lumiverse-primary) 40%, transparent);
+}
+body.bleed[data-msgstyle="banner"] .inlay .medallion:not(.blank) {
+  -webkit-mask-image:
+    linear-gradient(to right, #000 var(--fade-start), transparent 100%),
+    linear-gradient(to bottom, #000 80%, transparent 100%);
+          mask-image:
+    linear-gradient(to right, #000 var(--fade-start), transparent 100%),
+    linear-gradient(to bottom, #000 80%, transparent 100%);
+  -webkit-mask-composite: source-in;
+          mask-composite: intersect;
+}
+/* Nobody's picture: the column shrinks to a monogram. */
+body[data-msgstyle="banner"] .plate:has(.inlay .blank) {
+  grid-template-columns: 2.6rem minmax(0, 1fr);
+  min-height: 0;
+  padding-left: 0.9rem;
+}
+body[data-msgstyle="banner"] .plate:has(.inlay .blank) > .inlay { margin: 0; align-self: start; }
+body[data-msgstyle="banner"] .plate:has(.inlay .blank) .inlayface { height: auto; }
+
+@media (max-width: 700px) {
+  body[data-msgstyle="banner"] { --banner-w: min(var(--banner-w-user, 150px), 28vw); }
+  body[data-msgstyle="banner"] .plate,
+  body.bleed[data-msgstyle="banner"] .plate { column-gap: 0.8rem; padding-right: 0.8rem; }
+  body[data-msgstyle="portrait"] .plate { padding: 0.8rem 0.85rem 0.85rem; }
+  body[data-msgstyle="portrait"] .inlay { margin: -0.8rem 0.85rem 0.5rem -0.85rem; }
+  body[data-msgstyle="banner"] .platename,
+  body[data-msgstyle="portrait"] .platename { font-size: 1.02rem; }
+}
+
+/* ---- how someone is now --------------------------------------------------- */
+
+.statusdialog {
+  width: min(92vw, 22rem);
+  padding: 1.1rem 1.2rem 1.2rem;
+  background: var(--lumiverse-bg-elevated);
+  border-top: 1px solid color-mix(in srgb, var(--lumiverse-primary) 70%, transparent);
+}
+.statusdialog .stclose { position: absolute; top: 0.5rem; right: 0.5rem; }
+.sthead { display: flex; align-items: center; gap: 0.9rem; margin-bottom: 0.8rem; }
+.sthead h2 {
+  margin: 0;
+  font-family: var(--lumiverse-font-display);
+  font-size: 1.15rem;
+  color: var(--lumiverse-primary);
+}
+.stface {
+  flex: none;
+  width: 4.2rem;
+  aspect-ratio: 4 / 5;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background-size: cover;
+  background-position: center top;
+  box-shadow: 0 0 0 1px var(--lumiverse-border-hover), 0 6px 18px rgba(0, 0, 0, 0.45);
+  cursor: zoom-in;
+}
+.stface.blank {
+  display: grid;
+  place-items: center;
+  width: 3rem;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--lumiverse-bg-hover);
+  font-size: 1.2rem;
+  cursor: default;
+}
+.stnow {
+  font-family: var(--lumiverse-font-heading);
+  font-style: italic;
+  color: var(--lumiverse-text-hint);
+  margin-bottom: 0.35rem;
+}
+.stlist { list-style: none; margin: 0; padding: 0; }
+.stlist li {
+  display: grid;
+  grid-template-columns: 5.2rem minmax(0, 1fr);
+  gap: 0.6rem;
+  padding: 0.4rem 0;
+  border-top: 1px solid var(--lumiverse-border);
+}
+.stlist.preset li { display: block; }
+.stlabel {
+  font-family: var(--lumiverse-font-display);
+  font-size: 0.72rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--lumiverse-text-hint);
+  padding-top: 0.15rem;
+}
+/* With only a monogram there is no column worth keeping: wrap like Hearthside. */
+body[data-msgstyle="banner"] .plate:has(> .inlay .blank),
+body.bleed[data-msgstyle="banner"] .plate:has(> .inlay .blank) {
+  display: flow-root;
+  padding-left: 1rem;
+}
+body[data-msgstyle="banner"] .plate:has(> .inlay .blank) > .inlay { float: left; margin: 0 0.8rem 0.3rem 0; }
+.talescene.sealed { font-style: italic; color: var(--lumiverse-text-hint); cursor: default; opacity: 0.75; }
+.wdownrow { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 1rem; margin: 0.6rem 0 0.2rem; }
+.wdcharge.own { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lumiverse-primary) 55%, transparent); }
+
+/* How someone is now, opened under their portrait inside the message. */
+.inlaystatus {
+  clear: left;
+  margin: 0.2rem 0 0.8rem;
+  padding: 0.6rem 0.8rem 0.7rem;
+  border: 1px solid var(--lumiverse-border);
+  border-left: 2px solid color-mix(in srgb, var(--lumiverse-primary) 60%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--lumiverse-bg-deep) 45%, transparent);
+  animation: inlaystatus-in 0.18s ease-out;
+}
+
+.inlaystatus .linkish { margin-top: 0.4rem; }
+@keyframes inlaystatus-in { from { opacity: 0; transform: translateY(-4px); } }
+@media (prefers-reduced-motion: reduce) { .inlaystatus { animation: none; } }
+/* The story editor's randomize dice: one in the corner of every field. */
+.randwrap { position: relative; display: block; min-width: 0; }
+.randwrap.grow { flex: 1 1 auto; }
+.randwrap > input, .randwrap > textarea { width: 100%; padding-right: 2.4rem; }
+.randbtn {
+  position: absolute;
+  top: 0.4rem;
+  right: 0.4rem;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--lumiverse-primary) 30%, transparent);
+  background: color-mix(in srgb, var(--lumiverse-bg-deep) 55%, transparent);
+  color: color-mix(in srgb, var(--lumiverse-primary) 75%, transparent);
+  cursor: pointer;
+}
+.randwrap > input + .randbtn { top: 50%; margin-top: -13px; }
+.randbtn svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.5; }
+.randbtn circle { fill: currentColor; stroke: none; }
+.randbtn:hover { color: var(--lumiverse-primary); border-color: var(--lumiverse-border-hover); }
+.randbtn.rolling svg { animation: randroll 0.7s linear infinite; }
+.randbtn:disabled { cursor: progress; }
+@keyframes randroll { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .randbtn.rolling svg { animation: none; opacity: 0.5; } }
+
+/* The title and, under it, Story World's line: one block in the bar. */
+.titlestack {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.titlestack #barTitle { max-width: 100%; }
+.titlestack .worldline {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  min-height: 0;
+  padding: 0.05rem 0.4rem 0.1rem;
+  font-size: 0.8rem;
+  line-height: 1.2;
+  text-align: center;
+  white-space: nowrap;
+}
+/*
+ * The line spans the whole bar, not the title's width: it sits along the
+ * bar's foot, under the title and the buttons both, centred, on one line.
+ * The title is lifted by the same height so the two never touch.
+ */
+.bar { position: relative; }
+.bar .titlestack .worldline {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0.3rem;
+  margin: 0 auto;
+  width: max-content;
+  max-width: calc(100% - 1rem);
+  overflow: hidden;
+}
+.bar:has(#worldLine:not([hidden])) .title,
+.bar:has(#worldLine:not([hidden])) .barside { padding-bottom: 1.15rem; }
+.titlestack .worldline > span { display: inline; }
+/* How many readings wait for you: a small count, not words that need room. */
+/* A true circle for one digit, a pill for more; the title face's lining
+   numerals, centred, so the figure does not sit low as the prose face's do. */
+.titlestack .worldline #worldNote {
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  height: 1.4em;
+  min-width: 1.4em;
+  margin-left: 0.45em;
+  /* Cinzel's figures ride high in their line: measured, about 0.14em above
+     the middle of the badge. The extra top padding is what brings them down. */
+  padding: 0.27em 0.38em 0;
+  border-radius: 0.7em;
+  font-family: var(--lumiverse-font-display);
+  font-size: 0.8em;
+  font-style: normal;
+  font-weight: 700;
+  font-variant-numeric: lining-nums tabular-nums;
+  line-height: 1;
+  color: var(--lumiverse-bg-deep);
+  background: var(--lumiverse-primary);
+  vertical-align: 0.12em;
+}
+/* Where the browser can trim a line to its letters — top of the figures to their baseline — the box is the digit
+   itself, and centring the box centres the digit, in any font, on any phone. The padding above stood in for that,
+   measured on one browser, and on Android's, which seats the figures a pixel lower, the "1" sat low in its circle. */
+@supports (text-box: trim-both cap alphabetic) {
+  .titlestack .worldline #worldNote { padding: 0 0.38em; }
+  .titlestack .worldline #worldNote > b { display: block; font: inherit; text-box: trim-both cap alphabetic; }
+}
+.titlestack .worldline #worldNote[hidden] { display: none; }
+/* On a phone the bar takes a little more height while the line is there, so
+   a title on two lines and the line under it are not packed against the top. */
+@media (max-width: 700px) {
+  :root:has(#worldLine:not([hidden])) { --bar-h: 80px; }
+  .titlestack .worldline { font-size: 0.74rem; }
+}
+
+/* The diamond between messages sits in the gap between the plates, in front
+   of them, rather than on the top edge where the plate now covers it. */
+body[data-msgstyle="banner"] .msg + .msg::before,
+body[data-msgstyle="portrait"] .msg + .msg::before {
+  top: calc(-0.55rem - 3px);
+  z-index: 5;
+}
+.randundo {
+  position: absolute;
+  right: 0.45rem;
+  bottom: 0.3rem;
+  padding: 0.05rem 0.35rem;
+  font-size: 0.75rem;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--lumiverse-bg-deep) 80%, transparent);
+}
+.randwrap > input ~ .randundo { bottom: auto; top: 50%; right: 2.3rem; margin-top: -0.65rem; }
+
+/* ---- Banner: your own portrait on the right ---------------------------------
+   The character's face stands at the left of their message; yours mirrors it
+   at the right of yours, fading the other way, so a conversation reads as two
+   sides of a table. The buttons step left of the portrait to stay clear. */
+body[data-msgstyle="banner"] .msg.mine .plate,
+body.bleed[data-msgstyle="banner"] .msg.mine .plate {
+  grid-template-columns: minmax(0, 1fr) var(--banner-w);
+  padding: 0.85rem 0 0.9rem 1rem;
+}
+body[data-msgstyle="banner"] .msg.mine .plate > * { grid-column: 1; }
+body[data-msgstyle="banner"] .msg.mine .plate > .inlay { grid-column: 2; }
+body[data-msgstyle="banner"] .msg.mine .plate > .tools { grid-column: auto; right: calc(var(--banner-w) + 0.55rem); }
+body[data-msgstyle="banner"]:not(.bleed) .msg.mine .inlay .medallion:not(.blank) {
+  box-shadow: inset 1px 0 0 color-mix(in srgb, var(--lumiverse-primary) 40%, transparent);
+}
+body.bleed[data-msgstyle="banner"] .msg.mine .inlay .medallion:not(.blank) {
+  -webkit-mask-image:
+    linear-gradient(to left, #000 var(--fade-start), transparent 100%),
+    linear-gradient(to bottom, #000 80%, transparent 100%);
+          mask-image:
+    linear-gradient(to left, #000 var(--fade-start), transparent 100%),
+    linear-gradient(to bottom, #000 80%, transparent 100%);
+}
+/* No picture: the monogram sits at the right, the text wrapping round it. */
+body[data-msgstyle="banner"] .msg.mine .plate:has(> .inlay .blank),
+body.bleed[data-msgstyle="banner"] .msg.mine .plate:has(> .inlay .blank) { padding-left: 1rem; padding-right: 1rem; }
+body[data-msgstyle="banner"] .msg.mine .plate:has(> .inlay .blank) > .inlay { float: right; margin: 0 0 0.3rem 0.8rem; }
+body[data-msgstyle="banner"] .msg.mine .plate:has(> .inlay .blank) > .tools { right: 3.8rem; }
+@media (max-width: 700px) {
+  body[data-msgstyle="banner"] .msg.mine .plate,
+  body.bleed[data-msgstyle="banner"] .msg.mine .plate { padding-right: 0; padding-left: 0.8rem; }
+}
+.wdthreads li > div { flex: 1 1 auto; min-width: 0; }
+.wdthreads li > .linkish { flex: none; align-self: center; font-size: 0.82rem; }
+.wdaddthread { display: flex; gap: 0.5rem; align-items: center; margin: 0.6rem 0 1rem; }
+.wdaddthread input { flex: 1 1 auto; min-width: 0; }
+
+/* At a table the narrator has no face (see "the narrator has no face" above):
+   the in-message portrait goes too, and Banner's plate drops its column. */
+body[data-mode="tabletop"] .msg:not(.mine) .inlay { display: none; }
+body[data-mode="tabletop"][data-msgstyle="banner"] .msg:not(.mine) .plate,
+body.bleed[data-mode="tabletop"][data-msgstyle="banner"] .msg:not(.mine) .plate {
+  display: block;
+  min-height: 0;
+  padding-left: 1rem;
+}
+
+/* The plan's question, just above the writing line. */
+.sceneprompt {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  box-sizing: border-box;
+  width: calc(100% - 1.5rem);
+  max-width: var(--measure);
+  margin: 0 auto 0.5rem;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid color-mix(in srgb, var(--lumiverse-primary) 45%, transparent);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--lumiverse-bg-elevated) 92%, transparent);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  font-size: 0.92rem;
+  line-height: 1.35;
+  animation: sceneprompt-in 0.2s ease-out;
+}
+.sceneprompt[hidden] { display: none; }
+.sceneprompt .spstar { color: var(--lumiverse-primary); flex: none; }
+.sceneprompt .sptext { flex: 1 1 auto; min-width: 0; }
+.sceneprompt .spwhy { margin-top: 0.2rem; font-size: 0.8rem; font-style: italic; color: var(--lumiverse-text-hint); }
+.sceneprompt .spbtns { display: flex; flex-direction: column; align-items: center; gap: 0.25rem; flex: none; }
+.sceneprompt .spbtns .solid { padding: 0.3rem 0.9rem; }
+@keyframes sceneprompt-in { from { opacity: 0; transform: translateY(6px); } }
+@media (prefers-reduced-motion: reduce) { .sceneprompt { animation: none; } }
+
+/* Where is the story? Every scene, the one now marked. */
+.scenepicker { width: min(94vw, 26rem); max-height: 82dvh; display: flex; flex-direction: column; }
+.scenepicker[open] { display: flex; }
+.scenepicker .sphead { display: flex; align-items: center; justify-content: space-between; }
+.scenepicker .sphead h2 { margin: 0; font-family: var(--lumiverse-font-display); color: var(--lumiverse-primary); font-size: 1.15rem; }
+.scenepicker .splist { overflow-y: auto; display: flex; flex-direction: column; gap: 0.25rem; padding-bottom: 0.3rem; }
+.scenepicker .talescene { width: 100%; }
+.sceneprompt .spbtns .linkish { font-size: 0.78rem; white-space: nowrap; }
+
+/* The Offstage ledger: sealed, then the author's own pages. */
+.wdsealedledger { text-align: center; padding: 1rem 0.5rem 0.4rem; }
+.wdsealedledger .wdseal { color: var(--lumiverse-primary); font-size: 1.4rem; }
+.wdoffadd { display: grid; gap: 0.45rem; margin: 0.4rem 0 1rem; }
+.wdgoaltools { display: flex; gap: 0.7rem; flex-wrap: wrap; justify-content: flex-end; flex: none; }
+.wdledger li.achieved > div:first-child, .wdledger li.abandoned > div:first-child, .wdledger li.died > div:first-child { opacity: 0.72; }
+.wdoffadd.wdstir { grid-template-columns: 1fr auto; margin: 0.8rem 0 0.2rem; }
+.wdbad { color: #d98a6a; }
+.wdledger { list-style: none; margin: 0 0 1rem; padding: 0; }
+.wdledger > li { display: flex; gap: 0.6rem; align-items: flex-start; padding: 0.55rem 0; border-bottom: 1px solid var(--lumiverse-border); flex-wrap: wrap; }
+.wdledger > li > div { flex: 1 1 auto; min-width: 0; }
+.wdledger > li.abandoned, .wdledger > li.achieved { opacity: 0.6; }
+.wdledger details { flex-basis: 100%; font-size: 0.88rem; }
+.wdledger details ul { margin: 0.3rem 0 0; padding-left: 1.1rem; }
+.wdledgerbar { justify-content: space-between; align-items: center; }
+#wdRunDay { margin: 0.4rem 0 1rem; }
+
+/* The prompt inspector: what Story World remembered, and why. */
+.loreactive .memlooked { font-weight: normal; opacity: 0.7; text-transform: none; letter-spacing: 0; }
+.loreactive .memlist { list-style: none; margin: 6px 0 10px; padding: 0; display: grid; gap: 8px; }
+.loreactive .memlist li { padding: 8px 10px; border: 1px solid var(--lumiverse-border); border-radius: 8px; font-size: 0.92em; line-height: 1.4; color: var(--lumiverse-text); }
+.loreactive .memwhy { margin-top: 4px; font-size: 0.85em; color: var(--lumiverse-text-muted); font-style: italic; }
+.loreactive .memnone { margin: 6px 0 10px; font-size: 0.9em; opacity: 0.7; }
+.loreactive .memsub { margin-top: 4px; font-size: 0.8em; opacity: 0.75; text-transform: uppercase; letter-spacing: 0.08em; }
+
+/* Story World → Timeline: how the Steward is doing, at the top. */
+.wdhealth { margin: 0 0 12px; padding: 8px 12px; border: 1px solid var(--lumiverse-border); border-radius: 8px; font-size: 0.88em; color: var(--lumiverse-text-muted); display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; }
+.wdhealth.bad { border-color: var(--lumiverse-danger); color: var(--lumiverse-text); }
+.wdhealth.off { border-style: dashed; }
+
+/* ---- Story World settings ---------------------------------------------------
+ * Cards, not a form: each part of Story World is one card with its own mark, a
+ * line saying what it is, and a chip saying how it is set — so the panel can
+ * be read shut. Inside, short choices are pills, on/off is a switch, amounts
+ * are sliders with their value beside the name, and each says in a line what
+ * it does. The model settings sit under "…'s model" in each card, out of the way.
+ */
+#worldSettings { display: grid; gap: 0.9rem; }
+#worldSettings b { font-weight: 600; }
+.swbadge {
+  flex: none; display: grid; place-items: center; width: 2.3rem; height: 2.3rem; border-radius: 50%;
+  color: var(--lumiverse-primary);
+  background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--lumiverse-primary) 22%, transparent), color-mix(in srgb, var(--lumiverse-primary) 6%, transparent) 70%);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lumiverse-primary) 35%, transparent);
+}
+.swbadge svg { width: 1.25rem; height: 1.25rem; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.swbadge.big { width: 3rem; height: 3rem; }
+.swbadge.big svg { width: 1.6rem; height: 1.6rem; }
+.swhead { flex: 1; min-width: 0; display: grid; gap: 0.1rem; }
+.swhead b { font-family: var(--lumiverse-font-display); font-size: 1.05rem; color: var(--lumiverse-text); letter-spacing: 0.01em; }
+.swhead small { font-size: 0.84rem; color: var(--lumiverse-text-muted); line-height: 1.35; }
+
+.swhero {
+  display: flex; align-items: center; gap: 0.85rem; padding: 1rem 1rem;
+  border-radius: 16px; border: 1px solid var(--lumiverse-border-hover);
+  background:
+    radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--lumiverse-primary) 16%, transparent), transparent 60%),
+    var(--lumiverse-bg-elevated);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+  transition: filter 0.2s ease;
+}
+.swhero.off { filter: saturate(0.4); }
+#worldParts { display: grid; gap: 0.75rem; transition: opacity 0.2s ease; }
+#worldParts.notinuse { opacity: 0.45; }
+
+.swcard {
+  border-radius: 14px; border: 1px solid var(--lumiverse-border);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--lumiverse-bg-elevated) 92%, transparent), var(--lumiverse-bg));
+  overflow: hidden;
+}
+.swcard[open] { border-color: var(--lumiverse-border-hover); }
+.swcard > summary { display: flex; align-items: center; gap: 0.75rem; padding: 0.8rem 0.9rem; cursor: pointer; list-style: none; }
+.swcard > summary::-webkit-details-marker { display: none; }
+.swcard > summary:hover .swhead b { color: var(--lumiverse-primary-hover); }
+.swchip {
+  flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 0.18rem 0.6rem; border-radius: 999px; font-size: 0.78rem; letter-spacing: 0.03em;
+  color: var(--lumiverse-primary); border: 1px solid color-mix(in srgb, var(--lumiverse-primary) 35%, transparent);
+  background: color-mix(in srgb, var(--lumiverse-primary) 8%, transparent);
+}
+.swcard > summary::after { content: "\25BE"; color: var(--lumiverse-primary-muted); transition: transform 0.2s ease; }
+.swcard:not([open]) > summary::after { transform: rotate(-90deg); }
+.swbody { display: grid; gap: 1rem; padding: 0.3rem 1rem 1.1rem; border-top: 1px solid var(--lumiverse-border); padding-top: 1rem; }
+
+.swtext { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.2rem 0.6rem; }
+.swtext b { color: var(--lumiverse-text); font-size: 0.98rem; }
+.swtext em { font-style: normal; font-size: 0.85rem; color: var(--lumiverse-primary); }
+.swtext small, .swsays { display: block; width: 100%; font-size: 0.82rem; line-height: 1.4; color: var(--lumiverse-text-dim); }
+.swsays span[hidden] { display: none; }
+
+/* Switches: the checkbox itself, drawn as a track and a knob. */
+.swswitch { display: flex; align-items: center; gap: 0.9rem; cursor: pointer; }
+.swswitch .swtext { flex: 1; display: grid; justify-content: stretch; }
+.swswitch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.swknob {
+  flex: none; position: relative; width: 2.6rem; height: 1.5rem; border-radius: 999px;
+  background: var(--lumiverse-bg-deep); box-shadow: inset 0 0 0 1px var(--lumiverse-border-hover);
+  transition: background 0.2s ease, box-shadow 0.2s ease;
+}
+.swknob::after {
+  content: ""; position: absolute; top: 0.2rem; left: 0.2rem; width: 1.1rem; height: 1.1rem; border-radius: 50%;
+  background: var(--lumiverse-text-dim); transition: transform 0.2s ease, background 0.2s ease;
+}
+.swswitch input:checked + .swknob { background: color-mix(in srgb, var(--lumiverse-primary) 35%, var(--lumiverse-bg-deep)); box-shadow: inset 0 0 0 1px var(--lumiverse-primary); }
+.swswitch input:checked + .swknob::after { transform: translateX(1.1rem); background: var(--lumiverse-primary-hover); }
+.swswitch input:focus-visible + .swknob { outline: 2px solid var(--lumiverse-primary); outline-offset: 2px; }
+.swswitch.bare { flex: none; }
+
+/* Pills: a short choice, all of it in view. */
+.swfield { display: grid; gap: 0.45rem; }
+.swpills { display: flex; flex-wrap: wrap; gap: 0.35rem; padding: 0.25rem; border-radius: 999px; background: var(--lumiverse-bg-deep); box-shadow: inset 0 0 0 1px var(--lumiverse-border); }
+.swpills button {
+  flex: 1 1 auto; min-width: 4.5rem; padding: 0.42rem 0.7rem; border: 0; border-radius: 999px; cursor: pointer;
+  background: transparent; color: var(--lumiverse-text-muted); font-size: 0.92rem; transition: background 0.15s ease, color 0.15s ease;
+}
+.swpills button:hover { color: var(--lumiverse-text); }
+.swpills button[aria-checked="true"] {
+  color: var(--lumiverse-bg-deep); background: linear-gradient(180deg, var(--lumiverse-primary-hover), var(--lumiverse-primary));
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--lumiverse-primary) 35%, transparent);
+}
+
+.swslider { display: grid; gap: 0.35rem; }
+.swslider input[type="range"] { width: 100%; }
+.swplain { display: grid; gap: 0.35rem; font-size: 0.95rem; color: var(--lumiverse-text); }
+
+/* "…'s model": the plumbing, folded under each card. */
+.swmore { border-top: 1px dashed var(--lumiverse-border); padding-top: 0.6rem; }
+.swmore > summary { cursor: pointer; font-size: 0.88rem; color: var(--lumiverse-text-muted); list-style: none; }
+.swmore > summary::-webkit-details-marker { display: none; }
+.swmore > summary::before { content: "\2699  "; color: var(--lumiverse-primary-muted); }
+.swmore[open] { display: grid; gap: 0.7rem; }
+#worldSettings { line-height: 1.35; }
+#worldSettings .swhead b { font-size: 0.98rem; line-height: 1.2; }
+#worldSettings .swhero .swhead b { font-size: 1.05rem; }
+#worldSettings .swtext b { line-height: 1.25; }
+#worldSettings .swchip { max-width: 34%; }
+
+/* The ledger's "What they did": one block per deed, the quiet days folded into one line. */
+.wdledger > li.wdact { display: block; }
+.wdacthead { display: flex; justify-content: space-between; align-items: baseline; gap: 0.6rem; }
+.wdacthead b { font-weight: 600; color: var(--lumiverse-text-muted); }
+.wdactwhat { margin: 0.2rem 0 0.15rem; color: var(--lumiverse-text); }
+.wdoutcome { flex: none; font-size: 0.78rem; padding: 0.1rem 0.55rem; border-radius: 999px; border: 1px solid var(--lumiverse-border-hover); color: var(--lumiverse-text-muted); }
+.wdoutcome.succeeded { color: var(--hearth-mend); border-color: color-mix(in srgb, var(--hearth-mend) 50%, transparent); }
+.wdoutcome.failed { color: var(--hearth-hurt); border-color: color-mix(in srgb, var(--hearth-hurt) 50%, transparent); }
+.wdoutcome.threat { color: var(--lumiverse-primary); border-color: color-mix(in srgb, var(--lumiverse-primary) 50%, transparent); }
+.wdledger > li.wdact.quiet { opacity: 0.8; }
+
+/* The permanent way to carry a chat on, above the list of its files. */
+#filesDialog .carrybox { margin: 0.2rem 0 0.9rem; }
+#filesDialog .carrybox .hint { margin: 0.4rem 0.1rem 0; }
+
+/* ---- what came to pass offstage: a small pill under the cast bar, for a moment ---- */
+.newsanchor { position: relative; height: 0; z-index: 30; }
+.newstray {
+  position: absolute; left: 0.75rem; right: 0.75rem; top: 0.4rem;
+  display: grid; justify-items: center; gap: 0.3rem; pointer-events: none;
+}
+.newscard {
+  pointer-events: auto;
+  position: relative; overflow: hidden;
+  display: inline-flex; align-items: center; gap: 0.35rem;
+  max-width: min(100%, 26rem);
+  padding: 0.2rem 0.2rem 0.2rem 0.55rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--lumiverse-primary) 35%, transparent);
+  background: color-mix(in srgb, var(--lumiverse-bg-deep) 95%, transparent);
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+  box-shadow: 0 4px 14px -6px rgba(0, 0, 0, 0.6);
+  font-size: 0.8rem; line-height: 1.2;
+  cursor: pointer;
+  animation: newsin 0.28s ease-out both;
+}
+.newscard.out { animation: newsout 0.22s ease both; }
+@keyframes newsin { from { opacity: 0; transform: translateY(-5px); } }
+@keyframes newsout { to { opacity: 0; transform: translateY(-4px); } }
+.newsmark { flex: none; display: grid; place-items: center; color: var(--lumiverse-primary); }
+.newsmark svg { width: 12px; height: 12px; fill: currentColor; stroke: none; }
+.newsbody { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--lumiverse-text-dim, var(--lumiverse-text)); }
+.newsbody b { font-weight: 600; color: var(--lumiverse-primary); }
+.newsx { flex: none; width: 22px; height: 22px; border: 0; border-radius: 50%; background: none; color: var(--lumiverse-text-hint); padding: 0; cursor: pointer; display: grid; place-items: center; }
+.newsx svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2; }
+/* How long it has left, as a hairline running out along its foot. */
+.newstime {
+  position: absolute; left: 0; bottom: 0; height: 1px; width: 100%;
+  background: var(--lumiverse-primary); opacity: 0.5; transform-origin: left;
+  animation: newstime linear both;
+}
+@keyframes newstime { to { transform: scaleX(0); } }
+@media (prefers-reduced-motion: reduce) { .newscard, .newscard.out { animation: none; } }
+
+/* ---- a call (public/call.js) ----------------------------------------------------------------------------------- */
+.voiceset { margin-top: 0; }
+.voiceset label em { font-style: normal; color: var(--lumiverse-text-dim); margin-left: 0.4rem; }
+/* The call: on the right, beside send — not on the die's spot on the left, where it sat under the die. */
+.hc-call { left: auto; right: calc(15px + var(--hc-side) + 8px); }
+.hc-box:has(#callBtn:not([hidden])) { padding-right: calc(74px + var(--hc-ctl) + 8px); }
+/* No colour of its own: the die's gold, line and fill, from .hc-die svg — `currentColor` here was the button's
+   dark text colour, and the phone all but vanished against the box. */
+@media (min-width: 900px) {
+  .hc-call { right: calc(16px + var(--hc-side) + 8px); }
+  .hc-box:has(#callBtn:not([hidden])) { padding-right: calc(78px + var(--hc-ctl) + 8px); }
+}
+
+dialog.calld {
+  width: min(94vw, 26rem);
+  min-height: min(80dvh, 34rem);
+  display: none;
+  text-align: center;
+  padding: 2rem 1.4rem 1.6rem;
+  background: radial-gradient(120% 80% at 50% 0%, var(--lumiverse-bg-hover), var(--lumiverse-bg-deep));
+  --lvl: 0;
+}
+dialog.calld[open] { display: flex; flex-direction: column; align-items: center; justify-content: space-between; gap: 0.8rem; }
+dialog.calld::backdrop { background: rgba(4, 3, 2, 0.86); }
+.callface { position: relative; width: 9.5rem; height: 9.5rem; margin-top: 1rem; }
+.callface img, .callinitial {
+  position: relative; z-index: 1; width: 100%; height: 100%; border-radius: 50%; object-fit: cover;
+  border: 2px solid var(--lumiverse-border-hover); background: var(--lumiverse-bg-elevated);
+}
+.callinitial { display: grid; place-items: center; font: 600 3.2rem var(--lumiverse-font-heading); color: var(--lumiverse-primary); }
+.callinitial[hidden], .callface img[hidden] { display: none; }
+.callring {
+  position: absolute; inset: -0.6rem; border-radius: 50%;
+  border: 2px solid var(--lumiverse-primary); opacity: calc(0.25 + var(--lvl) * 0.75);
+  transform: scale(calc(1 + var(--lvl) * 0.22)); transition: transform 90ms linear, opacity 90ms linear;
+}
+.calld[data-state="thinking"] .callring, .calld[data-state="writing"] .callring { animation: callbreathe 1.6s ease-in-out infinite; }
+.calld[data-state="speaking"] .callring { border-color: var(--lumiverse-prose-dialogue, var(--lumiverse-primary)); }
+@keyframes callbreathe { 50% { transform: scale(1.12); opacity: 0.85; } }
+@media (prefers-reduced-motion: reduce) { .callring { transition: none; animation: none !important; } }
+.calld h2 { margin: 0.6rem 0 0; }
+.callstate { margin: 0; color: var(--lumiverse-text-muted); min-height: 1.4em; }
+.callcap {
+  margin: 0; min-height: 4.5em; max-height: 9em; overflow: auto; color: var(--lumiverse-text);
+  font-family: var(--lumiverse-font-family); line-height: 1.45; padding: 0 0.4rem;
+}
+.callbar { display: flex; gap: 1.4rem; justify-content: center; align-items: center; margin-top: 0.4rem; }
+.callbtn {
+  width: 3.6rem; height: 3.6rem; border-radius: 50%; display: grid; place-items: center; cursor: pointer;
+  background: var(--lumiverse-bg-elevated); color: var(--lumiverse-text); border: 1px solid var(--lumiverse-border-hover);
+}
+.callbtn svg { width: 1.6rem; height: 1.6rem; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.callbtn .callslash { display: none; }
+.callbtn.off { color: var(--lumiverse-danger); border-color: var(--lumiverse-danger); }
+.callbtn.off .callslash { display: inline; }
+.callgo { width: 4.4rem; height: 4.4rem; background: var(--lumiverse-primary); color: var(--lumiverse-bg-deep); border-color: transparent; }
+.callgo[data-does="send"] .callskip, .callgo[data-does="skip"] .callsend { display: none; }
+.callend { background: var(--lumiverse-danger); color: #fff; border-color: transparent; }
+.callend svg { fill: currentColor; stroke: none; }
+.callbtn:focus-visible { outline: 2px solid var(--lumiverse-primary); outline-offset: 3px; }
+
+/* The Living World at the table: difficulty stands in for protection, and danger never waits to ask. */
+.sw-tableonly { display: none; }
+body[data-mode="tabletop"] .sw-tableonly { display: block; }
+body[data-mode="tabletop"] .sw-storyonly { display: none; }
+
+/* Read aloud: only with an ElevenLabs key saved, and never for a guest, whose voice and key are the host's. */
+.tools [data-say] { display: none; }
+body.voice-ready:not(.guest) .tools [data-say] { display: grid; }
+.tools [data-say].on { color: var(--lumiverse-primary); }
+
+/* Connection's folds: voice and the computer, kept below the writing model. */
+.confold { margin-top: 1.2rem; }
+.confold:first-of-type { margin-top: 1.8rem; }
+.confold > summary { flex-wrap: wrap; row-gap: 0.1rem; }
+.confold > summary .foldsub { flex-basis: 100%; padding-left: 1.1rem; font-family: var(--lumiverse-font-family); font-variant: normal; text-transform: none; letter-spacing: normal; font-size: 0.8rem; color: var(--lumiverse-text-hint); }
+.confold > .foldbody { padding: 0 0.8rem 0.9rem; }
+.confold > .foldbody > h3:first-child { margin-top: 0.4rem; }
+
+/* Voices for a chat's cast: a row each, the picker filling what room there is. */
+.voiceonly { display: none; }
+body.voice-ready:not(.guest) .voiceonly { display: block; }
+.voiceslist { display: grid; gap: 0.7rem; margin: 0.6rem 0; }
+.voicerow { display: flex; align-items: flex-end; gap: 0.6rem; }
+.voicerow > label { flex: 1; min-width: 0; margin: 0; }
+.voicerow .vname { display: block; }
+.voicerow .medallion { flex: none; align-self: center; }
+.voicerow .bico.on { color: var(--lumiverse-primary); }
+
+/* Music: the ♪ in the bar, its panel, and the playlist in Chat settings. */
+.bar:has(#musicBtn:not([hidden])) .barside { min-width: calc(3 * var(--bar-icon, 42px) + 8px); }
+#musicBtn.on svg { stroke: var(--lumiverse-primary); }
+.musicpop {
+  position: fixed; z-index: 60; top: calc(var(--bar-h) + env(safe-area-inset-top) + 6px); right: 12px; width: min(300px, calc(100vw - 24px));
+  padding: 0.8rem 0.9rem; display: grid; gap: 0.6rem;
+  background: var(--lumiverse-bg-elevated); border: 1px solid var(--lumiverse-border);
+  border-radius: var(--lumiverse-radius-sm); box-shadow: 0 10px 30px rgb(0 0 0 / 0.45);
+}
+.musicpop[hidden] { display: none; }
+.musicpop .mnow { display: grid; gap: 0.1rem; min-width: 0; }
+.musicpop .mlabel { font-size: 0.72rem; color: var(--lumiverse-text-hint); }
+.musicpop .mnow b { font-weight: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.musicpop .mcontrols { display: flex; justify-content: center; align-items: center; gap: 1rem; }
+.musicpop .bico { display: grid; place-items: center; width: 36px; height: 36px; background: none; border: 0; color: var(--lumiverse-text-muted); cursor: pointer; }
+.musicpop .bico svg { width: 18px; }
+.musicpop .bico.big { width: 46px; height: 46px; border: 1px solid var(--lumiverse-border); border-radius: 50%; color: var(--lumiverse-primary); }
+.musicpop .mvol { display: grid; gap: 0.2rem; font-size: 0.8rem; margin: 0; }
+.musiclist { display: grid; gap: 0.25rem; margin: 0.4rem 0 0.6rem; }
+.musiclist .mrow { display: flex; align-items: center; gap: 0.5rem; }
+.musiclist .mrow > label { flex: 1; min-width: 0; margin: 0; }
+.musiclist .mtitle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.musiclist .mrow:not(.on) .mtitle { color: var(--lumiverse-text-dim); }
+
+/* ---- message buttons that never sit on the name ------------------------------------------------------------------
+   Banner put the buttons over the header's corner, with a gap kept for them beside the name and its stats. The gap
+   was sized for four buttons; ▶ made five, the name and the stats line ran underneath, and on a phone the column
+   left beside them was so narrow that "Jaime Lannister" and "read 62,480 in 8s" broke into a tall stack.
+
+   A phone: the buttons stay at the top, on the right, in a line of their own just above the name — not beside it,
+   where there is no room for both — so the name, the date and the stats have the whole width under them. (Not at
+   the foot of the message: tried, and hated.) Wider: they stay in the corner, and the gap beside the name and the
+   stats is the width the buttons really take (five with ▶, four without). */
+@media (max-width: 700px) {
+  body[data-msgstyle="banner"] .tools,
+  body[data-msgstyle="banner"] .msg.mine .tools {
+    position: static;
+    order: -1;
+    justify-self: end;
+    justify-content: flex-end;
+    margin: 0 0 0.3rem;
+    padding: 0;
+  }
+  body[data-msgstyle="banner"] .platename,
+  body[data-msgstyle="banner"] .meta-line { padding-right: 0; }
+}
+@media (min-width: 701px) {
+  body[data-msgstyle="banner"] .platename,
+  body[data-msgstyle="banner"] .meta-line { padding-right: 7.8rem; }
+  body[data-msgstyle="banner"].voice-ready:not(.guest) .platename,
+  body[data-msgstyle="banner"].voice-ready:not(.guest) .meta-line { padding-right: 9.8rem; }
+}
+
+/* "Not a person", beside a rumour's holder: quiet until wanted. */
+.wdledger .wdnobody { margin-left: 0.4rem; font-size: 0.78em; opacity: 0.7; }
+
+/* ---- Hearthside: nothing runs under the face, nothing under the buttons ----------------------------------------------
+   The face floats in the corner and the words wrap round it — but a box's background and border do not wrap: the
+   "Thought for…" box and the swipe bar ran straight across the picture. As boxes of their own (flow-root) they sit
+   beside the face, and take the whole width again below it.
+   And the same fault as Banner's: the gap kept beside the name for the buttons was four buttons wide, ▶ made five.
+   A phone: the buttons on a line of their own, top right, above the name. Wider: the gap the buttons really take. */
+/* (The swipe bar is a flex row, and a flex row already keeps clear of a float: only the box needed it.) */
+body[data-msgstyle="portrait"] .think { display: flow-root; }
+body[data-msgstyle="portrait"] .think { overflow: hidden; }
+@media (max-width: 700px) {
+  body[data-msgstyle="portrait"] .platename,
+  body[data-msgstyle="portrait"] .meta-line { padding-right: 0; }
+  body[data-msgstyle="portrait"] .platename { margin-top: calc(26px + 0.45rem); }
+  body[data-msgstyle="portrait"] .tools { top: 0.5rem; right: 0.6rem; left: auto; }
+}
+@media (min-width: 701px) {
+  body[data-msgstyle="portrait"] .platename,
+  body[data-msgstyle="portrait"] .meta-line { padding-right: 7.8rem; }
+  body[data-msgstyle="portrait"].voice-ready:not(.guest) .platename,
+  body[data-msgstyle="portrait"].voice-ready:not(.guest) .meta-line { padding-right: 9.8rem; }
+}

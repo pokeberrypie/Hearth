@@ -93,93 +93,16 @@
   </div>
 </div>
 
-<div id="boot" aria-hidden="true">
-  <div class="bh l"><div class="bs">
-      <div class="glow"></div>
-      <svg viewBox="0 -128 108 216" preserveAspectRatio="xMidYMax meet" focusable="false">
-        <!-- The hollow, so the opening reads as a hole and not as lit stone. -->
-        <path fill="#120d0a" d="M41,80 L41,60 A13,13 0 0 1 67,60 L67,80 Z"/>
-
-        <!-- The surround: one mass of stone with the arch cut out of it. -->
-        <path fill="#6b6055" fill-rule="evenodd"
-              d="M27,42 L81,42 L81,79 L27,79 Z M41,79 L41,60 A13,13 0 0 1 67,60 L67,79 Z"/>
-        <path fill="#342d27" d="M27,53 L41,53 L41,55 L27,55 Z M27,66 L41,66 L41,68 L27,68 Z
-                                M67,48 L81,48 L81,50 L67,50 Z M67,61 L81,61 L81,63 L67,63 Z
-                                M67,73 L81,73 L81,75 L67,75 Z"/>
-        <!-- The inner faces catch the fire. -->
-        <path fill="#8a7d6e" d="M41,60 L41,79 L38.5,79 L38.5,60 Z M67,60 L67,79 L69.5,79 L69.5,60 Z"/>
-
-        <!-- Mantel, tapered so it does not end in a corner. -->
-        <path fill="#8a7d6e" d="M27,32 L81,32 L84,36 L84,40 L81,43 L27,43 L24,40 L24,36 Z"/>
-        <path fill="#4a4139" d="M24,40 L84,40 L84,40.5 L81,43 L27,43 L24,40.5 Z"/>
-
-        <!-- The slab it stands on. -->
-        <path fill="#6b6055" d="M29,79 L79,79 L76,85 L32,85 Z"/>
-        <path fill="#4a4139" d="M29,79 L79,79 L78,81 L30,81 Z"/>
-
-        <!-- Embers in the grate, and the kindling laid across them. -->
-        <path class="embers" fill="#c2661f" d="M43,76 L65,76 L65,79 L43,79 Z"/>
-        <path fill="#3d2b22" d="M45,74 L61,69 L63,73 L47,78 Z M47,69 L63,74 L61,78 L45,73 Z"/>
-
-        <!-- The fire, drawn over the stone: it starts inside the opening and
-             climbs out of it until it has the whole screen. -->
-        <g class="fire">
-          <path class="fl deep" d="M54,79 C34,46 28,18 36,-20 C41,-46 50,-74 54,-118
-                                   C59,-72 68,-44 73,-18 C80,18 72,48 54,79 Z"/>
-          <path class="fl mid"  d="M54,79 C42,52 39,32 44,4 C47,-14 52,-34 54,-62
-                                   C57,-32 62,-12 65,6 C70,34 65,54 54,79 Z"/>
-          <path class="fl hot"  d="M54,79 C48,60 47,46 50,28 C52,16 53,4 54,-16
-                                   C56,2 58,15 60,27 C63,45 60,60 54,79 Z"/>
-        </g>
-      </svg>
-  </div></div>
-  <div class="bh r"><div class="bs">
-      <div class="glow"></div>
-      <svg viewBox="0 -128 108 216" preserveAspectRatio="xMidYMax meet" focusable="false">
-        <!-- The hollow, so the opening reads as a hole and not as lit stone. -->
-        <path fill="#120d0a" d="M41,80 L41,60 A13,13 0 0 1 67,60 L67,80 Z"/>
-
-        <!-- The surround: one mass of stone with the arch cut out of it. -->
-        <path fill="#6b6055" fill-rule="evenodd"
-              d="M27,42 L81,42 L81,79 L27,79 Z M41,79 L41,60 A13,13 0 0 1 67,60 L67,79 Z"/>
-        <path fill="#342d27" d="M27,53 L41,53 L41,55 L27,55 Z M27,66 L41,66 L41,68 L27,68 Z
-                                M67,48 L81,48 L81,50 L67,50 Z M67,61 L81,61 L81,63 L67,63 Z
-                                M67,73 L81,73 L81,75 L67,75 Z"/>
-        <!-- The inner faces catch the fire. -->
-        <path fill="#8a7d6e" d="M41,60 L41,79 L38.5,79 L38.5,60 Z M67,60 L67,79 L69.5,79 L69.5,60 Z"/>
-
-        <!-- Mantel, tapered so it does not end in a corner. -->
-        <path fill="#8a7d6e" d="M27,32 L81,32 L84,36 L84,40 L81,43 L27,43 L24,40 L24,36 Z"/>
-        <path fill="#4a4139" d="M24,40 L84,40 L84,40.5 L81,43 L27,43 L24,40.5 Z"/>
-
-        <!-- The slab it stands on. -->
-        <path fill="#6b6055" d="M29,79 L79,79 L76,85 L32,85 Z"/>
-        <path fill="#4a4139" d="M29,79 L79,79 L78,81 L30,81 Z"/>
-
-        <!-- Embers in the grate, and the kindling laid across them. -->
-        <path class="embers" fill="#c2661f" d="M43,76 L65,76 L65,79 L43,79 Z"/>
-        <path fill="#3d2b22" d="M45,74 L61,69 L63,73 L47,78 Z M47,69 L63,74 L61,78 L45,73 Z"/>
-
-        <!-- The fire, drawn over the stone: it starts inside the opening and
-             climbs out of it until it has the whole screen. -->
-        <g class="fire">
-          <path class="fl deep" d="M54,79 C34,46 28,18 36,-20 C41,-46 50,-74 54,-118
-                                   C59,-72 68,-44 73,-18 C80,18 72,48 54,79 Z"/>
-          <path class="fl mid"  d="M54,79 C42,52 39,32 44,4 C47,-14 52,-34 54,-62
-                                   C57,-32 62,-12 65,6 C70,34 65,54 54,79 Z"/>
-          <path class="fl hot"  d="M54,79 C48,60 47,46 50,28 C52,16 53,4 54,-16
-                                   C56,2 58,15 60,27 C63,45 60,60 54,79 Z"/>
-        </g>
-      </svg>
-  </div></div>
-</div>
+<!-- The inside of the hearth while Hearth loads, a ball of fire circling in it:
+     public/hearthfire.js draws it, the same file the phone's boot.html uses,
+     so the ball circling there carries on here without a jump. -->
+<div id="boot" aria-hidden="true"></div>
+<script src="/hearthfire.js"></script>
 <script>
   /* Before anything paints. The activity hands over with #lit once its own
-     copy has been burning through the server's wake-up, and this has to be on
-     the element in the first frame — deciding it at the end of loading meant
-     the fire climbed a second time while the app was still starting, which is
-     the one thing the hand-over exists to prevent. */
-  if (location.hash === "#lit") document.getElementById("boot").classList.add("lit");
+     copy has been burning through the server's wake-up: the fire starts at
+     full height rather than climbing a second time. */
+  HearthFire.light(document.getElementById("boot"), { lit: location.hash === "#lit" });
 </script>
 
 
@@ -215,7 +138,15 @@
           <path d="M141 22h6" stroke-width="1.1" opacity=".6"/>
         </g>
       </svg>
-        <h1 id="barTitle">Hearth</h1>
+        <div class="titlestack">
+          <h1 id="barTitle">Hearth</h1>
+          <!-- Story World, as the title's second line: today in the story, and
+               anything waiting for you. Opens the Story World window. See
+               public/storyworld.js. -->
+          <button type="button" class="worldline" id="worldLine" hidden aria-label="Open Story World">
+            <span class="wlstar" aria-hidden="true">✧</span><span id="worldDate"></span><span id="worldNote" hidden></span>
+          </button>
+        </div>
         <svg class="flourish" viewBox="0 0 150 44" aria-hidden="true" focusable="false">
         <g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
           <path d="M2 22H58" stroke-width="1.6"/>
@@ -232,6 +163,9 @@
       </svg>
       </div>
       <div class="barside right">
+        <button class="icon" id="musicBtn" aria-label="Music" title="Music" hidden>
+          <svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>
+        </button>
         <button class="icon" id="chatMenuBtn" aria-label="Chat options" hidden>
           <svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="12" cy="19" r="1.5"/></svg>
         </button>
@@ -243,8 +177,22 @@
         </button>
       </div>
     </header>
+    <!-- The music now playing (public/music.js): opened from the ♪ in the bar. -->
+    <div id="musicPop" class="musicpop" hidden>
+      <div class="mnow"><span class="mlabel">Now playing</span><b id="musicNow"></b></div>
+      <div class="mcontrols">
+        <button type="button" class="bico" id="musicPrev" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M18 18 9 12l9-6z"/><path d="M6 6v12"/></svg></button>
+        <button type="button" class="bico big" id="musicPlay" aria-label="Play"></button>
+        <button type="button" class="bico" id="musicNext" aria-label="Next"><svg viewBox="0 0 24 24"><path d="m6 6 9 6-9 6z"/><path d="M18 6v12"/></svg></button>
+      </div>
+      <label class="mvol">Volume<input type="range" id="musicVol" min="0" max="100" step="1"></label>
+      <button type="button" class="linkish" id="musicEdit">This chat's music &rsaquo;</button>
+    </div>
+
 
     <div class="castbar" id="castBar" hidden></div>
+    <!-- Notices of what came to pass offstage: over the chat, under the cast, for a moment. -->
+    <div class="newsanchor"><div id="newsTray" class="newstray" aria-live="polite"></div></div>
 
     <div id="scroll">
       <div id="thread"></div>
@@ -290,7 +238,14 @@
           <h2 id="treeTitle">The tree</h2>
           <p class="treeline" id="treeLine"></p>
         </div>
-        <div class="treecanvas" id="treeCanvas"></div>
+        <div class="treebox">
+          <div class="treecanvas" id="treeCanvas"></div>
+          <div class="treezoom" id="treeZoom" role="group" aria-label="Zoom">
+            <button type="button" class="ico" data-zoom="out" title="Zoom out" aria-label="Zoom out"><svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button>
+            <button type="button" class="ico" data-zoom="fit" title="The whole tree" aria-label="Show the whole tree"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
+            <button type="button" class="ico" data-zoom="in" title="Zoom in" aria-label="Zoom in"><svg viewBox="0 0 24 24"><path d="M6 12h12M12 6v12"/></svg></button>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -333,6 +288,17 @@
       <div class="hc-guided">
         <div class="hc-guided-fold">
           <div class="hc-guided-inner">
+          <!-- Back and forward through the story this chat follows, if it
+               follows one. On the far side from the rest because they are a
+               different kind of thing: they move the plan, not the reply. -->
+          <div class="hc-scenes" id="taleNav" hidden>
+            <button type="button" class="hc-round" id="talePrev" title="Previous scene" aria-label="Previous scene">
+              <svg viewBox="0 0 22 22"><path d="M5.5 5v12"/><path d="M16.5 5l-8 6 8 6z"/></svg>
+            </button>
+            <button type="button" class="hc-round" id="taleNext" title="Scene done — next scene" aria-label="Scene done, next scene">
+              <svg viewBox="0 0 22 22"><path d="M5.5 5l8 6-8 6z"/><path d="M16.5 5v12"/></svg>
+            </button>
+          </div>
           <div class="hc-guided-actions">
             <button type="button" class="hc-round" id="guideImper" title="Write my turn" aria-label="Write my turn">
               <svg viewBox="0 0 22 22"><circle cx="11" cy="7.5" r="3.4"/><path d="M4 19c0-3.6 3.1-5.6 7-5.6s7 2 7 5.6"/></svg>
@@ -376,6 +342,10 @@
         </button>
         <button type="button" class="hc-plus hc-stop" id="stopBtn" title="Stop" aria-label="Stop" hidden>
           <svg viewBox="0 0 22 22"><rect x="6.5" y="6.5" width="9" height="9" rx="2"/></svg>
+        </button>
+        <!-- A call: Hearth, hands free (public/call.js). -->
+        <button type="button" class="hc-die hc-call" id="callBtn" title="Call — talk, and hear the reply" aria-label="Start a call">
+          <svg viewBox="0 0 22 22"><path d="M6.2 3.5h2.6l1.3 3.6-1.8 1.2a9.5 9.5 0 0 0 5.4 5.4l1.2-1.8 3.6 1.3v2.6a2 2 0 0 1-2.1 2A14.6 14.6 0 0 1 4.2 5.6a2 2 0 0 1 2-2.1z"/></svg>
         </button>
         <!-- A roll is never guided, so the die lives on the main row. -->
         <button type="button" class="hc-die" id="diceBtn" title="Roll dice" aria-label="Roll dice">
@@ -441,7 +411,8 @@
       <button class="chainlink" data-tab="cast" style="--i:0"><span class="chainname">Cast</span><span class="chainpip"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.1"/><path d="M3 19c0-3.1 2.7-4.8 6-4.8s6 1.7 6 4.8"/><path d="M16.2 5.4a3.1 3.1 0 0 1 0 5.5"/><path d="M17.4 14.6c2.2.6 3.6 2.1 3.6 4.4"/></svg></span></button>
       <button class="chainlink" data-tab="you" style="--i:1"><span class="chainname">You</span><span class="chainpip"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c0-3.6 3.1-5.6 7-5.6s7 2 7 5.6"/></svg></span></button>
       <button class="chainlink tableonly" data-tab="kinds" style="--i:2"><span class="chainname">Kinds</span><span class="chainpip"><svg viewBox="0 0 24 24"><circle cx="12" cy="9.6" r="3.2"/><path d="M5.4 20.6c0-3.4 3-5.4 6.6-5.4s6.6 2 6.6 5.4"/><path d="M9.6 7.4C8.2 6.4 7.6 5 7.8 3.3"/><path d="M14.4 7.4c1.4-1 2-2.4 1.8-4.1"/></svg></span></button>
-      <button class="chainlink" data-tab="lore" style="--i:2"><span class="chainname">Lore</span><span class="chainpip"><svg viewBox="0 0 24 24"><path d="M4 5.5A2 2 0 0 1 6 4h5v16H6a2 2 0 0 0-2 1.5z"/><path d="M20 5.5A2 2 0 0 0 18 4h-5v16h5a2 2 0 0 1 2 1.5z"/><path d="M11 7.5h-4M11 11h-4"/></svg></span></button>
+      <button class="chainlink" data-tab="lore" style="--i:2"><span class="chainname">Bookshelf</span><span class="chainpip"><svg viewBox="0 0 24 24"><path d="M4 5.5A2 2 0 0 1 6 4h5v16H6a2 2 0 0 0-2 1.5z"/><path d="M20 5.5A2 2 0 0 0 18 4h-5v16h5a2 2 0 0 1 2 1.5z"/><path d="M11 7.5h-4M11 11h-4"/></svg></span></button>
+      <button class="chainlink" data-tab="world" style="--i:2"><span class="chainname">Story World</span><span class="chainpip"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v3M12 17.5v3M3.5 12h3M17.5 12h3"/><path d="M14.6 9.4 13 13l-3.6 1.6L11 11z"/></svg></span></button>
       <button class="chainlink" data-tab="presets" style="--i:3"><span class="chainname">Presets</span><span class="chainpip"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h13"/><circle cx="18" cy="12" r="2.1"/><circle cx="19.5" cy="18" r="2.1"/></svg></span></button>
       <button class="chainlink" data-tab="regex" style="--i:4"><span class="chainname">Regex</span><span class="chainpip"><svg viewBox="0 0 24 24"><path d="M8 5.5 5 12l3 6.5"/><path d="m16 5.5 3 6.5-3 6.5"/><path d="M13.4 9.2 10.6 15"/></svg></span></button>
       <button class="chainlink" data-tab="look" style="--i:5"><span class="chainname">Look</span><span class="chainpip"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.2 0 1.9-.8 1.9-1.7 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-.9.8-1.7 1.7-1.7H16a5 5 0 0 0 5-5c0-4-4-7.2-9-7.2z"/><circle cx="7.8" cy="11.2" r="1.1"/><circle cx="11" cy="7.4" r="1.1"/><circle cx="15.4" cy="9.2" r="1.1"/></svg></span></button>
@@ -466,7 +437,8 @@
         <button class="raillink" data-tab="cast" title="Cast" aria-label="Cast"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.1"/><path d="M3 19c0-3.1 2.7-4.8 6-4.8s6 1.7 6 4.8"/><path d="M16.2 5.4a3.1 3.1 0 0 1 0 5.5"/><path d="M17.4 14.6c2.2.6 3.6 2.1 3.6 4.4"/></svg></button>
         <button class="raillink" data-tab="you" title="You" aria-label="You"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c0-3.6 3.1-5.6 7-5.6s7 2 7 5.6"/></svg></button>
         <button class="raillink tableonly" data-tab="kinds" title="Kinds" aria-label="Kinds"><svg viewBox="0 0 24 24"><circle cx="12" cy="9.6" r="3.2"/><path d="M5.4 20.6c0-3.4 3-5.4 6.6-5.4s6.6 2 6.6 5.4"/><path d="M9.6 7.4C8.2 6.4 7.6 5 7.8 3.3"/><path d="M14.4 7.4c1.4-1 2-2.4 1.8-4.1"/></svg></button>
-        <button class="raillink" data-tab="lore" title="Lore" aria-label="Lore"><svg viewBox="0 0 24 24"><path d="M4 5.5A2 2 0 0 1 6 4h5v16H6a2 2 0 0 0-2 1.5z"/><path d="M20 5.5A2 2 0 0 0 18 4h-5v16h5a2 2 0 0 1 2 1.5z"/><path d="M11 7.5h-4M11 11h-4"/></svg></button>
+        <button class="raillink" data-tab="lore" title="Bookshelf" aria-label="Bookshelf"><svg viewBox="0 0 24 24"><path d="M4 5.5A2 2 0 0 1 6 4h5v16H6a2 2 0 0 0-2 1.5z"/><path d="M20 5.5A2 2 0 0 0 18 4h-5v16h5a2 2 0 0 1 2 1.5z"/><path d="M11 7.5h-4M11 11h-4"/></svg></button>
+        <button class="raillink" data-tab="world" title="Story World" aria-label="Story World"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v3M12 17.5v3M3.5 12h3M17.5 12h3"/><path d="M14.6 9.4 13 13l-3.6 1.6L11 11z"/></svg></button>
         <span class="railcut"></span>
         <button class="raillink" data-tab="presets" title="Presets" aria-label="Presets"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h13"/><circle cx="18" cy="12" r="2.1"/><circle cx="19.5" cy="18" r="2.1"/></svg></button>
         <button class="raillink" data-tab="regex" title="Regex" aria-label="Regex"><svg viewBox="0 0 24 24"><path d="M8 5.5 5 12l3 6.5"/><path d="m16 5.5 3 6.5-3 6.5"/><path d="M13.4 9.2 10.6 15"/></svg></button>
@@ -506,12 +478,13 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17z"/><path d="M14.5 6.5l3 3"/></svg>
           </button>
           <div id="sceneMembers" class="list"></div>
+          <button type="button" class="linkish wide voiceonly" data-cast-voices>Voices &rsaquo;</button>
           <label>Add someone
             <input id="scene_search" type="text" placeholder="Search characters…" autocomplete="off">
           </label>
           <div id="scene_results" class="pickresults" hidden></div>
           <label>Scenario<textarea id="sceneScenario" rows="4" placeholder="The shared premise everyone in the scene is standing in. Replaces each character's own scene text while it's set."></textarea></label>
-          <label class="check"><input type="checkbox" id="sceneAuto"> Let the quietest character reply on their own when I send a message</label>
+          <label>Who answers when you send<select id="sceneTurns"><option value="">The quietest — whoever has spoken least</option><option value="list">Down the list, in order</option><option value="named">The first one named in the latest message</option></select></label>
           <button type="button" class="linkish wide" id="sceneAll">All your characters &rsaquo;</button>
         </div>
 
@@ -627,11 +600,31 @@
 
       <section data-panel="lore" class="panel" hidden>
         <header class="panelhead">
-          <h2>Lorebooks<span class="panelcount" data-count-for="loreList"></span></h2>
+          <h2>Bookshelf<span class="panelcount" data-count-for="loreList"></span></h2>
           <button class="ico panelmore" hidden aria-haspopup="true" aria-expanded="false"
                   title="More" aria-label="More"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button>
           <div class="moremenu" hidden></div>
         </header>
+        <!-- Two shelves in one case. The Archives are canon: lorebooks, what is
+             so. The Apocrypha are not: plans for where a story might go, which
+             the model sees one scene at a time and never as fact. -->
+        <div class="segmented shelfwings" role="tablist" aria-label="Which shelf">
+          <button type="button" class="on" data-wing="archives" role="tab" aria-selected="true">Archives</button>
+          <button type="button" data-wing="apocrypha" role="tab" aria-selected="false">Apocrypha</button>
+        </div>
+        <div id="apocWing" hidden>
+          <p class="hint">Stories not yet told. A plan here is never canon: a chat that follows one
+            is shown only the scene it is in, and moves on when you say so.</p>
+          <div id="apocShelf" class="shelf"></div>
+          <div id="apocDetail" class="pulled" hidden></div>
+          <button class="solid wide" id="newApocBtn">New story</button>
+          <button class="ghost wide" id="apocImportBtn">Import a story</button>
+          <input type="file" id="apocImport" accept=".json,.md,.markdown,.txt,application/json,text/plain,text/markdown" multiple hidden>
+          <p class="hint">Takes Hearth's own export, or an outline written anywhere: <code># Story name</code>,
+            then <code>## Chapter</code> and <code>### Scene</code> headings, with <code>Setting:</code>,
+            <code>Cast:</code>, <code>Purpose:</code>, <code>Beats:</code> and <code>Ending:</code> lines under a scene.</p>
+        </div>
+        <div id="archivesWing">
         <div id="loreActive" class="loreactive"></div>
         <div class="searchrow">
           <svg viewBox="0 0 24 24" class="searchicon" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
@@ -681,6 +674,7 @@
             </label>
           </div>
         </details>
+        </div><!-- archivesWing -->
       </section>
 
       <section data-panel="look" class="panel" hidden>
@@ -715,7 +709,7 @@
         <h3>Messages</h3>
         <div class="styles">
           <button type="button" data-style="banner">Banner</button>
-          <button type="button" data-style="portrait">Portrait</button>
+          <button type="button" data-style="portrait">Hearthside</button>
           <button type="button" data-style="page">Page</button>
         </div>
         <!-- Page mode drops faces to keep the prose unbroken. Some people want
@@ -744,9 +738,6 @@
      .plate { border-radius: 0 } */"></textarea>
         </details>
 
-        <label id="tuckRow">Portrait tuck <span class="v" id="v_tuck"></span>
-          <input type="range" id="tuck" min="0" max="0.34" step="0.01">
-        </label>
         <label>Message blur <span class="v" id="v_blur"></span>
           <input type="range" id="plate_blur" min="0" max="30" step="1">
         </label>
@@ -787,12 +778,21 @@
       <!-- Was a page inside Settings. It is a daily-use surface, not configuration. -->
       <section data-panel="presets" class="panel" hidden>
         <header class="panelhead">
-          <h2>Presets<span class="panelcount" data-count-for="presetList"></span></h2>
+          <h2>Presets <span class="hearth-heading-flourish" aria-hidden="true">✦</span><span class="panelcount" data-count-for="presetList"></span></h2>
           <button class="ico panelmore" hidden aria-haspopup="true" aria-expanded="false"
                   title="More" aria-label="More"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button>
           <div class="moremenu" hidden></div>
         </header>
-        <p class="hint" id="samplingSource"></p>
+        <!-- The four views of a preset, shared by both panels: three live in
+             this one, the Regex is the Regex panel. Either way in lands on
+             the same strip, so they read as one place. See wirePresetViews(). -->
+        <nav class="pviews" aria-label="Preset views">
+          <button type="button" data-pview="library">Library</button>
+          <button type="button" data-pview="generation">Generation</button>
+          <button type="button" data-pview="blocks">Prompt blocks</button>
+          <button type="button" data-pview="grimoire">Regex</button>
+        </nav>
+
         <!-- Shown only in tabletop mode with the built-in preset on. Naming the
              two fields it actually takes is the whole point: "a preset is
              active" tells you nothing about which of these ten controls still
@@ -802,99 +802,198 @@
           it; everything else on this page is still yours. Behaviour has the
           switch.</p>
 
-        <label>Reply length <span class="v" id="v_max_tokens"></span>
-          <input type="range" id="max_tokens" min="128" max="32000" step="1">
-        </label>
-        <label>Conversation sent <span class="v" id="v_context_tokens"></span>
-          <input type="range" id="context_tokens" min="1000" max="200000" step="500">
-        </label>
-        <p class="hint">Counted in tokens, not messages.</p>
+        <div class="hearth-workspace-intro" aria-hidden="true"><span class="hearth-ornament">✧ ── ✦ ── ✧</span><span class="hearth-workspace-name">The Preset Archive</span></div>
+        <!-- ---- Library ---- -->
+        <div data-pview-pane="library" class="hearth-preset-page"><div class="hearth-section-heading"><span class="hearth-kicker">I · THE COLLECTION</span><h3>Preset Library</h3><p>Choose a voice for the story, or preserve a new one.</p></div>
+          <label>Active preset
+            <select id="presetPick"></select>
+          </label>
+          <div id="presetCard" class="presetcard"></div>
 
-        <div class="row">
-          <label>Temperature<input id="temperature" type="number" step="0.05" min="0" max="2"></label>
-          <label>Top P<input id="top_p" type="number" step="0.01" min="0" max="1"></label>
-        </div>
-        <div class="row">
-          <label>Min P<input id="min_p" type="number" step="0.01" min="0" max="1"></label>
-          <label>Repetition<input id="repetition_penalty" type="number" step="0.01" min="0.5" max="2"></label>
-        </div>
-        <div class="row">
-          <label>Frequency<input id="frequency_penalty" type="number" step="0.05" min="-2" max="2"></label>
-          <label>Presence<input id="presence_penalty" type="number" step="0.05" min="-2" max="2"></label>
-        </div>
-
-        <label class="check"><input type="checkbox" id="stream"> Stream the reply as it is written</label>
-
-        <label>Thinking
-          <select id="reasoning_effort">
-            <option value="">Let the model decide</option>
-            <option value="off">No thinking</option>
-            <option value="minimal">Minimal</option>
-            <option value="low">Low</option>
-            <option value="medium">Medium</option>
-            <option value="high">High</option>
-          </select>
-        </label>
-        <p class="hint">Reasoning models only. Anthropic bills thinking on top of the reply.</p>
-
-        <button class="ghost wide" id="saveSampling">Save settings</button>
-        <p class="hint" id="samplingHint"></p>
-
-        <h3>Preset</h3>
-        <label>Active preset
-          <select id="presetPick"></select>
-        </label>
-        <div id="presetCard" class="presetcard"></div>
-
-        <details class="fold">
-          <summary><span>Manage presets</span></summary>
-          <div class="foldbody">
-            <div class="searchrow">
-              <svg viewBox="0 0 24 24" class="searchicon" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
-              <input type="search" id="presetSearch" placeholder="Search presets" autocomplete="off" aria-label="Search presets">
-            </div>
-            <div class="listbar">
-              <button class="ico" id="presetImportBtn" title="Import presets" aria-label="Import SillyTavern presets"><svg viewBox="0 0 24 24"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg></button>
-              <button class="ico" id="presetSelect" title="Select several" aria-label="Select several presets"><svg viewBox="0 0 24 24"><path d="M4 6h9M4 12h9M4 18h9"/><path d="M16.5 6.5l2 2 4-4.5"/><path d="M16.5 15.5l2 2 4-4.5"/></svg></button>
-              <button class="ico" id="presetAll" title="Select all, and start picking" aria-label="Select all presets"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8.5 12.2l2.6 2.6L16 9.5"/></svg></button>
-              <span class="grow"></span>
-              <span class="selcount" id="presetCount" hidden></span>
-              <button class="ico danger" id="presetDelete" title="Delete selected" aria-label="Delete selected presets" hidden><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13"/></svg></button>
-            </div>
-            <p class="hint" id="presetTableNote" hidden>The table is running its own preset, so
-              whichever of these is active is not being used right now. Behavior has the
-              switch.</p>
-            <div id="presetList" class="list"></div>
-            <button class="ghost wide" id="savePresetBtn">Save these values as a new preset</button>
-              <input type="file" id="presetImport" accept=".json" multiple hidden>
+          <div class="searchrow">
+            <svg viewBox="0 0 24 24" class="searchicon" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+            <input type="search" id="presetSearch" placeholder="Search presets" autocomplete="off" aria-label="Search presets">
           </div>
-        </details>
+          <div class="listbar pbar">
+            <label class="sortpick">Sort
+              <select id="presetSort" aria-label="Sort presets">
+                <option value="name">By name</option>
+                <option value="recent">Newest first</option>
+                <option value="blocks">Most blocks</option>
+              </select>
+            </label>
+            <span class="grow"></span>
+            <button class="ico" id="presetNew" title="New preset from the current values" aria-label="New preset from the current values"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+            <button class="ico" id="presetImportBtn" title="Import presets" aria-label="Import SillyTavern presets"><svg viewBox="0 0 24 24"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg></button>
+            <button class="ico" id="presetSelect" title="Select several" aria-label="Select several presets"><svg viewBox="0 0 24 24"><path d="M4 6h9M4 12h9M4 18h9"/><path d="M16.5 6.5l2 2 4-4.5"/><path d="M16.5 15.5l2 2 4-4.5"/></svg></button>
+            <button class="ico" id="presetAll" title="Select all, and start picking" aria-label="Select all presets"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8.5 12.2l2.6 2.6L16 9.5"/></svg></button>
+          </div>
+          <div class="selbar pselbar">
+            <span class="selcount" id="presetCount" hidden></span>
+            <button class="ico danger" id="presetDelete" title="Delete selected" aria-label="Delete selected presets" hidden><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13"/></svg></button>
+          </div>
+          <p class="hint" id="presetTableNote" hidden>The table is running its own preset, so
+            whichever of these is active is not being used right now. Behavior has the
+            switch.</p>
+          <div id="presetList" class="list cardlist"></div>
+          <p class="hint" id="presetHint"></p>
+          <input type="file" id="presetImport" accept=".json" multiple hidden>
+        </div>
+
+        <!-- ---- Generation ---- -->
+        <div data-pview-pane="generation" class="hearth-preset-page" hidden><div class="hearth-section-heading"><span class="hearth-kicker">II · THE SETTINGS</span><h3>Generation</h3><p>Shape the pace, length and character of each reply.</p></div>
+          <p class="hint" id="samplingSource"></p>
+
+          <section class="gengroup">
+            <h3>Length</h3>
+            <label>Reply length <span class="v" id="v_max_tokens"></span>
+              <input type="range" id="max_tokens" min="128" max="32000" step="1">
+            </label>
+            <p class="hint">The most the model may write in one reply. It usually stops sooner.</p>
+            <label>Context size <span class="v" id="v_context_tokens"></span>
+              <input type="range" id="context_tokens" min="1000" max="200000" step="500">
+            </label>
+            <p class="hint">Everything sent with each request — the card, lorebook, Story World, the story's plan,
+              the chat — plus room for the reply. The chat gets what the rest leaves; its oldest turns go first.
+              For a model on your own device, set this to the server's context (llama-server's <code>-c</code>).</p>
+          </section>
+
+          <section class="gengroup">
+            <h3>Randomness</h3>
+            <div class="row">
+              <label>Temperature<input id="temperature" type="number" step="0.05" min="0" max="2" inputmode="decimal"></label>
+              <label>Top P<input id="top_p" type="number" step="0.01" min="0" max="1" inputmode="decimal"></label>
+            </div>
+            <div class="row">
+              <label>Min P<input id="min_p" type="number" step="0.01" min="0" max="1" inputmode="decimal"></label>
+              <span></span>
+            </div>
+            <p class="hint">Temperature is how adventurous each word is: low is steady, high is
+              surprising. Top P and Min P trim away unlikely words before it chooses; leave them
+              alone unless a model asks for it.</p>
+          </section>
+
+          <section class="gengroup">
+            <h3>Repetition</h3>
+            <div class="row">
+              <label>Repetition<input id="repetition_penalty" type="number" step="0.01" min="0.5" max="2" inputmode="decimal"></label>
+              <label>Frequency<input id="frequency_penalty" type="number" step="0.05" min="-2" max="2" inputmode="decimal"></label>
+            </div>
+            <div class="row">
+              <label>Presence<input id="presence_penalty" type="number" step="0.05" min="-2" max="2" inputmode="decimal"></label>
+              <span></span>
+            </div>
+            <p class="hint">Pushes against saying the same thing again. Not every provider takes all
+              three; the ones it does not take are not sent.</p>
+          </section>
+
+          <section class="gengroup">
+            <h3>Delivery</h3>
+            <label class="check"><input type="checkbox" id="stream"> Stream the reply as it is written</label>
+            <label>Thinking
+              <select id="reasoning_effort">
+                <option value="">Let the model decide</option>
+                <option value="off">No thinking</option>
+                <option value="minimal">Minimal</option>
+                <option value="low">Low</option>
+                <option value="medium">Medium</option>
+                <option value="high">High</option>
+              </select>
+            </label>
+            <p class="hint">Reasoning models only. Anthropic bills thinking on top of the reply.</p>
+          </section>
+
+          <div class="savebar">
+            <button class="solid wide" id="saveSampling">Save settings</button>
+            <p class="hint" id="samplingHint"></p>
+          </div>
+          <button class="ghost wide" id="savePresetBtn">Save these values as a new preset</button>
+
+          <!-- Everything a SillyTavern file carried that Hearth does not act
+               on. Listed so nobody wonders where their top-k went: it is still
+               in the preset, and it goes back out on export. -->
+          <details class="fold" id="keptFold" hidden>
+            <summary><span>Kept for SillyTavern</span></summary>
+            <div class="foldbody">
+              <p class="hint">These came with the preset. Hearth does not use them, and keeps them so
+                an export to SillyTavern is the preset you imported.</p>
+              <dl id="keptList" class="keptlist"></dl>
+            </div>
+          </details>
+        </div>
+
+        <!-- ---- Prompt blocks ---- -->
+        <div data-pview-pane="blocks" class="hearth-preset-page" hidden><div class="hearth-section-heading"><span class="hearth-kicker">III · THE INSTRUCTIONS</span><h3>Prompt Blocks</h3><p>Arrange the instructions that guide your story.</p></div>
+          <label>Preset
+            <select id="blocksPick"></select>
+          </label>
+          <p class="hint">The order of everything sent. System blocks join the opening brief in
+            order; user and assistant blocks follow the history. Drag by the grip, or use the
+            arrows. Tap a block to open it.</p>
+          <p class="hint" id="blocksNone" hidden>There are no presets yet. Make or import one in
+            the Library and its blocks appear here.</p>
+          <p class="hint tablenote" id="blocksResting" hidden>This preset is not in use right now.
+            Its blocks shape replies once it is the active preset.</p>
+          <div id="blockList" class="blocklist"></div>
+          <button type="button" class="ghost wide" id="addBlockBtn">Add a block</button>
+          <div class="savebar" id="blocksBar" hidden>
+            <span class="dirtynote">Unsaved changes</span>
+            <button type="button" class="ghost" id="blocksRevert">Discard</button>
+            <button type="button" class="solid" id="blocksSave">Save</button>
+          </div>
+        </div>
       </section>
 
-      <!-- Likewise: something you reach for while writing, not while setting up. -->
+      <!-- The Regex. Likewise something you reach for while writing. -->
       <section data-panel="regex" class="panel" hidden>
         <header class="panelhead">
-          <h2>Scripts<span class="panelcount" data-count-for="regexList"></span></h2>
+          <h2>Regex<span class="panelcount" data-count-for="regexList"></span></h2>
           <button class="ico panelmore" hidden aria-haspopup="true" aria-expanded="false"
                   title="More" aria-label="More"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button>
           <div class="moremenu" hidden></div>
         </header>
-        <p class="hint">Find-and-replace over message text. <em>shown</em> changes what you read, <em>sent</em> changes what the model gets.</p>
+        <!-- The four views of a preset, shared by both panels: three live in
+             this one, the Regex is the Regex panel. Either way in lands on
+             the same strip, so they read as one place. See wirePresetViews(). -->
+        <nav class="pviews" aria-label="Preset views">
+          <button type="button" data-pview="library">Library</button>
+          <button type="button" data-pview="generation">Generation</button>
+          <button type="button" data-pview="blocks">Prompt blocks</button>
+          <button type="button" data-pview="grimoire">Regex</button>
+        </nav>
+
+        <p class="hint">Find-and-replace scripts over message text. <em>shown</em> changes what you
+          read, <em>sent</em> changes what the model gets. A preset's own scripts rest while another
+          preset is in use.</p>
         <div class="searchrow">
           <svg viewBox="0 0 24 24" class="searchicon" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
-          <input type="search" id="regexSearch" placeholder="Search scripts" autocomplete="off" aria-label="Search regex scripts">
+          <input type="search" id="regexSearch" placeholder="Search regex scripts" autocomplete="off" aria-label="Search regex scripts">
+        </div>
+        <div class="chips" id="regexFilter" role="tablist" aria-label="Show">
+          <button type="button" data-filter="all" class="on">All</button>
+          <button type="button" data-filter="enabled">Enabled</button>
+          <button type="button" data-filter="disabled">Disabled</button>
+          <button type="button" data-filter="preset">Preset</button>
+          <button type="button" data-filter="shared">Shared</button>
         </div>
         <div class="listbar">
+          <button class="ico" id="regexNew" title="New spell" aria-label="New spell"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
           <button class="ico" id="regexImportBtn" title="Import regex scripts" aria-label="Import regex scripts"><svg viewBox="0 0 24 24"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg></button>
+          <button class="ico" id="regexExportAll" title="Export every spell" aria-label="Export every spell"><svg viewBox="0 0 24 24"><path d="M12 4v12"/><path d="M7 11l5 5 5-5"/><path d="M5 20h14"/></svg></button>
+          <button class="ico" id="regexChamber" title="Test chamber" aria-label="Open the test chamber"><svg viewBox="0 0 24 24"><path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.8 3h10.4a2 2 0 0 0 1.8-3l-5-9V3"/><path d="M7.5 15h9"/></svg></button>
           <button class="ico" id="regexSelect" title="Select several" aria-label="Select several scripts"><svg viewBox="0 0 24 24"><path d="M4 6h9M4 12h9M4 18h9"/><path d="M16.5 6.5l2 2 4-4.5"/><path d="M16.5 15.5l2 2 4-4.5"/></svg></button>
           <button class="ico" id="regexAll" title="Select all, and start picking" aria-label="Select all scripts"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8.5 12.2l2.6 2.6L16 9.5"/></svg></button>
           <span class="grow"></span>
           <span class="selcount" id="regexCount" hidden></span>
+          <button class="ico" id="regexOnBatch" data-batch="regex" title="Switch on" aria-label="Switch the selected on" hidden><svg viewBox="0 0 24 24"><path d="M5 13l4.5 4.5L19 7"/></svg></button>
+          <button class="ico" id="regexOffBatch" data-batch="regex" title="Switch off" aria-label="Switch the selected off" hidden><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5"/><path d="M7 17 17 7"/></svg></button>
+          <button class="ico" id="regexMoveBatch" data-batch="regex" title="Move to a preset, or share" aria-label="Move the selected to a preset, or share them" hidden><svg viewBox="0 0 24 24"><path d="M4 12h13"/><path d="M13 7l5 5-5 5"/><path d="M20 5v14"/></svg></button>
+          <button class="ico" id="regexExportBatch" data-batch="regex" title="Export selected" aria-label="Export the selected" hidden><svg viewBox="0 0 24 24"><path d="M12 4v12"/><path d="M7 11l5 5 5-5"/><path d="M5 20h14"/></svg></button>
           <button class="ico danger" id="regexDelete" title="Delete selected" aria-label="Delete selected scripts" hidden><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13"/></svg></button>
         </div>
-        <div id="regexList" class="list"></div>
-          <input type="file" id="regexImport" accept=".json" multiple hidden>
-        <p class="hint" id="regexHint">A regex export, or a preset — its scripts come across either way.</p>
+        <div id="regexList" class="list cardlist"></div>
+        <input type="file" id="regexImport" accept=".json" multiple hidden>
+        <p class="hint" id="regexHint">Import a regex export or a preset; compatible scripts are included.</p>
       </section>
       <!-- Playing together. The host's side of it: open the chat you are in,
            send somebody the link, watch them arrive. The guest never sees this
@@ -1006,6 +1105,39 @@
           <button class="ghost wide" id="saveSettings">Save settings</button>
           <p class="hint" id="saveHint"></p>
 
+          <!-- A call: speaking and listening through ElevenLabs (public/call.js, src/voice.ts). Saved as it changes. -->
+          <!-- Below the writing model: the parts of Connection that are not where replies come from, each folded
+               away so the page opens on what you change most. Open or shut is remembered on this device. -->
+          <details class="fold confold" data-fold="voice">
+          <summary><span>Voice</span><small class="foldsub">ElevenLabs: calls, and reading messages aloud</small></summary>
+          <div id="voiceSet" class="voiceset foldbody">
+            <p class="hint">Tap the phone by the message box to talk to a character hands free: you speak, they answer aloud. Tap ▶ on any message to hear just that one.</p>
+            <label>ElevenLabs key<input id="key_elevenlabs" type="password" autocomplete="off" spellcheck="false"></label>
+            <label>Characters' voice<select id="voice_default"></select></label>
+            <label>Narrator's voice<select id="voice_narrator"></select></label>
+            <label>Your voice<select id="voice_user"></select></label>
+            <p class="hint">These are the defaults. Give anyone in a chat a voice of their own under <b>Voices</b> in the cast list.</p>
+            <label>Model<select id="voice_tts_model"></select></label>
+            <p class="hint" id="voiceModelHint"></p>
+            <label>Steadiness<select id="voice_stability">
+              <option value="">The voice's own setting</option>
+              <option value="0.3">Expressive &mdash; more feeling, varies more</option>
+              <option value="0.5">Balanced</option>
+              <option value="0.75">Steady &mdash; even from line to line</option>
+              <option value="0.95">Very steady &mdash; can sound flat</option>
+            </select></label>
+            <label>Reads<select id="voice_reads">
+              <option value="speech">What they say aloud</option>
+              <option value="all">Everything &mdash; the telling too</option>
+            </select></label>
+            <label>A pause this long ends what you say <em id="voice_pause_v"></em>
+              <input id="voice_pause" type="range" min="0.6" max="3" step="0.1"></label>
+            <label class="check"><input type="checkbox" id="voice_interrupt"> Speaking over a reply stops it &mdash; best with headphones</label>
+            <button type="button" class="ghost wide" id="voiceTest">Hear the voice</button>
+            <p class="hint" id="voiceHint"></p>
+          </div>
+          </details>
+
           <!--
             Everything above is outbound: where Hearth goes to find a model.
             This is the other direction — how a device of yours reaches Hearth.
@@ -1016,8 +1148,31 @@
             together with only a label between them is how somebody pastes the
             wrong one somewhere public.
           -->
+          <details class="fold confold" data-fold="computer">
+          <summary><span>Computer</span><small class="foldsub">Opening this library from your computer or another device</small></summary>
+          <div class="foldbody">
+          <h3>Use this library from your computer</h3>
+          <p class="hint">Your computer opens the library on this device over your home Wi-Fi —
+            the same chats, live, with nothing copied and nothing to sync. Turn it on, type the
+            address into the computer's browser, and enter the code. Turning it off closes the
+            door again, for shared tables too.</p>
+          <label class="check"><input type="checkbox" id="deskOn"> Let my computer in</label>
+          <div id="deskBody"></div>
+
           <h3>Reaching this Hearth</h3>
           <div id="selfLinkBody"></div>
+          </div>
+          </details>
+      </section>
+
+      <!-- Story World, the Steward, the Living World, the Apocrypha and arms:
+           everything that keeps a story's world, in one place, with one switch
+           to turn all of it off. Filled by public/storyworld.js. -->
+      <section data-panel="world" class="panel" hidden>
+        <header class="panelhead">
+          <h2>Story World</h2>
+        </header>
+        <div id="worldSettings"><p class="hint">Loading…</p></div>
       </section>
 
       <section data-panel="behavior" class="panel" hidden>
@@ -1326,6 +1481,25 @@
   </form>
 </dialog>
 
+<!-- Pick one of several: which preset a spell belongs to, and the like. -->
+<!-- Who sounds like whom in this chat: each of the cast, you, and the narrator (public/call.js). Saved as it changes;
+     a character's voice is theirs in every chat. -->
+<dialog id="voicesDialog" class="voicesd">
+  <h2>Voices</h2>
+  <p class="hint">Left on the default, they use the one under Connection &rarr; Voice. A character's own voice goes with them into every chat.</p>
+  <div id="voicesList" class="voiceslist"></div>
+  <p class="hint" id="voicesHint"></p>
+  <div class="askrow"><button type="button" class="solid" id="voicesDone">Done</button></div>
+</dialog>
+
+<dialog id="chooseDialog">
+  <h2 id="chooseTitle">Choose</h2>
+  <div id="chooseList" class="chooselist"></div>
+  <div class="askrow">
+    <button type="button" class="ghost" id="chooseNo">Cancel</button>
+  </div>
+</dialog>
+
 <dialog id="askDialog">
   <h2 id="askTitle">Are you sure?</h2>
   <p id="askText" class="hint"></p>
@@ -1486,6 +1660,7 @@
     <label>Personality<textarea id="c_personality" rows="3"></textarea></label>
     <label>Scene<textarea id="c_scenario" rows="3"></textarea></label>
     <label>Opening message<textarea id="c_first" rows="4"></textarea></label>
+    <label id="c_voiceRow" hidden>Voice<select id="c_voice"></select></label>
     <div class="actions">
       <button value="cancel" class="ghost" formnovalidate>Cancel</button>
       <button value="save" class="solid">Save</button>
@@ -1507,11 +1682,12 @@
     <!-- Tabletop only; hidden by CSS elsewhere. -->
     <button class="sheetrow tableonly" data-act="campaign"><svg viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H19v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M8 8h7M8 12h5"/></svg> The campaign</button>
     <button class="sheetrow" data-act="note"><svg viewBox="0 0 24 24"><path d="M5 4h11l3 3v13H5z"/><path d="M8 10h8M8 14h5"/></svg> Author's note</button>
-    <button class="sheetrow" data-act="scene"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 15l5-4 4 3 3-2.5 6 4.5"/><circle cx="9" cy="9.5" r="1.3"/></svg> Scene: wallpaper and persona</button>
-    <button class="sheetrow" data-act="rename"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17z"/><path d="M14.5 6.5l3 3"/></svg> Rename this chat</button>
+    <button class="sheetrow" data-act="scene"><svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg> Chat settings</button>
     <button class="sheetrow" data-act="tree"><svg viewBox="0 0 24 24"><path d="M12 21V11"/><path d="M12 14l-4-3.5M12 12.5l4-3.5"/><path d="M12 11c-3 0-5-2-5-4.5S9 2.5 12 2.5s5 1.5 5 4S15 11 12 11z"/></svg> Where this story forked</button>
-    <button class="sheetrow" data-act="cast"><svg viewBox="0 0 24 24"><circle cx="9" cy="9" r="3.2"/><path d="M3 19c0-3.2 2.7-5 6-5s6 1.8 6 5"/><circle cx="17" cy="8" r="2.6"/><path d="M15.5 13.4c3 .2 5.5 1.9 5.5 5.6"/></svg> Who is in this scene</button>
+    <button class="sheetrow" data-act="ownnotes" id="ownNotesRow" hidden><svg viewBox="0 0 24 24"><path d="M5 4h9l5 5v11H5z"/><path d="M14 4v5h5"/><path d="M9 14h6M12 11v6"/></svg> Give this branch its own notes</button>
+    <button class="sheetrow" data-act="cast"><svg viewBox="0 0 24 24"><circle cx="9" cy="9" r="3.2"/><path d="M3 19c0-3.2 2.7-5 6-5s6 1.8 6 5"/><circle cx="17" cy="8" r="2.6"/><path d="M15.5 13.4c3 .2 5.5 1.9 5.5 5.6"/></svg> Actors</button>
     <button class="sheetrow" data-act="files"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 9h8M8 13h8M8 17h4"/></svg> Manage chat files</button>
+    <button class="sheetrow" data-act="carry"><svg viewBox="0 0 24 24"><path d="M4 12h12"/><path d="M12 7l5 5-5 5"/><path d="M20 4v16"/></svg> Carry on in a new chat</button>
     <div class="sheetsep"></div>
     <button class="sheetrow" data-act="new"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg> Start a new chat</button>
     <button class="sheetrow" data-act="close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg> Close this chat</button>
@@ -1539,7 +1715,10 @@
 
 <dialog id="bookDialog">
   <div class="bookhead">
-    <input id="b_name" class="booktitle" aria-label="Lorebook name">
+    <div class="booktitlebox">
+      <input id="b_name" class="booktitle" aria-label="Lorebook name">
+      <span id="b_count" class="bookcount"></span>
+    </div>
     <button class="ico" id="b_close" title="Close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </div>
 
@@ -1552,14 +1731,41 @@
   <div id="b_entries" class="entries"></div>
 
   <div class="actions">
-    <button class="ghost" id="b_add">Add an entry</button>
+    <button class="ghost withicon" id="b_addRecap"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H8"/><path d="M8 20a2 2 0 0 1-2-2V7M10 9h6M10 12h6M10 15h4"/></svg>Add a recap</button>
+    <button class="ghost withicon" id="b_add"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.4L19 10l-5.2 1.6L12 17l-1.8-5.4L5 10l5.2-1.6z"/></svg>Add an entry</button>
     <button class="solid" id="b_save">Save</button>
   </div>
 </dialog>
 
+<dialog id="apocDialog" class="apocdialog">
+  <div class="bookhead">
+    <span class="randwrap grow"><input id="ap_name" class="booktitle" aria-label="Story name" placeholder="Name this story"><button type="button" class="randbtn" data-rand="name" title="Randomize" aria-label="Randomize the story's name"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3.5"/><circle cx="9" cy="9" r="1.1"/><circle cx="15" cy="15" r="1.1"/><circle cx="15" cy="9" r="1.1"/><circle cx="9" cy="15" r="1.1"/><circle cx="12" cy="12" r="1.1"/></svg></button></span>
+    <button class="ico" id="ap_close" title="Close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+  <label>The story, in a paragraph
+    <span class="randwrap"><textarea id="ap_premise" rows="3" placeholder="Where it starts, and roughly where it is meant to go."></textarea><button type="button" class="randbtn" data-rand="premise" title="Randomize" aria-label="Randomize the premise"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3.5"/><circle cx="9" cy="9" r="1.1"/><circle cx="15" cy="15" r="1.1"/><circle cx="15" cy="9" r="1.1"/><circle cx="9" cy="15" r="1.1"/><circle cx="12" cy="12" r="1.1"/></svg></button></span>
+  </label>
+  <label>How hard the plan steers
+    <select id="ap_steering">
+      <option value="gentle">Gentle</option>
+      <option value="guided">Guided</option>
+      <option value="firm">Firm</option>
+    </select>
+  </label>
+  <p class="hint" id="ap_steeringHint"></p>
+  <p class="hint" id="ap_omen">With no scenes yet this is an omen — an idea on the shelf. Give it a
+    chapter and a scene and it becomes something a chat can follow.</p>
+  <div id="ap_chapters"></div>
+  <div class="actions">
+    <button class="ghost" id="ap_addChapter">Add a chapter</button>
+    <button class="solid" id="ap_save">Save</button>
+  </div>
+</dialog>
+
 <dialog id="sceneDialog">
-  <h2>Scene</h2>
-  <p class="hint">Applies to this chat only. Leave either on <em>Default</em> to follow your global setting.</p>
+  <h2>Chat settings</h2>
+  <p class="hint">Everything here is for this chat only — who you are in it, how it looks and
+    sounds, the story it follows and where its notes go.</p>
 
   <h3>Persona for this chat</h3>
   <div id="scenePersonas" class="personagrid"></div>
@@ -1578,6 +1784,33 @@
     weighs nothing. Off unless you pick one, and only ever for this chat.</p>
   <div id="sceneAmbience" class="ambgrid"></div>
 
+  <h3>Music</h3>
+  <p class="hint">Your own songs, played under this chat from the &#9835; at the top. Ticked ones are this chat's playlist,
+    in this order, looping; another chat can have its own. Plays alongside the sound above, and dips while a voice is speaking.</p>
+  <div id="sceneMusic" class="musiclist"></div>
+  <label class="check"><input type="checkbox" id="musicShuffle"> Shuffle</label>
+  <button type="button" class="ghost wide" id="musicAdd">Add music&hellip;</button>
+  <input type="file" id="musicFiles" accept="audio/*,.mp3,.m4a,.aac,.ogg,.opus,.wav,.flac" multiple hidden>
+  <p class="hint" id="musicHint"></p>
+
+  <h3>The tale it follows</h3>
+  <p class="hint">A story from the Apocrypha. The model is shown the scene you are in and
+    nothing past the next one's name, and the story only moves on when you move it.
+    Changes here take effect at once.</p>
+  <select id="sceneTale" aria-label="The story this chat follows"></select>
+  <div id="sceneTaleScenes" class="talescenes"></div>
+  <div class="taleacts" id="sceneTaleActs" hidden>
+    <button class="ghost" id="sceneTaleFind">Find where the story is</button>
+    <button class="ghost" id="sceneTalePick">Pick the scene…</button>
+    <button class="ghost" id="sceneTaleSkip">Skip this scene</button>
+    <button class="solid" id="sceneTaleDone">Scene done — on to the next</button>
+  </div>
+
+  <h3>Notes this chat keeps</h3>
+  <p class="hint">Every so often Hearth writes down what changed, as entries in a lorebook. Pick
+    which one — swap it any time, say for a corrected copy you have imported. Takes effect at once.</p>
+  <select id="sceneNotes" aria-label="The lorebook this chat's notes go into"></select>
+
   <div class="actions">
     <button class="ghost" id="sceneCancel">Cancel</button>
     <button class="solid" id="sceneSave">Save</button>
@@ -1587,6 +1820,10 @@
 <dialog id="filesDialog">
   <h2 id="filesTitle">Chat files</h2>
   <p class="hint">Every chat with this character. Press one to switch to it; the one you have open is marked.</p>
+  <div class="carrybox">
+    <button class="solid wide" id="filesCarry">Carry on in a new chat</button>
+    <p class="hint">Sums up the chat you have open, puts the recap in its memory book, and starts a new chat from it — the story, the calendar and its world go with you. The old chat stays as it is.</p>
+  </div>
   <div id="filesList" class="list"></div>
   <div class="actions">
     <label class="filebtn" style="width:auto;margin:0">Import a chat
@@ -1617,30 +1854,208 @@
 
 <dialog id="castDialog">
   <form method="dialog" id="castForm">
-    <h2>Who is in this scene</h2>
+    <h2>Actors</h2>
     <p class="hint">Tap a face above the chat to hand them the next turn.</p>
     <div id="memberList"></div>
+    <button type="button" class="linkish wide voiceonly" data-cast-voices>Voices &rsaquo;</button>
     <label>Add someone
       <input id="room_search" type="text" placeholder="Search characters…" autocomplete="off">
     </label>
     <div id="room_results" class="pickresults" hidden></div>
     <label>Scenario<textarea id="roomScenario" rows="4" placeholder="The shared premise everyone in the scene is standing in. Replaces each character's own scene text while it's set."></textarea></label>
-    <label class="check"><input type="checkbox" id="autoReply"> Let the quietest character reply on their own when I send a message</label>
+    <label>Who answers when you send<select id="roomTurns"><option value="">The quietest — whoever has spoken least</option><option value="list">Down the list, in order</option><option value="named">The first one named in the latest message</option></select></label>
+    <p class="hint">Down the list goes in the order above — drag by the handle to change it. The first one named answers: the first of them your message names — whether you speak to them or just mention them. Name nobody, and it is the first the reply before it names; else down the list. Picking someone from the cast bar always wins.</p>
     <div class="actions"><button value="close" class="solid">Done</button></div>
   </form>
 </dialog>
 
-<dialog id="blocksDialog">
-  <form method="dialog" id="blocksForm">
-    <h2 id="blocksTitle">Prompt blocks</h2>
-    <p class="hint">System blocks join the opening brief in order; user and assistant blocks follow the history.</p>
-    <div id="blockList"></div>
-    <button type="button" class="ghost wide" id="addBlockBtn">Add a block</button>
-    <div class="actions">
-      <button value="cancel" class="ghost" formnovalidate>Cancel</button>
-      <button value="save" class="solid">Save</button>
+<!-- One prompt block, full screen. The list it belongs to lives in the
+     Presets panel; this is where its words are written. -->
+<dialog id="blockDialog" class="fulledit">
+  <header class="fehead">
+    <button type="button" class="ico" id="bd_back" title="Back" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <input id="bd_name" class="fetitle" aria-label="Block name" placeholder="Name this block">
+    <button type="button" class="solid" id="bd_done">Done</button>
+  </header>
+  <div class="febody">
+    <p class="hint" id="bd_marker" hidden></p>
+    <div class="row">
+      <label>Role
+        <select id="bd_role">
+          <option value="system">System</option>
+          <option value="user">User</option>
+          <option value="assistant">Assistant</option>
+        </select>
+      </label>
+      <label class="check febig"><input type="checkbox" id="bd_on"> Enabled</label>
     </div>
-  </form>
+    <label id="bd_textRow">Text <span class="v" id="bd_count"></span>
+      <textarea id="bd_text" rows="14" placeholder="What this block says. {{char}} and {{user}} work."></textarea>
+    </label>
+    <p class="hint" id="bd_inject" hidden></p>
+  </div>
+</dialog>
+
+<!-- One regex spell, full screen, in five parts and a test chamber. -->
+<dialog id="spellDialog" class="fulledit spelledit">
+  <header class="fehead">
+    <button type="button" class="ico" id="sp_back" title="Back" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <input id="sp_name" class="fetitle" aria-label="Spell name" placeholder="Name this spell">
+    <button type="button" class="solid" id="sp_save">Save</button>
+  </header>
+  <nav class="sptabs" aria-label="Parts of the spell">
+    <button type="button" data-sp="spell" class="on">Spell</button>
+    <button type="button" data-sp="targets">Targets</button>
+    <button type="button" data-sp="behaviour">Behaviour</button>
+    <button type="button" data-sp="conditions">Conditions</button>
+    <button type="button" data-sp="raw">Raw JSON</button>
+    <button type="button" data-sp="test">Test</button>
+  </nav>
+  <div class="febody">
+    <p class="feerror" id="sp_error" hidden></p>
+
+    <section data-sp-pane="spell">
+      <h3>The spell</h3>
+      <label>Find
+        <textarea id="sp_find" class="mono" rows="3" spellcheck="false" autocapitalize="off" autocomplete="off"
+                  placeholder="/&lt;status&gt;([\s\S]*?)&lt;\/status&gt;/g"></textarea>
+      </label>
+      <div class="flagrow" id="sp_flags" aria-label="Flags">
+        <button type="button" data-flag="g" title="Every match, not just the first">g · all</button>
+        <button type="button" data-flag="i" title="Ignore case">i · any case</button>
+        <button type="button" data-flag="m" title="^ and $ match at each line">m · lines</button>
+        <button type="button" data-flag="s" title=". matches newlines too">s · dot-all</button>
+        <button type="button" data-flag="u" title="Unicode">u · unicode</button>
+      </div>
+      <p class="hint mono" id="sp_compiled"></p>
+      <label>Replace with
+        <textarea id="sp_replace" class="mono" rows="5" spellcheck="false" autocapitalize="off" autocomplete="off"
+                  placeholder="$1, {{match}}, {{char}} and {{user}} work here."></textarea>
+      </label>
+      <label>Trim out of each match
+        <textarea id="sp_trim" class="mono" rows="2" spellcheck="false" autocapitalize="off" autocomplete="off"
+                  placeholder="One per line"></textarea>
+      </label>
+      <p class="hint">Removed from the matched text before it is put into the replacement.</p>
+    </section>
+
+    <section data-sp-pane="targets" hidden>
+      <h3>Where it works</h3>
+      <label class="check febig"><input type="checkbox" id="sp_display"> On what is <em>shown</em></label>
+      <p class="hint">Changes how a message reads on screen. The stored message is untouched.</p>
+      <label class="check febig"><input type="checkbox" id="sp_prompt"> On what is <em>sent</em></label>
+      <p class="hint">Changes what the model receives. The stored message is untouched.</p>
+      <h3>Which messages</h3>
+      <label class="check febig"><input type="checkbox" data-place="1"> Your messages</label>
+      <label class="check febig"><input type="checkbox" data-place="2"> Replies</label>
+      <details class="fold">
+        <summary><span>SillyTavern-only targets</span></summary>
+        <div class="foldbody">
+          <p class="hint">Kept on the spell and in its export, but Hearth has no slash commands,
+            world-info scan or separate reasoning text for them to run on.</p>
+          <label class="check notinuse"><input type="checkbox" data-place="3"> Slash commands</label>
+          <label class="check notinuse"><input type="checkbox" data-place="5"> World info</label>
+          <label class="check notinuse"><input type="checkbox" data-place="6"> Reasoning</label>
+        </div>
+      </details>
+      <h3>Belongs to</h3>
+      <label>Owner
+        <select id="sp_owner"></select>
+      </label>
+      <p class="hint">Shared spells always run. A preset's own run only while that preset is
+        active, and come with it when it is exported.</p>
+    </section>
+
+    <section data-sp-pane="behaviour" hidden>
+      <h3>Transformation</h3>
+      <label class="check febig"><input type="checkbox" id="sp_enabled"> Enabled</label>
+      <label>Names in the find pattern
+        <select id="sp_substitute">
+          <option value="0">Leave {{char}} and {{user}} as written</option>
+          <option value="1">Fill them in</option>
+          <option value="2">Fill them in, escaped</option>
+        </select>
+      </label>
+      <p class="hint">SillyTavern's "substitute regex". Escaped treats a name like
+        <code>Dr. Who</code> as literal text rather than as pattern.</p>
+      <label class="check notinuse"><input type="checkbox" id="sp_runOnEdit"> Run on edit</label>
+      <p class="hint">Kept for SillyTavern. Hearth never rewrites a stored message, so there is
+        nothing to re-run when you edit one.</p>
+      <p class="hint" id="sp_rewriteNote" hidden>This spell came from SillyTavern set to rewrite
+        the saved message. Hearth runs it on what is shown and sent instead, and exports it as
+        it came.</p>
+    </section>
+
+    <section data-sp-pane="conditions" hidden>
+      <h3>Advanced conditions</h3>
+      <div class="row">
+        <label>Min depth<input id="sp_min" type="number" min="0" step="1" inputmode="numeric" placeholder="any"></label>
+        <label>Max depth<input id="sp_max" type="number" min="0" step="1" inputmode="numeric" placeholder="any"></label>
+      </div>
+      <p class="hint">Depth counts back from the newest message, which is 0. A minimum of 6 means
+        "only messages at least six back" — how a spell tidies old turns out of what is sent
+        without touching the scene you are in.</p>
+      <h3>Order</h3>
+      <p class="hint" id="sp_order"></p>
+      <div class="row">
+        <button type="button" class="ghost" id="sp_up">Run earlier</button>
+        <button type="button" class="ghost" id="sp_down">Run later</button>
+      </div>
+      <p class="hint">Spells run top to bottom; each sees what the one before it left.</p>
+    </section>
+
+    <section data-sp-pane="raw" hidden>
+      <h3>Raw JSON</h3>
+      <p class="hint">The spell as SillyTavern writes it. Edit and apply; nothing is saved until
+        you press Save.</p>
+      <textarea id="sp_raw" class="mono" rows="18" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+      <p class="feerror" id="sp_rawError" hidden></p>
+      <div class="row">
+        <button type="button" class="ghost" id="sp_rawReset">Reset</button>
+        <button type="button" class="solid" id="sp_rawApply">Apply</button>
+      </div>
+    </section>
+
+    <section data-sp-pane="test" hidden>
+      <h3>Test chamber</h3>
+      <p class="hint">Runs this spell — as it is in the editor, saved or not — on text you give
+        it, with the same engine that runs on your chats. Nothing here touches a chat.</p>
+      <label>Sample text
+        <textarea id="tc_text" rows="6" placeholder="Paste a message to try it on."></textarea>
+      </label>
+      <div class="row">
+        <label>As
+          <select id="tc_where">
+            <option value="display">Shown</option>
+            <option value="prompt">Sent</option>
+          </select>
+        </label>
+        <label>From
+          <select id="tc_role">
+            <option value="assistant">A reply</option>
+            <option value="user">You</option>
+          </select>
+        </label>
+      </div>
+      <div class="row">
+        <label>Depth<input id="tc_depth" type="number" min="0" step="1" value="0" inputmode="numeric"></label>
+        <label class="check febig"><input type="checkbox" id="tc_pipe"> With every active spell</label>
+      </div>
+      <div class="row">
+        <label>{{char}}<input id="tc_char" autocomplete="off"></label>
+        <label>{{user}}<input id="tc_user" autocomplete="off"></label>
+      </div>
+      <p class="hint" id="tc_status"></p>
+      <h4>Matches</h4>
+      <pre class="mono tcout" id="tc_hits"></pre>
+      <h4>Result</h4>
+      <pre class="mono tcout" id="tc_out"></pre>
+      <div id="tc_pipeWrap" hidden>
+        <h4>After every active spell</h4>
+        <pre class="mono tcout" id="tc_pipeOut"></pre>
+      </div>
+    </section>
+  </div>
 </dialog>
 
 <dialog id="noteDialog">
@@ -1756,6 +2171,28 @@
 <script src="/avatar.js"></script>
 <script src="/avatar-ui.js"></script>
 <script src="/app.js"></script>
+<script src="/storyworld.js"></script>
+<!-- A call. Its own screen, over everything; see public/call.js. -->
+<dialog id="callDialog" class="calld" data-state="idle" aria-label="Call">
+  <div class="callface"><span class="callring" aria-hidden="true"></span><img id="callFace" alt="" hidden><span id="callInitial" class="callinitial" aria-hidden="true"></span></div>
+  <h2 id="callName"></h2>
+  <p class="callstate" id="callState" aria-live="polite"></p>
+  <p class="callcap" id="callCaption" aria-live="polite"></p>
+  <div class="callbar">
+    <button type="button" class="callbtn" id="callMute" aria-label="Mute" title="Mute">
+      <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6"/><path class="callslash" d="M4 4l16 16"/></svg>
+    </button>
+    <button type="button" class="callbtn callgo" id="callTalk" aria-label="Done talking" title="Send what you said now" data-does="send">
+      <svg class="callsend" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+      <svg class="callskip" viewBox="0 0 24 24"><path d="M6 5l9 7-9 7zM17 5v14"/></svg>
+    </button>
+    <button type="button" class="callbtn callend" id="callEnd" aria-label="End call" title="End call">
+      <svg viewBox="0 0 24 24"><path d="M3.5 14.2c4.7-4 12.3-4 17 0l-1.8 2.6-3.4-1.2-.4-2.4a12 12 0 0 0-5.8 0l-.4 2.4-3.4 1.2z"/></svg>
+    </button>
+  </div>
+</dialog>
+<script src="/call.js"></script>
+<script src="/music.js"></script>
 
 <!-- A Victorian corner spandrel: the rule turning the corner, a volute
      scrolling in at the elbow, and acanthus leaves breaking off it. Drawn for

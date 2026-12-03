@@ -72,12 +72,28 @@ function askDialog({ title, text = "", confirmLabel = "Delete", value = null }) 
 }
 
 /** Confirmation is a preference, so route every destructive prompt through here. */
-const ask = async (message) =>
-  !askBeforeDelete || askDialog({ title: message, text: "This cannot be undone." });
+const ask = async (message, detail = "This cannot be undone.") =>
+  !askBeforeDelete || askDialog({ title: message, text: detail });
 
 /** Asks for a line of text. Resolves to null when cancelled, like prompt(). */
 const askFor = (message, value = "") =>
   askDialog({ title: message, confirmLabel: "Save", value: String(value ?? "") });
+
+/**
+ * Text onto the clipboard, by the modern way or, where that is refused, the old one — and whether it worked, so the
+ * page never says "copied" when nothing was. A WebView may refuse the clipboard API where a browser allows it.
+ */
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(String(text ?? "")); return true; } catch {}
+  try {
+    const t = document.createElement("textarea");
+    t.value = String(text ?? ""); t.setAttribute("readonly", ""); t.style.position = "fixed"; t.style.opacity = "0";
+    document.body.append(t); t.select();
+    const ok = document.execCommand("copy");
+    t.remove();
+    return ok;
+  } catch { return false; }
+}
 
 /** A short-lived bar offering to put back whatever was just removed. */
 let toastTimer = null;
@@ -86,6 +102,13 @@ function toast(text, undo) {
   $("#toastText").textContent = text;
   $("#toastUndo").hidden = !undo;
   el.hidden = false;
+  // Above any dialog that is open. A modal dialog is drawn in the top layer, over everything on the page, so a
+  // toast that was only on the page went on behind it: every message said with a dialog open was never seen.
+  // Shown as a popover it joins the top layer itself, over the dialogs already there.
+  if (el.showPopover) {
+    el.popover = "manual";
+    try { if (el.matches(":popover-open")) el.hidePopover(); el.showPopover(); } catch {}
+  }
   el.classList.add("in");
   clearTimeout(toastTimer);
   toastTimer = setTimeout(hideToast, undo ? 9000 : 3500);
@@ -105,7 +128,11 @@ function toast(text, undo) {
 }
 function hideToast() {
   $("#toast").classList.remove("in");
-  setTimeout(() => ($("#toast").hidden = true), 200);
+  setTimeout(() => {
+    const el = $("#toast");
+    try { if (el.matches?.(":popover-open")) el.hidePopover(); } catch {}
+    el.hidden = true;
+  }, 200);
 }
 
 /** Wraps a delete response so every path offers the same undo. */
@@ -114,7 +141,9 @@ function offerUndo(r, noun, n = 1) {
   refreshBin();
 }
 
-const S = { chatId: null, charName: "", charAvatar: "", personaAvatar: "", personaName: "You", editing: null, busy: false, abort: null,
+// Hearth's own phone app: an Android WebView showing the server on the phone itself. "localhost" here is the phone.
+const ON_PHONE = /Android/i.test(navigator.userAgent) && /^(127\.0\.0\.1|localhost)$/.test(location.hostname);
+const S = { onPhone: ON_PHONE, chatId: null, charName: "", charAvatar: "", personaAvatar: "", personaName: "You", editing: null, busy: false, abort: null,
   // Which chat is generating right now. Not the same as chatId: you can open
   // another chat while a reply is still coming in, and Stop must still reach
   // the one that is actually running.
@@ -124,7 +153,10 @@ const S = { chatId: null, charName: "", charAvatar: "", personaAvatar: "", perso
 
 // ---- prose --------------------------------------------------------------
 
-const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+// Quotes too: this goes into attributes (value="…", title="…") as often as between tags, and an unescaped
+// quote there cut a name off at it — and let whatever followed it out of the attribute.
+const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+  .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
 /*
  * Reading something we left for ourselves last time.
@@ -180,9 +212,13 @@ const attr = (attrs, name) =>
  * See sanitise().
  */
 function styleInline(escaped) {
+  // The span is written without quotes in it (class=say), so no later rule here can mistake its own markup for
+  // dialogue. Straight quotes arrive escaped — esc() turns " into &quot; — and a regex script's markup may still
+  // carry bare ones, but never one that opens an attribute's value (="…").
   return escaped
-    .replace(/"([^"\n]+)"/g, '<span class="say">&ldquo;$1&rdquo;</span>')
-    .replace(/\u201c([^\u201d\n]+)\u201d/g, '<span class="say">&ldquo;$1&rdquo;</span>')
+    .replace(/&quot;((?:(?!&quot;)[^\n])+)&quot;/g, "<span class=say>&ldquo;$1&rdquo;</span>")
+    .replace(/(?<![=\w])"([^"\n<>]+)"/g, "<span class=say>&ldquo;$1&rdquo;</span>")
+    .replace(/\u201c([^\u201d\n]+)\u201d/g, "<span class=say>&ldquo;$1&rdquo;</span>")
     .replace(/\*\*\*([^\n]+?)\*\*\*/g, "<strong><em>$1</em></strong>")
     .replace(/\*\*([^\n]+?)\*\*/g, "<strong>$1</strong>")
     .replace(/(^|[\s(])\*([^*\n]+?)\*/gm, "$1<em>$2</em>");
@@ -328,6 +364,32 @@ function verbs(html) {
       /\[\[turn:\s*([^\]\n]{1,60}?)\s*\]\]/gi,
       (_whole, who) => `<span class="turnmark">${who}</span>`,
     )
+    /*
+     * The world moving on, marked by the narrator and kept by Story World.
+     *
+     * Time passing is a divider, the same as a change of scene, because it
+     * is one — "three days pass" is where the next chapter starts. The rest
+     * are quiet marks in the line: something the chronicle now remembers, a
+     * group the host is asked about, the party's standing moving, supplies
+     * running low. Present, so the reader sees the game noticed; small,
+     * because the story is the thing being read.
+     */
+    .replace(
+      /\[\[passed:\s*([^\]\n]{1,80}?)\s*\]\]/gi,
+      (_whole, how) =>
+        `<span class="scenemark"><span class="scenerule"></span>` +
+        `<span class="scenewhere passed">${how} pass</span>` +
+        `<span class="scenerule"></span></span>`,
+    )
+    .replace(
+      /\[\[(event|faction|supplies):\s*([^\]\n]{1,160}?)\s*\]\]/gi,
+      (_whole, kind, what) => `<span class="worldmark ${kind.toLowerCase()}">${what}</span>`,
+    )
+    .replace(
+      /\[\[standing:\s*([^\]\n]{1,100}?)\s+([+\u2212-]\d{1,3})\s*\]\]/gi,
+      (_whole, who, delta) =>
+        `<span class="worldmark standing ${delta.startsWith("+") ? "up" : "down"}">${who} <b>${delta}</b></span>`,
+    )
     .replace(
       /\[\[fight over\]\]/gi,
       `<span class="scenemark"><span class="scenerule"></span>` +
@@ -469,8 +531,53 @@ function foldEl(tag, inner) {
     `<div class="planbody">${segment(body)}</div></details>`;
 }
 
+/**
+ * Trackers written as headed blocks instead of tags.
+ *
+ * Some presets, and some models left to themselves, write their sheets as
+ * plain text — `@Status`, `@Tracker`, `@Story Threads` on a line of their own
+ * with the entries under it — and with no tag around them there was nothing
+ * to fold, so the whole apparatus sat in the reply as if it were the scene.
+ * A heading is a line that is only `@` and a few capitalised words; its block
+ * runs to the next blank line. Neighbouring blocks become one fold, labelled
+ * with their headings, through the same <tracker> path the tagged kind takes.
+ */
+const AT_HEADING = /^@([A-Z][A-Za-z'’]*(?: [A-Za-z'’]+){0,3})\s*:?\s*$/;
+function foldAtBlocks(src) {
+  if (!/(^|\n)@[A-Z]/.test(src)) return src;
+  const lines = src.split("\n");
+  const out = [];
+  for (let i = 0; i < lines.length;) {
+    if (!AT_HEADING.test(lines[i].trim())) { out.push(lines[i++]); continue; }
+    const heads = [];
+    const body = [];
+    let j = i;
+    // One or more headed blocks, blank lines between them allowed.
+    while (j < lines.length && AT_HEADING.test(lines[j].trim())) {
+      const head = lines[j].trim().match(AT_HEADING)[1];
+      let k = j + 1;
+      const rows = [];
+      while (k < lines.length && lines[k].trim()) rows.push(lines[k++]);
+      if (!rows.length) break;
+      heads.push(head);
+      body.push(`**${head}**`, ...rows, "");
+      j = k;
+      while (j < lines.length && !lines[j].trim() && j + 1 < lines.length && AT_HEADING.test(lines[j + 1].trim())) j++;
+    }
+    if (!heads.length) { out.push(lines[i++]); continue; }
+    const label = heads.join(" · ");
+    out.push(`<tracker>${label.length <= 80 ? `<summary>${label}</summary>` : ""}\n${body.join("\n").trim()}\n</tracker>`);
+    i = j;
+  }
+  return out.join("\n");
+}
+
+/** Whether the model's tracker sheets show in replies at all. Off by default; Story World settings. */
+let showTrackers = false;
+const TRACKER_TAGS = /^(tracker|status)$/i;
+
 function prose(text) {
-  const src = String(text ?? "");
+  const src = foldAtBlocks(showTrackers ? String(text ?? "") : withoutSheets(String(text ?? "")));
   let out = "";
   let last = 0;
   let m;
@@ -484,6 +591,7 @@ function prose(text) {
     out +=
       tag === "prose" ? prose(m[3])
       : tag === "threads" ? threadsEl(m[3])
+      : TRACKER_TAGS.test(tag) && !showTrackers ? ""
       : new RegExp(`^(?:${FOLDED})$`, "i").test(tag) ? foldEl(tag, m[3])
       : thoughtEl(m[2], m[3]);
     last = m.index + m[0].length;
@@ -510,13 +618,15 @@ async function refreshRegex() {
   const list = await api("/regex");
   regexScripts = Array.isArray(list) ? list : [];
   renderRegexList();
+  // The preset cards count their spells.
+  if (typeof renderPresetList === "function" && presetsCache.length) renderPresetList();
 }
 
 /** Mirrors src/regex.ts compile(): "/pattern/flags", or a bare pattern. */
 function compileScript(find) {
   const raw = String(find || "").trim();
   if (!raw) return null;
-  const m = raw.match(/^\/([\s\S]*)\/([gimsuy]*)$/);
+  const m = raw.match(/^\/([\s\S]*)\/([dgimsuy]*)$/);
   try {
     return m ? new RegExp(m[1], m[2]) : new RegExp(raw);
   } catch {
@@ -526,18 +636,27 @@ function compileScript(find) {
 
 /** Mirrors src/regex.ts applies(), for the display side only. */
 function scriptApplies(s, placement, depth) {
-  if (!s.enabled || !s.display) return false;
+  // A preset's own spells rest while another preset is in use.
+  if (!s.enabled || !s.display || s.active === false) return false;
   if (!Array.isArray(s.placement) || !s.placement.includes(placement)) return false;
   if (s.minDepth !== null && s.minDepth !== undefined && depth < s.minDepth) return false;
   if (s.maxDepth !== null && s.maxDepth !== undefined && depth > s.maxDepth) return false;
   return true;
 }
 
+/** Mirrors findWith() in src/regex.ts: SillyTavern's substituteRegex. */
+function scriptFind(s, names) {
+  if (!s.substitute) return s.find;
+  const fill = (v) => (s.substitute === 2 ? String(v ?? "").replace(/[.*+?^${}()|[\]\\/]/g, "\\$&") : String(v ?? ""));
+  return String(s.find).replace(/\{\{char\}\}/gi, fill(names.char)).replace(/\{\{user\}\}/gi, fill(names.user));
+}
+
 function applyDisplayScripts(text, placement, depth) {
   let out = String(text ?? "");
+  const names = { char: S.charName, user: S.personaName };
   for (const s of regexScripts) {
     if (!scriptApplies(s, placement, depth)) continue;
-    const re = compileScript(s.find);
+    const re = compileScript(scriptFind(s, names));
     if (!re) continue;
     const trim = Array.isArray(s.trim) ? s.trim : [];
     try {
@@ -546,6 +665,8 @@ function applyDisplayScripts(text, placement, depth) {
           typeof g === "string" ? trim.reduce((acc, t) => acc.split(t).join(""), g) : "");
         return String(s.replace ?? "")
           .replace(/\{\{match\}\}/gi, groups[0] ?? "")
+          .replace(/\{\{char\}\}/gi, () => names.char ?? "{{char}}")
+          .replace(/\{\{user\}\}/gi, () => names.user ?? "{{user}}")
           .replace(/\$(\d)/g, (_, d) => groups[Number(d)] ?? "");
       });
     } catch {
@@ -576,6 +697,35 @@ const ALLOWED_ATTRS = new Set(["class", "style", "color", "colspan", "rowspan", 
 const VERBATIM = new Set(["style", "code", "pre"]);
 /** A selector that would reach outside the message it came with. */
 const GLOBAL_SELECTOR = /(^|[},])\s*(\*|html|body|:root)(?![\w-])/i;
+
+/**
+ * A message's stylesheet, made to reach only into messages. Every rule's selector is put under .body, read by the
+ * browser's own CSS parser rather than by pattern: a rule aimed at the app around the message — ".drawer
+ * { display: none }", the settings fields — slipped past the check for html, body and *, and restyled the app for
+ * as long as the message was on screen. What is not a rule for a message (@import, which would fetch from anywhere)
+ * is left out.
+ */
+function scopedSheet(css) {
+  let sheet;
+  try { sheet = new CSSStyleSheet(); sheet.replaceSync(String(css ?? "")); } catch { return ""; }
+  const split = (sel) => {
+    const out = []; let depth = 0, cur = "";
+    for (const ch of sel) {
+      if (ch === "(" || ch === "[") depth++;
+      else if (ch === ")" || ch === "]") depth = Math.max(0, depth - 1);
+      if (ch === "," && !depth) { out.push(cur); cur = ""; } else cur += ch;
+    }
+    return [...out, cur].map((x) => x.trim()).filter(Boolean);
+  };
+  const walk = (rules) => [...rules].map((r) => {
+    if (r instanceof CSSStyleRule) return `${split(r.selectorText).map((x) => `.body ${x}`).join(", ")} { ${r.style.cssText} }`;
+    if (r instanceof CSSMediaRule) return `@media ${r.conditionText} { ${walk(r.cssRules)} }`;
+    if (typeof CSSSupportsRule !== "undefined" && r instanceof CSSSupportsRule) return `@supports ${r.conditionText} { ${walk(r.cssRules)} }`;
+    if (r instanceof CSSKeyframesRule || r instanceof CSSFontFaceRule) return r.cssText;
+    return "";
+  }).join("\n");
+  return walk(sheet.cssRules);
+}
 
 function sanitise(html) {
   const doc = new DOMParser().parseFromString(`<div>${html}</div>`, "text/html");
@@ -610,6 +760,13 @@ function sanitise(html) {
       node.remove();
       return;
     }
+    if (tag === "style") {
+      const css = scopedSheet(node.textContent || "");
+      if (!css.trim()) { node.remove(); return; }
+      node.textContent = css;
+      for (const attr of [...node.attributes]) node.removeAttribute(attr.name);
+      return;
+    }
     if (!ALLOWED_TAGS.has(tag)) {
       const kids = [...node.childNodes];
       node.replaceWith(...kids);
@@ -637,8 +794,28 @@ function sanitise(html) {
  * text it is treated as markup and sanitised, otherwise the ordinary escaping
  * path applies and nothing about the app's usual behavior changes.
  */
+/**
+ * The model's tracker sheets, gone — <status>/<tracker> blocks and the headed
+ * @Status kind — before anything else sees the reply. Done here, at the door,
+ * because a preset's display scripts send a reply down a different path from
+ * prose(), and that path never hid them.
+ */
+function withoutSheets(text) {
+  if (!/<(status|tracker)\b/i.test(text) && !/(^|\n)\s*@[A-Z]/.test(text)) return text;
+  const lines = text.replace(/<(status|tracker)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "").split("\n");
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!AT_HEADING.test(lines[i].trim())) { out.push(lines[i]); continue; }
+    let k = i + 1;
+    while (k < lines.length && lines[k].trim()) k++;
+    if (k === i + 1) { out.push(lines[i]); continue; } // a lone "@Name" line is not a sheet
+    i = k - 1;
+  }
+  return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
 function renderBody(text, placement, depth) {
-  const raw = String(text ?? "");
+  const raw = showTrackers ? String(text ?? "") : withoutSheets(String(text ?? ""));
   if (!regexScripts.length) return prose(raw);
   const scripted = applyDisplayScripts(raw, placement, depth);
   return scripted === raw ? prose(raw) : sanitise(scripted);
@@ -663,6 +840,13 @@ function speakerOf(m) {
      * follow, including the narrator, which is handed the same names.
      */
     if (m.name && m.name !== S.personaName) return { name: m.name, avatar: m.avatar || "" };
+    // At somebody else's table an unsigned turn is the host's, never this
+    // guest's: the host's own turns are saved without a name.
+    if (GUEST.on) {
+      if (m.name) return { name: m.name, avatar: m.avatar || "" };
+      const host = GUEST.state?.host;
+      return { name: host?.name || "The host", avatar: host?.avatar || "" };
+    }
     return { name: S.personaName, avatar: S.personaAvatar };
   }
   const byId = m.character_id && S.cast.find((c) => c.id === m.character_id);
@@ -703,10 +887,12 @@ function messageEl(m, depth = 0) {
   el.className = "msg" + (m.role === "user" ? " mine" : "");
   el.dataset.id = m.id ?? "";
   el.dataset.raw = m.content ?? "";
+  // Whose voice reads it aloud: the character who said it; yours is read in the default voice.
+  el.dataset.voiceOf = m.role === "user" ? "" : m.character_id || S.cast.find((c) => c.name === m.name)?.id || chatMeta?.character_id || "";
   const { name: who, avatar: face } = speakerOf(m);
   el.innerHTML =
     `<div class="who">${medallion(face, who)}<span class="nametext">${esc(who)}</span></div>` +
-    `<div class="plate"><span class="platename">${esc(who)}</span>` +
+    `<div class="plate">${inlay(face, who)}<span class="platename">${esc(who)}</span>` +
     `<div class="meta-line">${metaLine(m)}${statsLine(m)}</div>` +
     swipeBar(m) +
     thinkBlock(m) +
@@ -768,6 +954,8 @@ function swipeBar(m) {
 const ICON = {
   copy: `<svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>`,
   tick: `<svg viewBox="0 0 24 24"><path d="M5 13l4.5 4.5L19 7"/></svg>`,
+  say: `<svg viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></svg>`,
+  hush: `<svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5"/></svg>`,
   edit: `<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17z"/><path d="M14.5 6.5l3 3"/></svg>`,
   up:   `<svg viewBox="0 0 24 24"><path d="M12 19V6"/><path d="M6 12l6-6 6 6"/></svg>`,
   downArrow: `<svg viewBox="0 0 24 24"><path d="M12 5v13"/><path d="M6 12l6 6 6-6"/></svg>`,
@@ -778,10 +966,16 @@ const ICON = {
   folder: `<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.4h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>`,
   up: `<svg viewBox="0 0 24 24"><path d="M12 19V6"/><path d="M6 12l6-6 6 6"/></svg>`,
   branch: `<svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.2"/><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="9" r="2.2"/><path d="M6 8.2v7.6M8.2 6h4.3a3 3 0 0 1 3 3"/></svg>`,
+  grip: `<svg viewBox="0 0 24 24"><circle cx="9" cy="6" r="1.4"/><circle cx="15" cy="6" r="1.4"/><circle cx="9" cy="12" r="1.4"/><circle cx="15" cy="12" r="1.4"/><circle cx="9" cy="18" r="1.4"/><circle cx="15" cy="18" r="1.4"/></svg>`,
+  more: `<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>`,
+  flask: `<svg viewBox="0 0 24 24"><path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.8 3h10.4a2 2 0 0 0 1.8-3l-5-9V3"/><path d="M7.5 15h9"/></svg>`,
+  move: `<svg viewBox="0 0 24 24"><path d="M4 12h13"/><path d="M13 7l5 5-5 5"/><path d="M20 5v14"/></svg>`,
+  code: `<svg viewBox="0 0 24 24"><path d="M8 5.5 5 12l3 6.5"/><path d="m16 5.5 3 6.5-3 6.5"/><path d="M13.4 9.2 10.6 15"/></svg>`,
 };
 
 const tools = () =>
   `<div class="tools">` +
+  `<button data-say title="Read aloud" aria-label="Read aloud">${ICON.say}</button>` +
   `<button data-copy title="Copy" aria-label="Copy">${ICON.copy}</button>` +
   `<button data-edit title="Edit" aria-label="Edit">${ICON.edit}</button>` +
   `<button data-branch title="Branch from here" aria-label="Branch from here">${ICON.branch}</button>` +
@@ -791,6 +985,12 @@ function statsLine(m) {
   const bits = [];
   if (m.tokens) bits.push(`${m.tokens} tok`);
   if (m.ms) bits.push(`${(m.ms / 1000).toFixed(1)}s`);
+  // Where the time went: reading what it was sent, before the first word, and writing after it. On a phone these
+  // are two different slownesses with two different cures, and one figure for both hid which it was.
+  const wait = m.wait_ms ?? m.wait ?? 0, read = m.read_tokens ?? m.read ?? 0;
+  if (wait >= 1000) bits.push(`read ${read ? `${read.toLocaleString()} ` : ""}in ${(wait / 1000).toFixed(0)}s${read ? ` (${Math.round(read / (wait / 1000))}/s)` : ""}`);
+  const writing = (m.ms || 0) - wait;
+  if (m.tokens && wait && writing > 500) bits.push(`wrote ${(m.tokens / (writing / 1000)).toFixed(1)}/s`);
   return bits.length ? ` &middot; ${bits.join(" &middot; ")}` : "";
 }
 
@@ -834,12 +1034,13 @@ let following = true;
  * than guessed from length, because the same number of letters is a different
  * width in every name.
  */
-function setBarTitle(text, { title = "", branched = false } = {}) {
+function setBarTitle(text, { title = "", branched = false, wrap = false } = {}) {
   const el = $("#barTitle");
   // The fit is redone whenever the bar changes width, long after this call, so
   // the name it started from has to be kept somewhere it can be read back.
   el.dataset.full = text;
   el.dataset.note = title;
+  el.dataset.wrap = wrap ? "1" : "";
   el.classList.toggle("branched", branched);
   fitBarTitle();
 }
@@ -851,14 +1052,21 @@ function fitBarTitle() {
   if (!el.dataset.full) return;
   fitting = true;
   try {
-    fit(el, el.parentElement, el.dataset.full, el.dataset.note ?? "");
+    fit(el, el.parentElement, el.dataset.full, el.dataset.note ?? "", el.dataset.wrap === "1");
   } finally {
     fitting = false;
   }
 }
 
-function fit(el, title, full, note) {
-  const fits = () => el.scrollWidth <= el.clientWidth + 1;
+function fit(el, title, full, note, wrap = false) {
+  // Height only matters once the name is allowed a second line; a single line
+  // is as tall as its type, and the odd descender would fail it for nothing.
+  //
+  // No slack on the width. It used to allow a pixel, and the browser does not:
+  // a name 179px wide in a 178px box was counted as fitting and then drawn as
+  // "Wrenhollo…" — cut off by the ellipsis, the one thing this is here to stop.
+  const fits = () => el.scrollWidth <= el.clientWidth &&
+    (!el.classList.contains("twoline") || el.scrollHeight <= el.clientHeight + 1);
   const shrinkTo = (from, to) => {
     for (let size = from; size >= to; size -= 0.05) {
       el.style.fontSize = `${size.toFixed(2)}rem`;
@@ -875,6 +1083,7 @@ function fit(el, title, full, note) {
 
   el.textContent = full;
   title.classList.remove("tight");
+  el.classList.remove("twoline", "threeline");
   if (shrinkTo(1.7, 1.2)) return done(false);
 
   /**
@@ -887,6 +1096,24 @@ function fit(el, title, full, note) {
    */
   title.classList.add("tight");
   if (shrinkTo(1.7, 0.85)) return done(false);
+
+  /**
+   * A chat's own name, rather than a person's, does not get cut down.
+   *
+   * The first-name rung below is right for "Joffrey Baratheon" and useless
+   * for "The night the lamp failed", whose first word is "The". So a name
+   * like that goes onto two lines instead, at whatever size lets both fit in
+   * the bar's height, and every word of it stays.
+   */
+  if (wrap) {
+    el.classList.add("twoline");
+    if (shrinkTo(1.2, 0.8)) return done(false);
+    // A third line only for a name that will not go into two at a size worth
+    // reading; still every word of it, which a first word alone would not be.
+    el.classList.add("threeline");
+    if (shrinkTo(0.9, 0.62)) return done(false);
+    el.classList.remove("twoline", "threeline");
+  }
 
   /**
    * And on the narrowest phones, not even that is enough: the two pairs of
@@ -970,6 +1197,26 @@ function medallion(avatar, name, cls = "") {
 }
 
 /**
+ * The face set into the plate itself, which is where Hearthside and Banner
+ * draw it: Hearthside lets the prose wrap round it, Banner stretches it down
+ * the message's whole length. Page still uses `.who`, so both are written and
+ * the stylesheet picks one. Tapping it asks how that person is now.
+ */
+const inlay = (avatar, name) =>
+  `<div class="inlay"><button type="button" class="inlayface" aria-label="How ${esc(name)} is now">` +
+  `${medallion(avatar, name)}</button></div>`;
+
+/** Changes who a message is from, everywhere the message says so. */
+function setSpeaker(el, avatar, name) {
+  const who = el.querySelector(".who");
+  if (who) who.innerHTML = medallion(avatar, name) + `<span class="nametext">${esc(name)}</span>`;
+  const face = el.querySelector(".inlay");
+  if (face) face.outerHTML = inlay(avatar, name);
+  const plate = el.querySelector(".platename");
+  if (plate) plate.textContent = name;
+}
+
+/**
  * A readable snippet of the last thing said. Strips the asterisks and quote
  * marks so the line reads as prose rather than as markup.
  */
@@ -996,6 +1243,11 @@ const ago = (t) => {
 async function showSplash() {
   S.chatId = null;
   renderTogether?.();
+  // No chat, no Story World line.
+  const worldLine = $("#worldLine");
+  if (worldLine) worldLine.hidden = true;
+  const scenePrompt = $("#scenePrompt");
+  if (scenePrompt) scenePrompt.hidden = true;
   // The face strip belongs to whichever chat was open — leaving without
   // clearing it left the last group's cast hanging over the splash page.
   S.cast = [];
@@ -1030,6 +1282,7 @@ async function showSplash() {
   chatMeta = null;
   applyChatWallpaper();
   applyChatRoom();
+  refreshTaleNav();
   renderLoreList();
   setMsgSelect(false);
 
@@ -1080,6 +1333,16 @@ async function openChat(id) {
     fail(got?.error ?? "That chat could not be opened.");
     return;
   }
+  /*
+   * A chat is opened in its own room. Search and the recent bubbles reach chats of both, and a story chat opened
+   * at the table was played by the table's rules — its preset, its locked edits, its marks — and left the room's
+   * list saying the chat you were in had no chats. Through the doors first, as the mode card does.
+   */
+  const world = got.chat.character_world;
+  const here = document.body.dataset.mode === "tabletop" ? "tabletop" : "story";
+  if (!(typeof GUEST !== "undefined" && GUEST.on) && (world === "story" || world === "tabletop") && world !== here) {
+    await setMode(world);
+  }
   const { chat, messages, members } = got;
   S.chatId = id;
   renderTogether?.();
@@ -1093,14 +1356,23 @@ async function openChat(id) {
   chatMeta = chat;
   applyChatWallpaper();
   applyChatRoom();
+  refreshTaleNav();
   renderLoreList();
   renderRoom();
   $("#chatMenuBtn").hidden = false;
   setMsgSelect(false);
-  setBarTitle(chat.character_name, {
-    title: chat.parent_title ? `Branched from ${chat.parent_title}` : chat.title ?? "",
-    branched: !!chat.parent_chat_id,
-  });
+  paintChatTitle();
+  // An open table follows the host to another branch of the same story.
+  if (!GUEST.on && TG.share && TG.share.chat_id !== id) {
+    api(`/shares/${TG.share.id}/chat`, {
+      method: "PUT", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ chat_id: id }),
+    }).then((r) => {
+      if (r?.ok && TG.share) { TG.share.chat_id = r.chat_id; renderTogether(); toast("The table came with you to this branch."); }
+    }).catch(() => {});
+  }
+  // Whether this chat's table is waiting on somebody else.
+  hostTurnGate();
   // In here the bar is a name, not a sign. See paintModeSwitch.
   paintModeSwitch(false);
   // Opening a chat aims the Cast panel at it, whether or not the panel is up.
@@ -1118,6 +1390,9 @@ async function openChat(id) {
   if (!$("#guideRow").hidden) syncGuideActions();
   closeDrawer();
   paintCarry();
+  // Story World's line under the title. Defined in storyworld.js, which loads after this file.
+  if (typeof paintWorldLine === "function") paintWorldLine();
+  checkNews();
   openingQuestions(chat);
   // Opening a chat always lands at the newest message, whatever the previous
   // chat's scroll position was. (Passing stick straight to rAF would hand it
@@ -1263,7 +1538,22 @@ async function askAboutRecord(chat) {
  * because that is the one visual convention nobody needs explained.
  */
 
-/** Tidy layout: children spread along x, parents centred over them, depth = y. */
+/**
+ * Compact layout: children spread along x, parents centred over them, depth = y.
+ *
+ * It used to give every chat at the end of a branch a whole column of its
+ * own, top to bottom — so a stub one row tall claimed as much width as a
+ * branch five rows tall, and a character with a handful of short tellings
+ * came out several screens wide with nothing above most of them. Labels only
+ * collide with labels on the same row, so each subtree now records, row by
+ * row, how far left and right it reaches, and the next one along is moved in
+ * until the two would touch on some row they share. A short telling tucks in
+ * beneath its taller neighbour's branches instead of standing apart from them.
+ *
+ * A node also keeps the row just above itself clear. Without that, a twig of
+ * the neighbouring subtree could land directly on top of a leaf and read as
+ * growing out of it — the one thing a tree of who-came-from-what cannot do.
+ */
 function layoutTree(nodes) {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const kids = new Map();
@@ -1278,24 +1568,69 @@ function layoutTree(nodes) {
   const childrenOf = (id) => (kids.get(id) ?? []).sort((a, b) => a.created - b.created);
   roots.sort((a, b) => a.created - b.created);
 
-  const placed = new Map();
-  let slot = 0;
-
-  const walk = (node, depth) => {
-    const children = childrenOf(node.id);
-    let x;
-    if (!children.length) {
-      x = slot++;
-    } else {
-      const xs = children.map((c) => walk(c, depth + 1));
-      x = (xs[0] + xs[xs.length - 1]) / 2;
-    }
-    placed.set(node.id, { node, x, depth });
-    return x;
+  /** Row -> [leftmost, rightmost] x, for everything in a subtree. */
+  const reach = (contour, depth, x) => {
+    const r = contour.get(depth);
+    if (!r) contour.set(depth, [x, x]);
+    else { r[0] = Math.min(r[0], x); r[1] = Math.max(r[1], x); }
   };
-  // A gap between separate trunks, so two unrelated stories do not look joined.
-  for (const r of roots) { walk(r, 0); slot += 1; }
 
+  /** How far `next` must move right so that it clears `sofar` on every shared row. */
+  const clearance = (sofar, next, gap) => {
+    let shift = -Infinity;
+    for (const [d, [lo]] of next) {
+      const r = sofar.get(d);
+      if (r) shift = Math.max(shift, r[1] - lo + gap);
+    }
+    return shift;
+  };
+
+  /** Lays out a subtree with its own root at x = 0. */
+  const build = (node, depth) => {
+    const children = childrenOf(node.id);
+    const items = [];
+    const contour = new Map();
+    if (children.length) {
+      const subs = children.map((c) => build(c, depth + 1));
+      let at = 0;
+      const merged = new Map();
+      const roots = [];
+      subs.forEach((sub, i) => {
+        if (i) at = Math.max(at + 0, clearance(merged, sub.contour, 1));
+        if (!Number.isFinite(at)) at = roots[roots.length - 1] + 1;
+        for (const it of sub.items) items.push({ ...it, x: it.x + at });
+        for (const [d, [lo, hi]] of sub.contour) { reach(merged, d, lo + at); reach(merged, d, hi + at); }
+        roots.push(at);
+      });
+      // The parent sits over the middle of its children; everything is moved
+      // so that the parent is at 0, which is what its own parent expects.
+      const mid = (roots[0] + roots[roots.length - 1]) / 2;
+      for (const it of items) it.x -= mid;
+      for (const [d, [lo, hi]] of merged) contour.set(d, [lo - mid, hi - mid]);
+    }
+    items.push({ node, x: 0, depth });
+    reach(contour, depth, 0);
+    // Keep the row above clear, so nothing appears to grow out of this node.
+    if (!children.length) reach(contour, depth + 1, 0);
+    return { items, contour };
+  };
+
+  // Separate trunks side by side, with a column between, so two unrelated
+  // stories do not look joined.
+  const placedList = [];
+  const forest = new Map();
+  let at = 0;
+  roots.forEach((r, i) => {
+    const t = build(r, 0);
+    if (i) {
+      const need = clearance(forest, t.contour, 2);
+      at = Number.isFinite(need) ? need : at + 2;
+    }
+    for (const it of t.items) placedList.push({ ...it, x: it.x + at });
+    for (const [d, [lo, hi]] of t.contour) { reach(forest, d, lo + at); reach(forest, d, hi + at); }
+  });
+
+  const placed = new Map(placedList.map((p) => [p.node.id, p]));
   const links = [];
   for (const [id, p] of placed) {
     const parent = byId.get(p.node.parent);
@@ -1361,33 +1696,6 @@ async function showTree() {
   const { placed, links } = layoutTree(nodes);
   const depth = Math.max(...placed.map((p) => p.depth)) + 1;
 
-  const COL = 210, ROW = 150, PAD = 40, BASE = 70, LABEL = 112;
-  // Room under the root for the trunk to reach the ground, or it is cut off at
-  // the bottom edge.
-  const H = depth * ROW + PAD * 2 + BASE;
-  const groundY = H - PAD;
-
-  /*
-   * Sized to what was actually drawn, rather than to the slots it was laid out
-   * in. The layout leaves a spare column after every trunk so two unrelated
-   * stories do not look joined, and counting that gap into the width left a
-   * dead column on the right — which is a tree sitting half a column
-   * off-centre. Measuring the placed nodes and shifting them into the middle
-   * is right whatever the layout does next.
-   */
-  const raw = new Map(placed.map((p) => [p.node.id, {
-    x: p.x * COL + wiggle(p.node.id, 26),
-    y: groundY - BASE - p.depth * ROW,
-  }]));
-  const xs = [...raw.values()].map((p) => p.x);
-  const minX = Math.min(...xs), maxX = Math.max(...xs);
-  // The labels are centred on their node and stick out either side, so the
-  // margin has to clear a label, not a twig.
-  const W = (maxX - minX) + (PAD + LABEL) * 2;
-  const shift = LABEL + PAD - minX;
-  const pos = new Map([...raw].map(([id, p]) => [id, { x: p.x + shift, y: p.y }]));
-  const widthAt = (d) => Math.max(3, 17 * Math.pow(0.62, d));
-
   /*
    * Chats are usually named after the character, so a column of them reads
    * "Jamie Lannister - 2026-08-…" fifteen times with the only distinguishing
@@ -1415,6 +1723,84 @@ async function showTree() {
     return rest.replace(/^[\s—–:_-]+/, "").trim() || title;
   };
 
+  const labelOf = (node) => {
+    const own = ownTitle(node.title);
+    // Short enough that a row of them stays narrow; the whole title is the
+    // branch's tooltip, and the chat's own heading once it is open.
+    return own.length > 17 ? own.slice(0, 16) + "…" : own;
+  };
+
+  /*
+   * Spacing, measured rather than guessed.
+   *
+   * It used to be a fixed 210 across and 150 up, which was wrong both ways at
+   * once: a generation needs about 90px for its leaves and two lines of label,
+   * so a long chain of branches was mostly empty stem — while a full label in
+   * the display face runs to 225px, wider than its own column before the
+   * jitter moved neighbours closer still, so names ran into each other. Now a
+   * column is as wide as the longest label actually on this tree needs (about
+   * 11.5px a character at the phone's size), and a row is what a node is.
+   */
+  const longest = Math.max(4, ...placed.filter((p) => !p.node.trunk).map((p) => labelOf(p.node).length));
+  const LABEL_W = Math.max(120, Math.round(longest * 11.5) + 28);
+
+  /*
+   * Staggered, so a row can be half as wide.
+   *
+   * The widest row decides the width of the whole tree, and a row of seven
+   * labels side by side is seven labels wide however tightly it is packed —
+   * a long thin strip on a screen that is tall and narrow, with most of the
+   * phone empty above and below it. So neighbours on a crowded row stand at
+   * two heights, every other one lifted, and their labels can overlap in x
+   * without touching. Columns are a little over half a label wide; a row is
+   * tall enough that a lifted node clears the row above it.
+   */
+  const COL = Math.ceil(LABEL_W * 0.6);
+  const LIFT = 50;
+  const ROW = 146, PAD = 40, BASE = 70, LABEL = Math.ceil(LABEL_W / 2);
+
+  // Which nodes stand higher: only where a neighbour on the same row is
+  // closer than a label's width, alternating along the row.
+  const lifted = new Set();
+  const rows = new Map();
+  for (const p of placed) {
+    if (!rows.has(p.depth)) rows.set(p.depth, []);
+    rows.get(p.depth).push(p);
+  }
+  for (const row of rows.values()) {
+    row.sort((a, b) => a.x - b.x);
+    row.forEach((p, i) => {
+      const prev = row[i - 1];
+      if (prev && (p.x - prev.x) * COL < LABEL_W && !lifted.has(prev.node.id)) lifted.add(p.node.id);
+    });
+  }
+  // Room under the root for the trunk to reach the ground, or it is cut off at
+  // the bottom edge.
+  const H = depth * ROW + LIFT + PAD * 2 + BASE;
+  const groundY = H - PAD;
+
+  /*
+   * Sized to what was actually drawn, rather than to the slots it was laid out
+   * in. The layout leaves a spare column after every trunk so two unrelated
+   * stories do not look joined, and counting that gap into the width left a
+   * dead column on the right — which is a tree sitting half a column
+   * off-centre. Measuring the placed nodes and shifting them into the middle
+   * is right whatever the layout does next.
+   */
+  const raw = new Map(placed.map((p) => [p.node.id, {
+    // A little life in the columns, kept smaller than the gap between labels.
+    x: p.x * COL + wiggle(p.node.id, 10),
+    y: groundY - BASE - p.depth * ROW - (lifted.has(p.node.id) ? LIFT : 0),
+  }]));
+  const xs = [...raw.values()].map((p) => p.x);
+  const minX = Math.min(...xs), maxX = Math.max(...xs);
+  // The labels are centred on their node and stick out either side, so the
+  // margin has to clear a label, not a twig.
+  const W = (maxX - minX) + (PAD + LABEL) * 2;
+  const shift = LABEL + PAD - minX;
+  const pos = new Map([...raw].map(([id, p]) => [id, { x: p.x + shift, y: p.y }]));
+  const widthAt = (d) => Math.max(3, 17 * Math.pow(0.62, d));
+
   const parts = [];
 
   // The trunk continues below the root, into the ground.
@@ -1435,11 +1821,11 @@ async function showTree() {
     if (p.node.trunk) continue;
     const here = p.node.id === S.chatId;
     const tilt = wiggle(p.node.id, 40);
-    const own = ownTitle(p.node.title);
-    const label = own.length > 20 ? own.slice(0, 19) + "…" : own;
+    const label = labelOf(p.node);
     parts.push(
       `<g class="bud${here ? " here" : ""}" data-chat="${p.node.id}" tabindex="0" role="button" ` +
       `aria-label="Open ${esc(p.node.title)}">` +
+        `<title>${esc(p.node.title)}</title>` +
         `<circle class="hit" cx="${o.x}" cy="${o.y}" r="46"/>` +
         `<g transform="translate(${o.x} ${o.y}) rotate(${tilt})">` +
           `<path class="leaf" d="M0 0c-11-4-19-13-21-25 12 2 21 10 25 21z"/>` +
@@ -1468,14 +1854,157 @@ async function showTree() {
   $("#composer").hidden = true;
   $("#treeView").hidden = false;
 
-  // Put the chat you are in on screen rather than the top-left corner.
-  const mineNow = pos.get(S.chatId);
-  if (mineNow) {
-    const sc = $("#scroll");
-    sc.scrollTop = Math.max(0, mineNow.y - sc.clientHeight * 0.6);
-    sc.scrollLeft = Math.max(0, mineNow.x - sc.clientWidth / 2);
-  }
+  // Opened on the chat you are in, at a size you can read, rather than on
+  // the top-left corner of a tree three screens wide.
+  treeCam.w = W;
+  treeCam.h = H;
+  treeCam.focus(pos.get(S.chatId) ?? { x: W / 2, y: H - PAD });
 }
+
+/* ---- moving about the tree ---------------------------------------------------
+   A tree with a few forks is wider than a phone, and it used to sit in a box
+   that only scrolled sideways: names cut off at both edges, and no way to see
+   the whole shape at once, which is the one thing the page is for. So it is a
+   canvas now. One finger drags it, two pinch it, a double tap goes between
+   the whole tree and full size, and the wheel zooms on a desktop. A press that
+   turned into a drag never opens the chat it started on. */
+
+const treeCam = (() => {
+  const box = $("#treeCanvas");
+  const cam = { s: 1, x: 0, y: 0, w: 0, h: 0 };
+  const MAX = 3;
+  const fit = () => Math.min(1, (box.clientWidth - 16) / cam.w, (box.clientHeight - 16) / cam.h);
+  const floor = () => Math.min(fit(), 1);
+
+  function apply() {
+    const svg = box.querySelector("svg");
+    if (svg) svg.style.transform = `translate(${cam.x}px, ${cam.y}px) scale(${cam.s})`;
+  }
+
+  /* Never lets the tree be thrown off the screen. Smaller than the box, it
+     sits in the middle; bigger, an edge can come in only so far. */
+  function clamp() {
+    const edge = 48;
+    for (const [pos, size, room] of [["x", cam.w * cam.s, box.clientWidth], ["y", cam.h * cam.s, box.clientHeight]]) {
+      cam[pos] = size <= room ? (room - size) / 2 : Math.min(edge, Math.max(room - size - edge, cam[pos]));
+    }
+  }
+
+  /** Scales by `by`, keeping the point under (px, py) where it is. */
+  function zoomAt(px, py, by) {
+    const s = Math.min(MAX, Math.max(floor(), cam.s * by));
+    cam.x = px - (px - cam.x) * (s / cam.s);
+    cam.y = py - (py - cam.y) * (s / cam.s);
+    cam.s = s;
+    clamp();
+    apply();
+  }
+
+  const local = (e) => {
+    const r = box.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+
+  const pointers = new Map();
+  let dragged = false;
+  let travel = 0;
+  let pinch = null;
+  let lastTap = 0;
+
+  box.addEventListener("pointerdown", (e) => {
+    pointers.set(e.pointerId, local(e));
+    if (pointers.size === 1) { dragged = false; travel = 0; }
+    pinch = null;
+  });
+
+  box.addEventListener("pointermove", (e) => {
+    const prev = pointers.get(e.pointerId);
+    if (!prev) return;
+    const now = local(e);
+    pointers.set(e.pointerId, now);
+
+    if (pointers.size === 1) {
+      cam.x += now.x - prev.x;
+      cam.y += now.y - prev.y;
+      travel += Math.abs(now.x - prev.x) + Math.abs(now.y - prev.y);
+      if (travel > 8) dragged = true;
+      clamp();
+      apply();
+      return;
+    }
+
+    // Two fingers: the gap between them sets the scale, and the point between
+    // them carries the tree along, so it zooms where you are looking.
+    const [a, b] = [...pointers.values()];
+    const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    const gap = Math.hypot(a.x - b.x, a.y - b.y);
+    dragged = true;
+    if (pinch) {
+      cam.x += mid.x - pinch.mid.x;
+      cam.y += mid.y - pinch.mid.y;
+      zoomAt(mid.x, mid.y, gap / pinch.gap);
+    }
+    pinch = { mid, gap };
+  });
+
+  const lift = (e) => {
+    pointers.delete(e.pointerId);
+    pinch = null;
+  };
+  box.addEventListener("pointerup", lift);
+  box.addEventListener("pointercancel", lift);
+  box.addEventListener("pointerleave", lift);
+
+  // Capturing, so a drag that ends over a branch does not open it.
+  box.addEventListener("click", (e) => {
+    if (dragged) { e.stopPropagation(); e.preventDefault(); dragged = false; return; }
+    // Two taps close together: the whole tree, or back to full size.
+    const t = Date.now();
+    if (t - lastTap < 320 && !e.target.closest("[data-chat]")) {
+      const p = local(e);
+      zoomAt(p.x, p.y, (cam.s < 0.98 ? 1 : fit()) / cam.s);
+    }
+    lastTap = t;
+  }, true);
+
+  box.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const p = local(e);
+    zoomAt(p.x, p.y, Math.exp(-e.deltaY * 0.0015));
+  }, { passive: false });
+
+  // The buttons, for anyone who would rather press than pinch.
+  $("#treeZoom").onclick = (e) => {
+    const b = e.target.closest("[data-zoom]");
+    if (!b) return;
+    const cx = box.clientWidth / 2, cy = box.clientHeight / 2;
+    if (b.dataset.zoom === "fit") zoomAt(cx, cy, fit() / cam.s);
+    else zoomAt(cx, cy, b.dataset.zoom === "in" ? 1.4 : 1 / 1.4);
+  };
+
+  addEventListener("resize", () => { if (!$("#treeView").hidden) { clamp(); apply(); } });
+
+  /** Centres a point of the tree on screen, at a size that can be read. */
+  cam.focus = (at) => {
+    // All of it when all of it can still be read; opening on a corner of a
+    // tree that would fit reads as half the tree being missing. Only a tree
+    // too big to read whole opens on your chat instead — pinch out, or press
+    // fit, for the shape of that one.
+    const whole = fit();
+    if (whole >= 0.3) {
+      cam.s = whole;
+      clamp();
+      apply();
+      return;
+    }
+    cam.s = Math.max(whole, 0.7);
+    cam.x = box.clientWidth / 2 - at.x * cam.s;
+    cam.y = box.clientHeight * 0.55 - at.y * cam.s;
+    clamp();
+    apply();
+  };
+  return cam;
+})();
 
 function hideTree() {
   $("#treeView").hidden = true;
@@ -1530,9 +2059,11 @@ function renderRoom() {
 
   const any = document.createElement("span");
   any.className = "casthint";
+  // What will actually happen: the face picked, else the chat's own way of choosing.
+  const way = chatMeta?.turn_order ?? "";
   any.textContent = S.speaker
     ? S.cast.find((m) => m.id === S.speaker)?.name + " replies next"
-    : "quietest replies next";
+    : way === "named" ? "the first you name replies" : way === "list" ? "next in the list replies" : "quietest replies next";
   bar.appendChild(any);
 
   // Adding or dropping someone should not require hunting through the menu.
@@ -1557,6 +2088,28 @@ function renderRoom() {
  * nothing. Returns whether anything changed, for the callers that have their
  * own list to redraw.
  */
+/**
+ * What the bar says inside a chat.
+ *
+ * Whose chat it is, for a chat with one character. A group's founder is just
+ * whoever happened to be added first, and the bar saying "Jaime Lannister"
+ * over a scene with six people in it describes nothing — so a group shows
+ * its own name, and keeps all of it (see fit).
+ */
+function paintChatTitle() {
+  const chat = chatMeta;
+  if (!chat) return;
+  const group = !!chat.is_group && !!chat.title?.trim();
+  setBarTitle(group ? chat.title : chat.character_name, {
+    title: chat.parent_title ? `Branched from ${chat.parent_title}`
+      : group ? `Started with ${chat.character_name}` : chat.title ?? "",
+    branched: !!chat.parent_chat_id,
+    wrap: group,
+  });
+  // setBarTitle rewrites the element; whether it renames is set separately.
+  paintModeSwitch(false);
+}
+
 async function renameChat(id = S.chatId, current = chatMeta?.title ?? "") {
   if (!id) return false;
   const title = await askFor("Name this chat", current);
@@ -1574,6 +2127,7 @@ async function renameChat(id = S.chatId, current = chatMeta?.title ?? "") {
   if (id === S.chatId) {
     if (chatMeta) chatMeta.title = next;
     paintCastView();
+    paintChatTitle();
   }
   await refreshCast();
   await refreshChats();
@@ -1641,6 +2195,7 @@ async function renderScene() {
     row.className = "blockrow" + (m.muted ? " off" : "");
     row.innerHTML =
       `<div class="brow">` +
+      `<span class="grip" title="Drag to reorder" aria-label="Drag to reorder" role="button">${ICON.grip}</span>` +
       medallion(m.avatar, m.name) +
       `<span class="b-fixed">${esc(m.name)}</span>` +
       `<span class="btools">` +
@@ -1702,16 +2257,8 @@ async function renderScene() {
     },
   );
 
-  const auto = $("#sceneAuto");
-  auto.closest("label").hidden = !group;
-  auto.checked = !!Number(chatMeta?.auto_reply ?? 0);
-  auto.onchange = async () => {
-    await api(`/chats/${S.chatId}/auto`, {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ on: auto.checked }),
-    });
-    if (chatMeta) chatMeta.auto_reply = auto.checked ? 1 : 0;
-  };
+  wireTurns($("#sceneTurns"));
+  $("#sceneTurns").closest("label").hidden = !group;
 
   const sc = $("#sceneScenario");
   sc.value = chatMeta?.scenario ?? "";
@@ -1735,7 +2282,22 @@ async function loadRoom() {
   renderRoom();
 }
 
-/** The members dialog: mute, drop, add, and the auto-reply switch. */
+/** Who answers when the player sends, in a group: one choice, shown in Chat settings and in Actors. */
+function wireTurns(sel) {
+  if (!sel) return;
+  sel.value = chatMeta?.turn_order ?? "";
+  sel.onchange = async () => {
+    const r = await api(`/chats/${S.chatId}/turns`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ order: sel.value }),
+    }).catch(() => null);
+    if (!r || r.error) return toast("That could not be saved.");
+    if (chatMeta) chatMeta.turn_order = r.order;
+    renderRoom();
+  };
+}
+
+/** The members dialog: mute, drop, add, the order they stand in, and who answers. */
 async function openRoom() {
   await loadRoom();
   const el = $("#memberList");
@@ -1745,6 +2307,7 @@ async function openRoom() {
     row.className = "blockrow" + (m.muted ? " off" : "");
     row.innerHTML =
       `<div class="brow">` +
+      `<span class="grip" title="Drag to reorder" aria-label="Drag to reorder" role="button">${ICON.grip}</span>` +
       medallion(m.avatar, m.name) +
       `<span class="b-fixed">${esc(m.name)}</span>` +
       `<span class="btools">` +
@@ -1795,15 +2358,7 @@ async function openRoom() {
       refreshChats();
     });
 
-  const auto = $("#autoReply");
-  auto.checked = !!Number(chatMeta?.auto_reply ?? 0);
-  auto.onchange = async () => {
-    await api(`/chats/${S.chatId}/auto`, {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ on: auto.checked }),
-    });
-    if (chatMeta) chatMeta.auto_reply = auto.checked ? 1 : 0;
-  };
+  wireTurns($("#roomTurns"));
 
   const scenario = $("#roomScenario");
   scenario.value = chatMeta?.scenario ?? "";
@@ -2720,6 +3275,19 @@ function paintModeSwitch(on) {
   if (!el) return;
   const live = !!on && !GUEST.on;
   el.classList.toggle("switch", live);
+  /*
+   * Inside a chat the name is a way to rename the chat instead — it is the
+   * first thing anyone tries, and it used to do nothing at all. It never
+   * leaves the room, which is what the comment above is guarding against.
+   */
+  const renames = !live && !!S.chatId && !GUEST.on;
+  el.classList.toggle("renames", renames);
+  if (renames) {
+    el.setAttribute("role", "button");
+    el.setAttribute("tabindex", "0");
+    el.setAttribute("aria-label", "Rename this chat");
+    return;
+  }
   if (!live) {
     el.removeAttribute("role");
     el.removeAttribute("tabindex");
@@ -2742,14 +3310,30 @@ const barSwitch = () => {
   setMode(document.body.dataset.mode === "tabletop" ? "story" : "tabletop");
 };
 $("#barTitle").addEventListener("click", barSwitch);
+
+/*
+ * Inside a chat the same name renames the chat instead. A separate handler
+ * rather than a branch in barSwitch, on purpose: changing worlds is the
+ * dangerous one, and keeping its guard exactly as it was means no edit to
+ * renaming can ever loosen it. Each checks its own class; the two are never
+ * set together (see paintModeSwitch).
+ */
+const barRename = () => {
+  if (!$("#barTitle").classList.contains("renames")) return;
+  renameChat();
+};
+$("#barTitle").addEventListener("click", barRename);
+
 // It is an h1 wearing a button's clothes, so it does not get Enter and Space
 // for nothing. A control you can see but not reach from the keyboard is worse
 // than one that was never announced as a control at all.
 $("#barTitle").addEventListener("keydown", (e) => {
   if (e.key !== "Enter" && e.key !== " ") return;
-  if (!$("#barTitle").classList.contains("switch")) return;
+  const el = $("#barTitle");
+  if (!el.classList.contains("switch") && !el.classList.contains("renames")) return;
   e.preventDefault();
   barSwitch();
+  barRename();
 });
 
 async function setMode(to) {
@@ -3165,6 +3749,9 @@ async function run(mode, content = "", forcedGuide = "") {
       fail(why);
       return;
     }
+    // A face picked in the cast bar is for this one reply: after it, whoever the chat's way says answers again.
+    // Kept, it overrode that way for every reply after — "whoever was just named" never ran once a face was tapped.
+    if (S.speaker && (mode === "reply" || mode === "silent")) { S.speaker = null; renderRoom(); }
     const reader = res.body.getReader();
     const dec = new TextDecoder();
     let buf = "";
@@ -3189,12 +3776,7 @@ async function run(mode, content = "", forcedGuide = "") {
           // The bubble is drawn before anyone knows whose turn it is, and used
           // to fall back to the chat's founder — in a group that left the wrong
           // face and name above the text for the whole stream.
-          const who = evt.speaker.name || S.charName;
-          const face = target.querySelector('.who');
-          if (face) face.innerHTML = medallion(evt.speaker.avatar, who) +
-            `<span class="nametext">${esc(who)}</span>`;
-          const plate = target.querySelector('.platename');
-          if (plate) plate.textContent = who;
+          setSpeaker(target, evt.speaker.avatar, evt.speaker.name || S.charName);
         } else if (evt.reasoning) {
           think += evt.reasoning;
           let d = target.querySelector(".think");
@@ -3211,6 +3793,16 @@ async function run(mode, content = "", forcedGuide = "") {
         } else if (evt.delta) {
           queued += evt.delta;
           if (!frame) frame = requestAnimationFrame(pump);
+        } else if (evt.notice) {
+          // Asked again (it thought through the whole reply and wrote nothing): said, and the thinking shown starts
+          // over, as the saved reply will only have the second.
+          toast(evt.notice);
+          think = "";
+          const d = target.querySelector(".think .thinkbody");
+          if (d) d.textContent = "";
+        } else if (evt.warning) {
+          // Cut off partway, and kept: the reply is saved as far as it got, and the done frame follows.
+          toast(evt.warning);
         } else if (evt.error) {
           flush();
           abandon();
@@ -3256,6 +3848,14 @@ async function run(mode, content = "", forcedGuide = "") {
               showDie(evt.thrown[evt.thrown.length - 1]);
             }
           }
+          // Story World, now, for what the narrator marked — and again once
+          // the Steward has had time to read the reply in the background.
+          if (typeof paintWorldLine === "function") {
+            paintWorldLine();
+            setTimeout(paintWorldLine, 8000);
+          }
+          // The world offstage takes its turn after the reply, in the background: look for what came of it.
+          watchNews();
           // Display regex scripts run once, here, rather than on every delta:
           // a pack like DEUS EX MACHINA has fifty of them and re-running the
           // lot per token would make a long reply crawl. Nothing they produce
@@ -3265,7 +3865,7 @@ async function run(mode, content = "", forcedGuide = "") {
           }
           const meta = target.querySelector(".meta-line");
           if (meta) meta.innerHTML = metaLine({ created_at: Date.now() }) +
-            statsLine({ tokens: evt.tokens, ms: evt.ms });
+            statsLine({ tokens: evt.tokens, ms: evt.ms, wait: evt.wait, read: evt.read });
           const th = target.querySelector(".think");
           if (th) {
             th.open = false;
@@ -3289,11 +3889,10 @@ async function run(mode, content = "", forcedGuide = "") {
             // so comparing names to decide "did the speaker change" is not
             // reliable — always resync instead. `medallion()` is the same
             // markup a fresh page load produces, so there is nothing to drift.
-            if (evt.name) {
-              target.querySelector(".who").innerHTML =
-                medallion(evt.avatar, evt.name) + `<span class="nametext">${esc(evt.name)}</span>`;
-              target.querySelector(".platename").textContent = evt.name;
-            }
+            if (evt.name) setSpeaker(target, evt.avatar, evt.name);
+            // And whose voice reads it aloud: the bubble was drawn before the server chose who answers, so it had the
+            // chat's first character's voice, and every new reply in a group was read in it until the page reloaded.
+            if (evt.character_id || evt.name) target.dataset.voiceOf = evt.character_id || S.cast.find((c) => c.name === evt.name)?.id || target.dataset.voiceOf;
             const bar = target.querySelector(".swipes");
             if (bar && evt.swipes) {
               bar.dataset.count = evt.swipes;
@@ -3666,6 +4265,14 @@ $("#thread").addEventListener("click", async (e) => {
    * character's picture large — which is a shame, because it is usually the
    * best thing about the card.
    */
+  // In Hearthside and Banner the portrait is the status button, and only that.
+  const inlaid = e.target.closest(".inlay");
+  if (inlaid) {
+    e.preventDefault();
+    if (typeof openStatus === "function") openStatus(msg, inlaid);
+    return;
+  }
+
   const face = e.target.closest(".who .medallion");
   if (face && !face.classList.contains("blank")) {
     const url = (face.style.backgroundImage.match(/url\(["']?(.*?)["']?\)/) ?? [])[1];
@@ -3701,9 +4308,14 @@ $("#thread").addEventListener("click", async (e) => {
     return;
   }
 
+  if (e.target.closest("[data-say]")) {
+    window.hearthReadAloud?.(e.target.closest("[data-say]"), msg.dataset.raw || "", msg.dataset.voiceOf || "", msg.classList.contains("mine"));
+    return;
+  }
+
   if (e.target.closest("[data-copy]")) {
     const btn = e.target.closest("[data-copy]");
-    await navigator.clipboard.writeText(msg.dataset.raw || "").catch(() => {});
+    if (!(await copyText(msg.dataset.raw || ""))) { toast("Could not copy that here."); return; }
     btn.innerHTML = ICON.tick;
     btn.classList.add("done");
     setTimeout(() => { btn.innerHTML = ICON.copy; btn.classList.remove("done"); }, 1400);
@@ -3751,7 +4363,15 @@ $("#thread").addEventListener("click", async (e) => {
 
 let chatMeta = null;
 
-const openSheet = () => { $("#chatSheet").hidden = false; };
+const openSheet = () => {
+  $("#chatSheet").hidden = false;
+  // Offered only to a branch still writing its notes into somebody else's book.
+  $("#ownNotesRow").hidden = true;
+  const id = S.chatId;
+  if (id && !GUEST.on) api(`/chats/${id}/own-notes`).then((r) => {
+    if (S.chatId === id) $("#ownNotesRow").hidden = !r?.shared;
+  }).catch(() => {});
+};
 const closeSheet = () => { $("#chatSheet").hidden = true; };
 
 $("#chatMenuBtn").onclick = openSheet;
@@ -3800,22 +4420,24 @@ document.addEventListener("click", async (e) => {
       showTree();
       break;
 
-    case "rename": {
-      // The strip has the same job now; both go through one function so they
-      // cannot drift into asking slightly different questions.
-      await renameChat();
+    case "ownnotes": {
+      const r = await api(`/chats/${S.chatId}/own-notes`, { method: "POST" });
+      if (r?.error) toast(r.error);
+      else toast("This branch keeps its own notes now — a copy, marked BRANCH.");
       break;
     }
 
     case "cast": openRoom(); break;
     case "files": openFiles(); break;
+    case "carry": if (await confirmCarry()) carryOn($("#filesCarry")); break;
     case "inspect": openInspect(); break;
     case "scene": openScene(); break;
 
     case "timeskip":
       run("reply", "", "Move the scene forward in time. Open on a later moment — " +
         "later that day, the next morning, a week on, whatever the story wants. " +
-        "Say plainly how much time has passed, then continue.");
+        "Begin the reply by saying how much time has passed, in so many words, as its very first " +
+        "phrase (\"Three days later,\" or \"The next morning,\"), then continue.");
       break;
 
     case "twist":
@@ -3882,6 +4504,8 @@ async function refreshLore() {
   if (!Array.isArray(r)) return;
   books = r;
   renderLoreList();
+  // The other shelf in the same case, kept in step with whichever chat is open.
+  if (shelfWing === "apocrypha") refreshApocrypha();
 }
 
 /** Drawn separately, because which scope buttons exist depends on whether a
@@ -3994,10 +4618,21 @@ function renderPulled() {
     `</div>` +
     `<div class="pulledacts">` +
     `<button class="ghost" data-edit>Open and edit</button>` +
+    (S.chatId
+      ? (chatMeta?.auto_lore_book_id === b.id
+          ? `<button class="ghost" disabled>This chat's notes go here</button>`
+          : `<button class="ghost" data-notes>Take this chat's notes here</button>`)
+      : "") +
     `<button class="ghost" data-export>Export</button>` +
     `<button class="ghost danger" data-del>Delete</button>` +
     `</div>`;
-  box.onclick = (e) => loreRowClick(e, b);
+  box.onclick = async (e) => {
+    if (e.target.closest("[data-notes]")) {
+      await sendNotesTo(b.id);
+      return renderPulled();
+    }
+    loreRowClick(e, b);
+  };
 }
 
 let loreSelection = null;
@@ -4126,22 +4761,70 @@ function openBook(b) {
   $("#bookDialog").showModal();
 }
 
+/**
+ * When an entry was saved or last changed — or, for one from before entries were dated, made, which Hearth's
+ * own ids record ("e" and the time in base 36 for a note, "new" and the time for one added here). 0 if unknown.
+ */
+function entryWhen(e) {
+  const stamped = Math.max(e.changed_at || 0, e.added_at || 0);
+  if (stamped) return stamped;
+  const id = String(e.id ?? "");
+  const t = /^e[0-9a-z]{8}/.test(id) ? parseInt(id.slice(1, 9), 36) : /^new\d{13}/.test(id) ? Number(id.slice(3, 16)) : 0;
+  return t > Date.UTC(2020, 0, 1) && t < Date.now() + 86400000 ? t : 0;
+}
+
+function entryAge(e) {
+  const t = entryWhen(e);
+  if (!t) return { text: "undated", title: "Imported, and not changed here since — no date" };
+  const m = Math.round((Date.now() - t) / 60000);
+  const text = m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : m < 60 * 24 * 60 ? `${Math.round(m / 1440)} d ago` : new Date(t).toLocaleDateString();
+  const how = e.changed_at && e.added_at && e.changed_at > e.added_at ? "changed" : "added";
+  return { text: `${how} ${text}`, title: new Date(t).toLocaleString() };
+}
+
 function renderEntries() {
   const q = $("#b_search").value.trim().toLowerCase();
   const box = $("#b_entries");
   box.innerHTML = "";
 
-  editingBook.entries.forEach((e, i) => {
+  // Recaps first, newest first — only the newest is where the story stands now — then the entries, in the
+  // book's own order.
+  const all = editingBook.entries.map((e, i) => [e, i]);
+  const recaps = all.filter(([e]) => e.recap).sort(([a], [b]) => entryWhen(b) - entryWhen(a));
+  const facts = all.filter(([e]) => !e.recap);
+  // The one that is read: the newest that is in use and says something — as the server chooses it.
+  const newest = recaps.find(([e]) => e.enabled && String(e.content ?? "").trim())?.[1];
+  const SCROLL = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H8"/><path d="M7 4a2 2 0 0 0-2 2v1h4V6a2 2 0 0 0-2-2z"/><path d="M8 20a2 2 0 0 1-2-2V7M10 9h6M10 12h6M10 15h4"/></svg>`;
+  const SPARK = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.4L19 10l-5.2 1.6L12 17l-1.8-5.4L5 10l5.2-1.6z"/></svg>`;
+  const heading = (icon, text, hint) => {
+    const h = document.createElement("div");
+    h.className = "ebookhead";
+    h.innerHTML = `<div class="ebh-rule"><span class="ebh-icon">${icon}</span><span class="ebh-title">${text}</span><span class="ebh-icon">${icon}</span></div><p class="ebh-hint">${hint}</p>`;
+    box.appendChild(h);
+  };
+  $("#b_count").textContent = [recaps.length && `${recaps.length} recap${recaps.length === 1 ? "" : "s"}`,
+    `${facts.length} entr${facts.length === 1 ? "y" : "ies"}`].filter(Boolean).join(" · ");
+
+  if (recaps.length) heading(SCROLL, "Recaps", "Where the story stands. Only the newest one is read — by the narrator and by everyone offstage.");
+  if (recaps.length && facts.length) recaps.push(["entries"]);
+  [...recaps, ...facts].forEach(([e, i]) => {
+    if (e === "entries") { heading(SPARK, "Entries", "Facts about people, places and things. Each comes in when the story names one of its keywords."); return; }
     const hay = `${e.comment} ${e.keys.join(" ")} ${e.content}`.toLowerCase();
     if (q && !hay.includes(q)) return;
+    const age = entryAge(e);
 
     const el = document.createElement("details");
-    el.className = "entry" + (e.enabled ? "" : " off");
+    el.className = "entry" + (e.enabled ? "" : " off") + (e.recap ? (i === newest ? " recap newest" : " recap older") : "");
     el.innerHTML =
       `<summary>` +
-      `<input type="checkbox" class="pick" ${e.enabled ? "checked" : ""} data-i="${i}" data-f="enabled" aria-label="Enabled">` +
-      `<span class="etitle">${esc(e.comment || e.keys[0] || "Untitled entry")}</span>` +
-      `<span class="ekeys">${e.constant ? "always on" : esc(e.keys.join(", ")) || "no keywords"}</span>` +
+      `<span class="emark" aria-hidden="true">${e.recap ? SCROLL : SPARK}</span>` +
+      `<input type="checkbox" class="pick" ${e.enabled ? "checked" : ""} data-i="${i}" data-f="enabled" aria-label="In use" title="In use">` +
+      `<span class="etitle"><span class="ename">${esc(e.comment || e.keys[0] || "Untitled entry")}</span>` +
+      `<span class="emeta">${e.recap ? `<span class="ebadge${i === newest ? " new" : ""}">${i === newest ? "✦ Newest" : "Older"}</span>`
+        : e.constant ? `<span class="ebadge">Always on</span>`
+        : e.keys.length ? e.keys.slice(0, 3).map((k) => `<span class="ekey">${esc(k)}</span>`).join("") + (e.keys.length > 3 ? `<span class="ekey more">+${e.keys.length - 3}</span>` : "")
+        : `<span class="ekey none">no keywords</span>`}` +
+      `<span class="ewhen" title="${esc(age.title)}">${esc(age.text)}</span></span></span>` +
       `<button class="ico" data-remove="${i}" title="Remove" aria-label="Remove entry">${ICON.del}</button>` +
       `</summary>` +
       `<div class="ebody">` +
@@ -4164,6 +4847,7 @@ function renderEntries() {
       `<label>Chance %<input type="number" min="0" max="100" data-i="${i}" data-f="probability" value="${e.probability}"></label>` +
       `<label>Scan depth<input type="number" min="1" max="30" data-i="${i}" data-f="scanDepth" value="${e.scanDepth ?? ""}" placeholder="default"></label>` +
       `</div>` +
+      `<label class="check"><input type="checkbox" data-i="${i}" data-f="recap" ${e.recap ? "checked" : ""}> A recap — where the story stands, not a fact; only the newest one counts</label>` +
       `<label class="check"><input type="checkbox" data-i="${i}" data-f="constant" ${e.constant ? "checked" : ""}> Always on, no keyword needed</label>` +
       `<label class="check"><input type="checkbox" data-i="${i}" data-f="wholeWords" ${e.wholeWords ? "checked" : ""}> Match whole words only</label>` +
       `<label class="check"><input type="checkbox" data-i="${i}" data-f="caseSensitive" ${e.caseSensitive ? "checked" : ""}> Case sensitive</label>` +
@@ -4172,7 +4856,8 @@ function renderEntries() {
   });
 
   if (!box.children.length) {
-    box.innerHTML = `<p class="hint">${editingBook.entries.length ? "Nothing matches that." : "No entries yet."}</p>`;
+    box.innerHTML = editingBook.entries.length ? `<p class="hint eempty">Nothing matches that.</p>`
+      : `<div class="eempty"><span class="ebh-icon">${SPARK}</span><p>An empty book.</p><p class="hint">Add a recap for where the story stands, or an entry for someone or something in it.</p></div>`;
   }
 }
 
@@ -4181,7 +4866,7 @@ $("#b_entries").addEventListener("input", (e) => {
   if (el.dataset.i === undefined) return;
   const entry = editingBook.entries[+el.dataset.i];
   const f = el.dataset.f;
-  if (el.type === "checkbox") entry[f] = el.checked;
+  if (el.type === "checkbox") { entry[f] = el.checked; if (f === "recap" || (f === "enabled" && entry.recap)) renderEntries(); }
   else if (f === "keys" || f === "secondary") entry[f] = el.value.split(",").map((x) => x.trim()).filter(Boolean);
   else if (["depth", "order", "probability"].includes(f)) entry[f] = +el.value || 0;
   else if (f === "scanDepth") entry[f] = el.value === "" ? null : +el.value;
@@ -4199,16 +4884,21 @@ $("#b_entries").addEventListener("click", async (e) => {
 
 $("#b_search").oninput = () => renderEntries();
 
-$("#b_add").onclick = () => {
+$("#b_add").onclick = () => addEntry(false);
+$("#b_addRecap").onclick = () => addEntry(true);
+
+function addEntry(recap) {
   editingBook.entries.unshift({
-    id: "new" + Date.now(), keys: [], secondary: [], logic: "and_any", content: "",
-    comment: "", constant: false, enabled: true, order: 100, position: "after_char",
+    // The time, for when it was made, and a few letters, so two added in the same moment are still two.
+    id: `new${Date.now()}${Math.random().toString(36).slice(2, 6)}`, keys: [], secondary: [], logic: "and_any", content: "", recap, added_at: Date.now(),
+    // A recap is always in the prompt: it is where the story is, not something a keyword brings up.
+    comment: recap ? "Recap" : "", constant: recap, enabled: true, order: 100, position: "after_char",
     depth: 4, probability: 100, caseSensitive: false, wholeWords: true, scanDepth: null,
     excludeRecursion: false, preventRecursion: false,
   });
   $("#b_search").value = "";
   renderEntries();
-};
+}
 
 $("#b_close").onclick = () => $("#bookDialog").close();
 
@@ -4249,7 +4939,11 @@ $("#loreImport").onchange = async (e) => {
       n++;
     } catch {}
   }
-  $("#loreHint").textContent = n ? `Brought in ${n} lorebook${n > 1 ? "s" : ""}.` : "Nothing readable in those files.";
+  // Said, and the shelf drawn again. The hint this wrote to is gone from the page, and writing to it threw before
+  // the shelf was redrawn: the books came in, and did not show until something else drew it.
+  const said = n ? `Brought in ${n} lorebook${n > 1 ? "s" : ""}.` : "Nothing readable in those files.";
+  const hint = $("#loreHint");
+  if (hint) hint.textContent = said; else toast(said);
   refreshLore();
 };
 
@@ -4302,6 +4996,19 @@ async function openInspect() {
         `<span class="lorechip" title="${esc(a.keys.join(", ")) || "always on"}">` +
         `<em>${a.via === "constant" ? "always" : a.via}</em> ${esc(a.comment || a.keys[0] || "entry")}</span>`).join("")
     : `<div class="activehead dim">No lore firing</div>`;
+
+  // What Story World reminded the narrator of from earlier, and why each one — to check, not take on trust.
+  const mem = r.remembered;
+  if (mem) {
+    const row = (m) => `<li><div>${esc(m.line)}</div>${m.why?.length ? `<div class="memwhy">${esc(m.why.join(" · "))}</div>` : ""}</li>`;
+    const looked = mem.looked ? `${mem.looked.events} event${mem.looked.events === 1 ? "" : "s"} in the Chronicle` +
+      (mem.looked.inConversation ? `, ${mem.looked.inConversation} already in the conversation` : "") : "";
+    $("#i_lore").insertAdjacentHTML("beforeend",
+      `<div class="activehead${mem.events.length || mem.bonds.length ? "" : " dim"}">Remembered${looked ? ` <span class="memlooked">— ${esc(looked)}</span>` : ""}</div>` +
+      (mem.events.length ? `<ul class="memlist">${mem.events.map(row).join("")}</ul>`
+        : `<div class="memnone">Nothing from earlier touches this scene.</div>`) +
+      (mem.bonds.length ? `<div class="memsub">Between the people here</div><ul class="memlist">${mem.bonds.map(row).join("")}</ul>` : ""));
+  }
 
   // Biggest contributors first — that is what you came to find out.
   const sorted = [...r.sections].sort((a, b) => b.chars - a.chars);
@@ -4393,6 +5100,9 @@ async function openScene() {
     ambience.play(chatMeta.ambience);
   };
 
+  renderTale();
+  renderNotesPick();
+  window.hearthMusic?.paintPicker(chatMeta);
   $("#sceneDialog").showModal();
 }
 
@@ -4407,7 +5117,13 @@ $("#sceneSave").onclick = async () => {
   await api("/chats/" + S.chatId, {
     method: "PUT",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ wallpaper: chatMeta.wallpaper ?? "", persona_id }),
+    // Everything the dialog lets you pick. Gilt and sound were left out, and
+    // openChat() below reloads the chat from the server — so both reverted
+    // the moment Save was pressed, and only the wallpaper ever stuck.
+    body: JSON.stringify({
+      wallpaper: chatMeta.wallpaper ?? "", persona_id,
+      accent: chatMeta.accent ?? "", ambience: chatMeta.ambience ?? "",
+    }),
   });
   chatMeta.persona_id = persona_id || null;
 
@@ -4426,7 +5142,7 @@ $("#sceneSave").onclick = async () => {
   await openChat(S.chatId);
 
   $("#sceneDialog").close();
-  toast("Scene saved.");
+  toast("Chat settings saved.");
 };
 
 // ---- chat files ---------------------------------------------------------
@@ -4438,7 +5154,8 @@ async function openFiles() {
 }
 
 async function renderFiles() {
-  const cast = await api("/cast");
+  // The open chat's own character, wherever it lives — not the room's cast, which leaves it out at the table.
+  const cast = await api(chatMeta?.character_id ? `/cast?character=${encodeURIComponent(chatMeta.character_id)}` : "/cast");
   const me = Array.isArray(cast) ? cast.find((c) => c.id === chatMeta?.character_id) : null;
   const list = $("#filesList");
   const chats = me?.chats ?? [];
@@ -4721,9 +5438,40 @@ $("#chainVeil").onclick = closeChain;
  *
  * Harmless in a browser, where nothing calls it.
  */
+/** Which dialog is on top is which was opened last. See hearthBack. */
+for (const how of ["showModal", "show"]) {
+  const real = HTMLDialogElement.prototype[how];
+  HTMLDialogElement.prototype[how] = function (...args) {
+    this.openedAt = performance.now();
+    return real.apply(this, args);
+  };
+}
+
+/** When a dialog last closed, by any route. See hearthBack. */
+let dialogShutAt = -Infinity;
+document.addEventListener("close", (e) => { if (e.target instanceof HTMLDialogElement) dialogShutAt = performance.now(); }, true);
+document.addEventListener("cancel", (e) => { if (e.target instanceof HTMLDialogElement) dialogShutAt = performance.now(); }, true);
+
 window.hearthBack = () => {
-  const dialog = document.querySelector("dialog[open]");
-  if (dialog) { dialog.close(); return true; }
+  // A row's ⋯ menu is the innermost thing of all.
+  if (document.querySelector(".popmenu")) { closePopMenu(); return true; }
+  // The one on top is the one opened last, wherever it sits in the page.
+  const dialog = [...document.querySelectorAll("dialog[open]")]
+    .sort((a, b) => (a.openedAt ?? 0) - (b.openedAt ?? 0)).pop();
+  if (dialog) {
+    // Asked the way Escape asks, so an editor holding unsaved work gets to
+    // say so instead of being shut on it.
+    if (dialog.dispatchEvent(new Event("cancel", { cancelable: true }))) dialog.close();
+    return true;
+  }
+  /*
+   * The WebView can act on back by itself — a newer one cancels an open
+   * dialog the way a browser's Escape does — and the shell asks this a moment
+   * later. By then the dialog is gone and this would close the next thing out
+   * as well: back out of a prompt block, and the whole Presets panel went with
+   * it. One press closes one thing.
+   */
+  if (performance.now() - dialogShutAt < 500) return true;
   if (typeof chainOpen === "function" && chainOpen()) { closeChain(); return true; }
   if (typeof panelShowing === "function" && panelShowing()) { retractPanel(); return true; }
   // In a chat: the shelf, which is where backing out of one should land.
@@ -4956,6 +5704,8 @@ async function editChar(ch) {
   $("#c_personality").value = ch?.personality ?? "";
   $("#c_scenario").value = ch?.scenario ?? "";
   $("#c_first").value = ch?.first_message ?? "";
+  // The voice it speaks in on a call (public/call.js): offered only once there is a key to speak with.
+  if (typeof window.hearthCharacterVoice === "function") window.hearthCharacterVoice(ch).catch?.(() => {});
   charFace.reset(ch?.avatar ?? "");
   $("#charDialog").showModal();
 }
@@ -5397,6 +6147,8 @@ $("#charForm").addEventListener("submit", async (e) => {
     scenario: $("#c_scenario").value,
     first_message: $("#c_first").value,
   };
+  // Only when the picker is shown: hidden, it has no list to choose from, and sending its empty value would wipe one.
+  if ($("#c_voiceRow") && !$("#c_voiceRow").hidden) p.voice = $("#c_voice").value;
   if (!p.name.trim()) return;
   const r = await api(S.editing ? "/characters/" + S.editing : "/characters", {
     method: S.editing ? "PUT" : "POST",
@@ -5537,6 +6289,8 @@ function makeSelectable(listId, prefix, endpoint, refresh, noun) {
     // Only the cast list can start a group, and only from two or more.
     const group = $("#" + prefix + "Group");
     if (group) group.hidden = !on || n < 2;
+    // Whatever else can be done to a selection — switch on, export, move.
+    for (const b of document.querySelectorAll(`[data-batch="${prefix}"]`)) b.hidden = !on || !n;
     $("#" + prefix + "All").classList.toggle("on", n > 0 && n === total);
   }
 
@@ -5779,57 +6533,227 @@ for (const [button, input] of [
 makeSelectable("presetList", "preset", "/presets/delete", refreshPresets, "preset");
 
 /**
- * The Regex list. A row says what a script does and where it lands: `shown`
- * for the display, `sent` for the prompt, and the depth window if it has one —
- * "from 6 back" is what makes a context cleanup a cleanup rather than a way to
- * delete the scene you are in.
+ * The Regex's library. A card says what a spell does and where it
+ * lands: `shown` for the display, `sent` for the prompt, the depth window if it
+ * has one — "from 6 back" is what makes a context cleanup a cleanup rather
+ * than a way to delete the scene you are in — and who it belongs to. A
+ * preset's own spells are marked as resting while another preset is in use,
+ * because a switch that is on and a spell that is not running look identical
+ * otherwise.
  */
+let regexFilter = "all";
+/** Set once the selection helper is wired, further down; a redraw before then has nothing to repaint. */
+let regexSelection = null;
+
+function scriptMatchesFilter(r) {
+  if (regexFilter === "enabled") return r.enabled;
+  if (regexFilter === "disabled") return !r.enabled;
+  if (regexFilter === "preset") return !!r.presetId;
+  if (regexFilter === "shared") return !r.presetId;
+  return true;
+}
+
+function visibleScripts() {
+  const q = ($("#regexSearch")?.value ?? "").trim().toLowerCase();
+  return regexScripts.filter((r) => scriptMatchesFilter(r) && (!q ||
+    [r.name, r.source, r.presetName, r.find].some((v) => String(v || "").toLowerCase().includes(q))));
+}
+
+/** The little labels on a card, in the order a person reads them. */
+function spellChips(r) {
+  const chips = [];
+  if (r.display) chips.push(["shown", ""]);
+  if (r.prompt) chips.push(["sent", ""]);
+  const who = [r.placement?.includes(1) ? "you" : null, r.placement?.includes(2) ? "replies" : null].filter(Boolean);
+  chips.push([who.length ? who.join(" + ") : "nothing Hearth runs", who.length ? "" : "warn"]);
+  if (r.minDepth !== null && r.minDepth !== undefined) chips.push([`from ${r.minDepth} back`, ""]);
+  if (r.maxDepth !== null && r.maxDepth !== undefined) chips.push([`to ${r.maxDepth} back`, ""]);
+  chips.push([r.presetId ? (r.presetName || "a preset") : "shared", r.presetId ? "owner" : "owner shared"]);
+  if (!r.active) chips.push(["resting", "rest"]);
+  if (!compileScript(r.find)) chips.push(["won't compile", "warn"]);
+  return chips.map(([t, c]) => `<i class="${c}" title="${esc(t)}">${esc(t)}</i>`).join("");
+}
+
 function renderRegexList() {
   const el = $("#regexList");
   if (!el) return;
-  const q = ($("#regexSearch")?.value ?? "").trim().toLowerCase();
-  const shown = q
-    ? regexScripts.filter((r) =>
-        r.name.toLowerCase().includes(q) || (r.source || "").toLowerCase().includes(q))
-    : regexScripts;
-
+  const shown = visibleScripts();
+  const q = ($("#regexSearch")?.value ?? "").trim();
   el.innerHTML = regexScripts.length
-    ? (shown.length ? "" : `<p class="listempty">No script matches \u201c${esc(q)}\u201d.</p>`)
-    : `<p class="hint">No regex scripts yet.</p>`;
+    ? (shown.length ? "" : `<p class="listempty">${q ? `No spell matches “${esc(q)}”.` : "No spells in this view."}</p>`)
+    : `<p class="hint">No spells yet. Import a regex file or a preset that carries some, or write one.</p>`;
 
   shown.forEach((r) => {
-    const where = [r.display ? "shown" : null, r.prompt ? "sent" : null].filter(Boolean).join(" + ");
-    const window = r.minDepth !== null && r.minDepth !== undefined
-      ? `from ${r.minDepth} back`
-      : r.maxDepth !== null && r.maxDepth !== undefined ? `to ${r.maxDepth} back` : "";
-    const bits = [where, window, r.source].filter(Boolean).join(" \u00b7 ");
-
     const row = document.createElement("div");
-    row.className = "item regexrow" + (r.enabled ? "" : " off");
+    row.className = "item spellcard" + (r.enabled ? "" : " off") + (r.active ? "" : " resting");
+    row.dataset.id = r.id;
     row.innerHTML =
-      `<span class="meta"><span class="t">${esc(r.name)}</span>` +
-      `<span class="s">${esc(bits || "no placement")}</span></span>` +
-      `<span class="rowtools">` +
-      `<button data-toggle title="${r.enabled ? "Switch off" : "Switch on"}" aria-label="Switch ${r.enabled ? "off" : "on"}">${r.enabled ? ICON.tick : ICON.plus}</button>` +
-      `<button data-del title="Delete" aria-label="Delete">${ICON.del}</button></span>`;
+      `<span class="grip" title="Drag to reorder" aria-label="Drag to reorder" role="button">${ICON.grip}</span>` +
+      `<span class="meta" data-open role="button" tabindex="0">` +
+        `<span class="t">${esc(r.name || "Untitled")}</span>` +
+        `<span class="chips small">${spellChips(r)}</span>` +
+        `<code class="s mono">${esc(String(r.find || "").slice(0, 160))}</code>` +
+      `</span>` +
+      `<label class="switch" title="On or off"><input type="checkbox" data-toggle aria-label="Enabled"><span></span></label>` +
+      `<button type="button" class="ico" data-menu title="More" aria-label="More for ${esc(r.name)}">${ICON.more}</button>`;
+    row.querySelector("[data-toggle]").checked = !!r.enabled;
 
-    row.onclick = async (e) => {
-      if (e.target.closest("[data-toggle]")) {
-        await api(`/regex/${encodeURIComponent(r.id)}/toggle`, { method: "POST" });
-        return refreshRegex();
-      }
-      if (e.target.closest("[data-del]")) {
-        if (!(await ask(`Delete the script "${r.name}"?`))) return;
-        await api("/regex/" + encodeURIComponent(r.id), { method: "DELETE" });
-        return refreshRegex();
-      }
+    row.addEventListener("change", async (e) => {
+      if (!e.target.closest("[data-toggle]")) return;
+      await api(`/regex/${encodeURIComponent(r.id)}/toggle`, { method: "POST" });
+      await refreshRegex();
+      rescript();
+    });
+    row.onclick = (e) => {
+      if (e.target.closest("[data-menu]")) { e.stopPropagation(); return spellMenu(e.target.closest("[data-menu]"), r); }
+      if (e.target.closest("[data-open]")) return openSpell(r);
     };
+    row.querySelector("[data-open]").onkeydown = (e) => { if (e.key === "Enter") openSpell(r); };
     el.appendChild(rowShell(r.id, row));
   });
+  regexSelection?.repaint();
+}
+
+function spellMenu(anchor, r) {
+  const i = regexScripts.findIndex((x) => x.id === r.id);
+  popMenu(anchor, [
+    { label: "Edit", icon: ICON.edit, run: () => openSpell(r) },
+    { label: "Test", icon: ICON.flask, run: () => openSpell(r, "test") },
+    { label: "Duplicate", icon: ICON.copy, run: async () => {
+      await api(`/regex/${encodeURIComponent(r.id)}/duplicate`, { method: "POST" });
+      await refreshRegex();
+      toast(`Copied. The copy starts switched off.`);
+    } },
+    i > 0 && { label: "Run earlier", icon: ICON.up, run: () => moveScript(r.id, -1) },
+    i < regexScripts.length - 1 && { label: "Run later", icon: ICON.downArrow, run: () => moveScript(r.id, 1) },
+    { label: r.presetId ? "Move or share…" : "Give to a preset…", icon: ICON.move, run: () => assignScripts([r.id]) },
+    { label: "Export for SillyTavern", icon: ICON.down, run: () => exportScripts([r.id]) },
+    { label: "Delete", icon: ICON.del, danger: true, run: async () => {
+      if (!(await ask(`Delete the spell "${r.name}"?`))) return;
+      await api("/regex/" + encodeURIComponent(r.id), { method: "DELETE" });
+      await refreshRegex();
+      rescript();
+    } },
+  ]);
+}
+
+/** Saves a whole new order. Scripts run in it, so it is the order that matters. */
+async function saveScriptOrder(ids) {
+  await api("/regex/reorder", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ids }),
+  });
+  await refreshRegex();
+  rescript();
+}
+
+async function moveScript(id, by) {
+  const ids = regexScripts.map((r) => r.id);
+  const at = ids.indexOf(id);
+  const to = Math.max(0, Math.min(ids.length - 1, at + by));
+  if (at < 0 || to === at) return;
+  ids.splice(to, 0, ids.splice(at, 1)[0]);
+  await saveScriptOrder(ids);
+}
+
+/**
+ * A drag inside a filtered view moves the spell among the ones on screen. The
+ * ones hidden by the filter keep their own places in the full order — they
+ * are simply skipped over, as they were on screen.
+ */
+function reorderVisible(from, to) {
+  const vis = visibleScripts().map((r) => r.id);
+  const all = regexScripts.map((r) => r.id);
+  const slots = vis.map((id) => all.indexOf(id));
+  vis.splice(to, 0, vis.splice(from, 1)[0]);
+  slots.forEach((slot, k) => { all[slot] = vis[k]; });
+  return saveScriptOrder(all);
+}
+
+function exportScripts(ids) {
+  const q = ids?.length ? `?ids=${ids.map(encodeURIComponent).join(",")}` : "";
+  window.location.href = `/api/regex/export${q}`;
+}
+
+/** Hand some spells to a preset, or make them shared. */
+async function assignScripts(ids) {
+  if (!ids.length) return;
+  const choice = await choose(
+    ids.length === 1 ? "Who does this spell belong to?" : `Who do these ${ids.length} spells belong to?`,
+    [
+      { value: "", label: "Shared", hint: "Runs whatever preset is active." },
+      ...presetsCache.map((p) => ({ value: p.id, label: p.name, hint: p.is_active ? "Active now" : "Runs only while this preset is active" })),
+    ],
+  );
+  if (choice === null) return;
+  const r = await api("/regex/assign", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ids, presetId: choice || null }),
+  });
+  if (r?.error) return toast(r.error);
+  await refreshRegex();
+  rescript();
+}
+
+/**
+ * A changed spell should change the thread already on screen — redrawn where
+ * it stands. Reopening the chat did that too, and also closed the drawer and
+ * jumped to the newest message, so on a phone every switch flipped in this
+ * panel threw you out of it.
+ */
+let rescriptTimer = null;
+function rescript() {
+  clearTimeout(rescriptTimer);
+  rescriptTimer = setTimeout(rethread, 300);
+}
+async function rethread() {
+  const id = S.chatId;
+  // A reply still arriving owns its own message; the next change redraws it.
+  if (!id || S.generating) return;
+  const got = await api("/chats/" + id).catch(() => null);
+  if (!got?.messages || S.chatId !== id || S.generating) return;
+  const scroller = $("#scroll");
+  const at = scroller?.scrollTop ?? 0;
+  const t = $("#thread");
+  t.innerHTML = "";
+  got.messages.forEach((m, i) => t.appendChild(messageEl(m, got.messages.length - 1 - i)));
+  markCutoff();
+  if (scroller) scroller.scrollTop = at;
 }
 
 $("#regexSearch").oninput = renderRegexList;
-makeSelectable("regexList", "regex", "/regex/delete", refreshRegex, "script");
+$("#regexFilter").onclick = (e) => {
+  const b = e.target.closest("[data-filter]");
+  if (!b) return;
+  regexFilter = b.dataset.filter;
+  for (const x of $("#regexFilter").children) x.classList.toggle("on", x === b);
+  renderRegexList();
+};
+regexSelection = makeSelectable("regexList", "regex", "/regex/delete", async () => { await refreshRegex(); rescript(); }, "spell");
+const pickedScripts = () => [...$("#regexList").querySelectorAll(".pick:checked")].map((c) => c.dataset.id);
+const batchEnable = async (enabled) => {
+  const ids = pickedScripts();
+  if (!ids.length) return;
+  await api("/regex/enable", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ids, enabled }),
+  });
+  await refreshRegex();
+  regexSelection.off();
+  rescript();
+  toast(`${ids.length} spell${ids.length > 1 ? "s" : ""} switched ${enabled ? "on" : "off"}.`);
+};
+$("#regexOnBatch").onclick = () => batchEnable(true);
+$("#regexOffBatch").onclick = () => batchEnable(false);
+$("#regexExportBatch").onclick = () => exportScripts(pickedScripts());
+$("#regexMoveBatch").onclick = async () => { await assignScripts(pickedScripts()); regexSelection.off(); };
+$("#regexExportAll").onclick = () => exportScripts([]);
+$("#regexNew").onclick = () => openSpell(null);
+$("#regexChamber").onclick = () => openSpell(null, "test");
+dragSort($("#regexList"), ".rowwrap", ".grip", (from, to) => reorderVisible(from, to));
 
 $("#regexImport").onchange = async (e) => {
   const files = [...e.target.files];
@@ -5848,18 +6772,17 @@ $("#regexImport").onchange = async (e) => {
     } catch {}
   }
   $("#regexHint").textContent = total
-    ? `Imported ${total} script${total === 1 ? "" : "s"}.`
+    ? `Imported ${total} spell${total === 1 ? "" : "s"}, shared. Give them to a preset from each one's menu.`
     : "No regex scripts in those files.";
   await refreshRegex();
   // A newly imported display script should change the thread already on screen.
-  if (S.chatId) openChat(S.chatId);
+  rescript();
 };
 
 $("#loreSearch").oninput = renderLoreList;
 $("#loreView").onclick = () => setLoreView(!loreAsList);
 // Remembered from last time, and applied before anything is drawn.
 setLoreView(loreAsList);
-$("#presetSearch").oninput = renderPresetList;
 
 // Opening a chat from anywhere should leave the splash behind.
 
@@ -5892,39 +6815,85 @@ const PRESET_FIELDS = [
 /** The last list the server sent, so the search box costs no request. */
 let presetsCache = [];
 
+const presetData = (p) => { try { return JSON.parse(p?.data || "{}") ?? {}; } catch { return {}; } };
+
 async function refreshPresets() {
   const list = await api("/presets");
   if (!Array.isArray(list)) return;
   presetsCache = list;
   renderPresetList();
+  renderBlocksPick();
+  // A list that is not mid-edit follows the preset it shows; one with unsaved
+  // changes stays exactly as it is until they are saved or thrown away.
+  if (!blocksDirty) loadBlocks();
+  if (presetView === "generation") paintKept();
+}
+
+/*
+ * The four views. Library, Generation and Prompt blocks are panes of the
+ * Presets panel; the Regex is the Regex panel, which carries the same strip
+ * so the four read as one place whichever way you came in.
+ */
+let presetView = "library";
+
+function showPresetView(view) {
+  if (view === "grimoire") {
+    if ($('[data-panel="regex"]').hidden) pickPanel("regex");
+  } else {
+    presetView = view;
+    if ($('[data-panel="presets"]').hidden) pickPanel("presets");
+    for (const pane of document.querySelectorAll("[data-pview-pane]")) pane.hidden = pane.dataset.pviewPane !== view;
+    if (view === "generation") paintKept();
+    if (view === "blocks") { renderBlocksPick(); if (!blocksDirty) loadBlocks(); }
+    $('[data-panel="presets"]').scrollTop = 0;
+  }
+  // Reached from outside the drawer too, so bring the drawer with it.
+  if (!panelShowing()) showPanel();
+  paintPresetViews();
+}
+
+function paintPresetViews() {
+  const regexUp = !$('[data-panel="regex"]').hidden;
+  for (const b of document.querySelectorAll("[data-pview]")) {
+    const here = regexUp ? b.dataset.pview === "grimoire" : b.dataset.pview === presetView;
+    b.classList.toggle("on", here);
+    b.setAttribute("aria-current", here ? "page" : "false");
+    // Unsaved blocks are easy to walk away from; the strip says they are waiting.
+    b.classList.toggle("dirty", b.dataset.pview === "blocks" && blocksDirty);
+  }
+}
+
+for (const b of document.querySelectorAll("[data-pview]")) b.onclick = () => showPresetView(b.dataset.pview);
+// The rail and the chain land on whichever view was showing last.
+for (const b of document.querySelectorAll('.chainlink[data-tab="presets"], .raillink[data-tab="presets"], .chainlink[data-tab="regex"], .raillink[data-tab="regex"]')) {
+  b.addEventListener("click", paintPresetViews);
 }
 
 /**
- * The dropdown at the top of the Sampling page, and the card under it.
+ * The dropdown at the top of the Library, and the card under it.
  *
- * Switching preset is the common act and now takes one click; the full list
- * below is for managing them — renaming, blocks, export, bulk delete — and
- * lives behind a fold so a library of two hundred does not bury the sliders.
+ * Switching preset is the common act and takes one tap; the cards below are
+ * for managing them, each with its own menu.
  */
 function renderPresetPick() {
   const sel = $("#presetPick");
   if (!sel) return;
   const active = presetsCache.find((p) => p.is_active);
   sel.innerHTML =
-    `<option value="">No preset — use the values above</option>` +
+    `<option value="">No preset — use your saved values</option>` +
     presetsCache.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("");
   sel.value = active ? active.id : "";
 
   const card = $("#presetCard");
   if (!card) return;
   if (!active) {
-    card.innerHTML = `<p class="hint">Nothing is overriding the sampling values above.</p>`;
+    card.innerHTML = `<p class="hint">Nothing is overriding your saved generation settings.</p>`;
     return;
   }
-  let d = {};
-  try { d = JSON.parse(active.data); } catch {}
+  const d = presetData(active);
   const blocks = Array.isArray(d.blocks) ? d.blocks : [];
   const on = blocks.filter((b) => b.enabled).length;
+  const spells = regexScripts.filter((r) => r.presetId === active.id).length;
   const bit = (label, value) =>
     value === undefined || value === "" ? "" : `<span class="pstat"><em>${label}</em>${esc(String(value))}</span>`;
   card.innerHTML =
@@ -5935,89 +6904,138 @@ function renderPresetPick() {
       bit("stream", d.stream === undefined ? undefined : d.stream === "0" ? "off" : "on") +
       bit("thinking", d.reasoning_effort) +
       (blocks.length ? `<span class="pstat"><em>blocks</em>${on} of ${blocks.length} on</span>` : "") +
+      (spells ? `<span class="pstat"><em>regex</em>${spells}</span>` : "") +
     `</div>` +
     `<div class="prow">` +
-      `<button class="ghost" data-card-blocks>Prompt blocks</button>` +
-      `<button class="ghost" data-card-export>Export</button>` +
+      `<button class="ghost" data-go="generation">Generation</button>` +
+      `<button class="ghost" data-go="blocks">Prompt blocks</button>` +
+      `<button class="ghost" data-go="grimoire">Regex</button>` +
     `</div>`;
   card.onclick = (e) => {
-    if (e.target.closest("[data-card-blocks]")) return openBlocks(active, d);
-    if (e.target.closest("[data-card-export]")) window.location.href = `/api/presets/${active.id}/export`;
+    const go = e.target.closest("[data-go]")?.dataset.go;
+    if (!go) return;
+    if (go === "blocks") return openBlocks(active);
+    if (go === "grimoire") return showSpellsOf(active);
+    showPresetView(go);
   };
 }
 
 $("#presetPick")?.addEventListener("change", async (e) => {
-  const id = e.target.value;
+  await usePreset(e.target.value || null);
+});
+
+async function usePreset(id) {
   await api(id ? `/presets/${id}/activate` : "/presets/none", { method: "POST" });
   await refreshPresets();
-  // Which preset is active decides what the sliders above show and save to.
+  // Which preset is active decides what the generation fields show and save
+  // to, and which preset's spells are awake.
   await loadSettings();
-});
+  await refreshRegex();
+  rescript();
+}
+
+/** The Regex, narrowed to one preset's spells. */
+function showSpellsOf(p) {
+  showPresetView("grimoire");
+  regexFilter = "preset";
+  for (const x of $("#regexFilter").children) x.classList.toggle("on", x.dataset.filter === "preset");
+  $("#regexSearch").value = p.name;
+  renderRegexList();
+}
+
+const PRESET_SORT = {
+  name: (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
+  recent: (a, b) => (b.created_at ?? 0) - (a.created_at ?? 0),
+  blocks: (a, b) => (presetData(b).blocks?.length ?? 0) - (presetData(a).blocks?.length ?? 0),
+};
 
 /** Drawn from the cache, so typing in the search box costs no request. */
 function renderPresetList() {
   const list = presetsCache;
   const el = $("#presetList");
   const q = ($("#presetSearch")?.value ?? "").trim().toLowerCase();
-  const shown = q ? list.filter((p) => p.name.toLowerCase().includes(q)) : list;
+  const sort = PRESET_SORT[$("#presetSort")?.value] ?? PRESET_SORT.name;
+  // The active one leads whatever the sort, as it always has.
+  const shown = (q ? list.filter((p) => p.name.toLowerCase().includes(q)) : [...list])
+    .sort((a, b) => (b.is_active - a.is_active) || sort(a, b));
 
   el.innerHTML = list.length
     ? (shown.length ? "" : `<p class="listempty">No preset matches “${esc(q)}”.</p>`)
-    : `<p class="hint">No presets yet.</p>`;
+    : `<p class="hint">No presets yet. Import one from SillyTavern, or save the current values as one.</p>`;
 
   shown.forEach((p) => {
-    const b = document.createElement("button");
-    b.className = "item withface" + (p.is_active ? " active" : "");
-    let d = {};
-    try { d = JSON.parse(p.data); } catch {}
+    const d = presetData(p);
+    const row = document.createElement("div");
+    row.className = "item pcard" + (p.is_active ? " active" : "");
+    const blocks = Array.isArray(d.blocks) ? d.blocks : [];
+    const spells = regexScripts.filter((r) => r.presetId === p.id).length;
     const summary = [
-      d.temperature !== undefined ? `temp ${d.temperature}` : null,
-      d.max_tokens !== undefined ? `${d.max_tokens} out` : null,
-      d.top_p !== undefined ? `top-p ${d.top_p}` : null,
-      Array.isArray(d.blocks) && d.blocks.length
-        ? `${d.blocks.length} block${d.blocks.length > 1 ? "s" : ""}` : null,
+      d.temperature !== undefined && d.temperature !== "" ? `temp ${d.temperature}` : null,
+      d.max_tokens !== undefined && d.max_tokens !== "" ? `${d.max_tokens} out` : null,
+      blocks.length ? `${blocks.filter((b) => b.enabled).length}/${blocks.length} blocks` : null,
+      spells ? `${spells} regex script${spells > 1 ? "s" : ""}` : null,
+      d.st ? "from SillyTavern" : null,
     ].filter(Boolean).join(" · ");
-    b.innerHTML =
-      `<span class="meta"><span class="t">${esc(p.name)}</span>` +
-      `<span class="s">${p.is_active ? "Active · " : ""}${esc(summary || "no values")}</span></span>` +
-      `<span class="rowtools">` +
-      `<button data-blocks-p title="Prompt blocks" aria-label="Edit prompt blocks">${ICON.edit}</button>` +
-      `<button data-load-p title="Load into the fields" aria-label="Load">${ICON.copy}</button>` +
-      `<button data-export-preset title="Export" aria-label="Export">${ICON.down}</button>` +
-      `<button data-del-preset title="Delete" aria-label="Delete">${ICON.del}</button></span>`;
-    b.onclick = async (e) => {
-      if (e.target.closest("[data-del-preset]")) {
-        if (!(await ask(`Delete the preset "${p.name}"?`))) return;
-        const r = await api("/presets/" + p.id, { method: "DELETE" });
-        await refreshPresets();
-        return offerUndo(r, "preset");
-      }
-      if (e.target.closest("[data-export-preset]")) {
-        window.location.href = `/api/presets/${p.id}/export`;
-        return;
-      }
-      if (e.target.closest("[data-blocks-p]")) {
-        openBlocks(p, d);
-        return;
-      }
-      if (e.target.closest("[data-load-p]")) {
-        PRESET_FIELDS.forEach((f) => { if (d[f] !== undefined) setField(f, d[f]); });
-        paintSampling();
-        $("#presetHint").textContent = `Loaded "${p.name}" into the fields below.`;
-        return;
-      }
-      await api(`/presets/${p.id}/activate`, { method: "POST" });
-      await refreshPresets();
-      // Which preset is active decides what the Sampling panel shows and saves
-      // to, so it has to be told when that changes.
-      await loadSettings();
+    row.innerHTML =
+      `<span class="meta" data-use role="button" tabindex="0">` +
+        `<span class="t">${esc(p.name)}</span>` +
+        `<span class="s">${p.is_active ? `<b class="activebadge">Active</b> ` : ""}${esc(summary || "no values of its own")}</span>` +
+      `</span>` +
+      `<button type="button" class="ico" data-menu title="More" aria-label="More for ${esc(p.name)}">${ICON.more}</button>`;
+    row.onclick = async (e) => {
+      if (e.target.closest("[data-menu]")) { e.stopPropagation(); return presetMenu(e.target.closest("[data-menu]"), p); }
+      if (e.target.closest("[data-use]") && !p.is_active) await usePreset(p.id);
     };
-    el.appendChild(rowShell(p.id, b));
+    el.appendChild(rowShell(p.id, row));
   });
   renderPresetPick();
 }
 
-$("#savePresetBtn").onclick = async () => {
+function presetMenu(anchor, p) {
+  const d = presetData(p);
+  popMenu(anchor, [
+    !p.is_active && { label: "Use this preset", icon: ICON.tick, run: () => usePreset(p.id) },
+    { label: "Prompt blocks", icon: ICON.role, run: () => openBlocks(p) },
+    { label: "Regex", icon: ICON.code, run: () => showSpellsOf(p) },
+    { label: "Rename", icon: ICON.edit, run: async () => {
+      const name = await askFor("Rename this preset", p.name);
+      if (!name?.trim() || name.trim() === p.name) return;
+      const r = await api(`/presets/${p.id}/rename`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: name.trim() }),
+      });
+      if (r?.error) return toast(r.error);
+      await refreshPresets();
+      await refreshRegex();
+    } },
+    { label: "Duplicate", icon: ICON.copy, run: async () => {
+      const r = await api(`/presets/${p.id}/duplicate`, { method: "POST" });
+      if (r?.error) return toast(r.error);
+      await refreshPresets();
+      await refreshRegex();
+      toast(`Made “${r.name}”. It is not in use until you choose it.`);
+    } },
+    { label: "Load its values into the fields", icon: ICON.down, run: () => {
+      PRESET_FIELDS.forEach((f) => { if (d[f] !== undefined) setField(f, d[f]); });
+      paintSampling();
+      showPresetView("generation");
+      $("#samplingHint").textContent = `Loaded “${p.name}” into the fields. Save to keep them.`;
+    } },
+    { label: "Export for SillyTavern", icon: ICON.down, run: () => { window.location.href = `/api/presets/${p.id}/export`; } },
+    { label: "Export as a Hearth file", icon: ICON.down, run: () => { window.location.href = `/api/presets/${p.id}/export?format=hearth`; } },
+    { label: "Delete", icon: ICON.del, danger: true, run: async () => {
+      if (!(await ask(`Delete the preset "${p.name}"?`))) return;
+      const r = await api("/presets/" + p.id, { method: "DELETE" });
+      await refreshPresets();
+      await refreshRegex();
+      offerUndo(r, "preset");
+    } },
+  ]);
+}
+
+$("#presetSearch").oninput = renderPresetList;
+$("#presetSort").onchange = renderPresetList;
+
+async function saveValuesAsPreset() {
   const name = await askFor("Name this preset");
   if (!name?.trim()) return;
   const data = {};
@@ -6027,20 +7045,55 @@ $("#savePresetBtn").onclick = async () => {
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ name: name.trim(), data }),
   });
-  refreshPresets();
+  await refreshPresets();
+  toast(`Saved “${name.trim()}”.`);
+}
+$("#savePresetBtn").onclick = saveValuesAsPreset;
+$("#presetNew").onclick = saveValuesAsPreset;
+
+/**
+ * Everything a SillyTavern preset carried that Hearth keeps but does not use.
+ * For the active preset, since that is the one the Generation view shows.
+ */
+async function paintKept() {
+  const fold = $("#keptFold");
+  const active = presetsCache.find((p) => p.is_active);
+  if (!fold) return;
+  if (!active || !presetData(active).st) { fold.hidden = true; return; }
+  const kept = await api(`/presets/${active.id}/kept`);
+  if (!Array.isArray(kept) || !kept.length) { fold.hidden = true; return; }
+  fold.hidden = false;
+  const show = (v) => {
+    const t = typeof v === "string" ? v : JSON.stringify(v);
+    return t.length > 120 ? t.slice(0, 117) + "…" : t;
+  };
+  $("#keptList").innerHTML = kept.map((k) =>
+    `<dt class="mono">${esc(k.key)}</dt><dd class="mono">${esc(show(k.value))}</dd>`).join("");
+}
+
+$("#presetImport").onchange = async (e) => {
+  const files = [...e.target.files];
+  if (!files.length) return;
+  const fd = new FormData();
+  files.forEach((f) => fd.append("files", f));
+  const r = await uploadResult(await fetch("/api/import/presets", { method: "POST", body: fd }));
+  e.target.value = "";
+  $("#presetHint").textContent = r.imported
+    ? `Brought in ${r.imported.length}: ${r.imported.join(", ")}. Any spells they carried are theirs, and wake when they are used.`
+    : r.error;
+  await refreshPresets();
+  await refreshRegex();
   refreshLore();
 };
 
 // ---- prompt blocks -------------------------------------------------------
-// An ordered list of named pieces the active preset contributes to every
-// prompt. Rows are plain divs: the controls are siblings of each other, never
-// children of a clickable row, so nothing clickable ends up inside anything
-// else clickable.
+// An ordered list of named pieces a preset contributes to every prompt. It
+// is edited as a draft: nothing is written until Save, and the draft survives
+// leaving the view, so a half-finished reorder is not lost to a stray tap.
 
-let editing = null;   // { id, name, data } of the preset being edited
+let editing = null;   // { id, name, data } of the preset whose blocks are showing
 let blocks = [];
-
-const ROLES = [["system", "system"], ["user", "user"], ["assistant", "assistant"]];
+let blocksDirty = false;
 
 const ROLE_DOT = { system: "sys", user: "usr", assistant: "asst" };
 
@@ -6072,105 +7125,149 @@ const DEFAULT_ORDER = Object.keys(MARKER_LABEL);
 const defaultBlocks = () =>
   DEFAULT_ORDER.map((marker) => ({ id: marker, name: marker, role: "system", content: "", enabled: true, marker }));
 
-function renderBlocks() {
-  const el = $("#blockList");
-  el.innerHTML = "";
-  if (!blocks.length) {
-    el.innerHTML = `<p class="hint">No blocks yet. Add one to extend every prompt this preset is active for.</p>`;
-    return;
-  }
-  blocks.forEach((b, i) => {
-    const row = document.createElement("div");
-    row.className = "blockrow" + (b.enabled ? "" : " off") + (b.open ? " open" : "");
-    const fixed = !!b.marker;
-    row.classList.toggle("marker", fixed);
-    row.innerHTML =
-      `<div class="brow">` +
-      `<span class="bmark" aria-hidden="true">${fixed ? "&#9670;" : "&#10033;"}</span>` +
-      `<span class="bdot ${fixed ? "mark" : ROLE_DOT[b.role] || "sys"}" aria-hidden="true"></span>` +
-      (fixed
-        ? `<span class="b-fixed">${esc(MARKER_LABEL[b.marker] || b.marker)}</span>`
-        : `<input class="b-name" aria-label="Block name">`) +
-      `<span class="bchars"></span>` +
-      `<span class="btools">` +
-        `<button type="button" class="bico" data-up title="Move up" aria-label="Move up">${ICON.up}</button>` +
-        `<button type="button" class="bico" data-down title="Move down" aria-label="Move down">${ICON.downArrow}</button>` +
-        (fixed ? "" :
-          `<button type="button" class="bico" data-edit title="Edit text" aria-label="Edit text">${ICON.edit}</button>` +
-          `<button type="button" class="bico" data-role title="Change role" aria-label="Change role">${ICON.role}</button>`) +
-        `<label class="switch" title="On or off"><input type="checkbox" class="b-on" aria-label="Enabled"><span></span></label>` +
-        (fixed ? "" :
-          `<button type="button" class="bico danger" data-del title="Remove" aria-label="Remove">&minus;</button>`) +
-      `</span></div>` +
-      (fixed ? "" :
-        `<div class="bbody"><textarea class="b-content" rows="6" placeholder="What this block says. {{char}} and {{user}} work."></textarea></div>`);
+/** "main" and "jailbreak" carry text of their own; the rest are filled in by Hearth. */
+const isPlaceholder = (b) => !!b.marker && b.marker !== "main" && b.marker !== "jailbreak";
 
-    // Values are assigned, never interpolated — a quote in a name would
-    // otherwise break straight out of the attribute.
-    const name = row.querySelector(".b-name");
-    const on = row.querySelector(".b-on");
-    const content = row.querySelector(".b-content");
-    const chars = row.querySelector(".bchars");
-    if (name) name.value = b.name;
-    on.checked = b.enabled;
-    if (content) content.value = b.content;
+/** Close enough to plan a prompt by. Real counts depend on the model's tokenizer. */
+const roughTokens = (text) => Math.ceil(String(text || "").length / 4);
 
-    const stamp = () => {
-      chars.textContent = fixed ? "built in" : `${b.role} · ${b.content.length.toLocaleString()}`;
-      row.classList.toggle("off", !b.enabled);
-      row.querySelector(".bdot").className = `bdot ${fixed ? "mark" : ROLE_DOT[b.role] || "sys"}`;
-    };
-    const pull = () => {
-      if (name) b.name = name.value;
-      b.enabled = on.checked;
-      if (content) b.content = content.value;
-      stamp();
-    };
-    row.addEventListener("input", pull);
-    row.addEventListener("change", pull);
-    stamp();
+function setBlocksDirty(on) {
+  blocksDirty = on;
+  $("#blocksBar").hidden = !on;
+  paintPresetViews();
+}
+addEventListener("beforeunload", (e) => { if (blocksDirty) { e.preventDefault(); e.returnValue = ""; } });
 
-    const move = (to) => { pull(); blocks.splice(to, 0, blocks.splice(i, 1)[0]); renderBlocks(); };
-    const up = row.querySelector("[data-up]");
-    const down = row.querySelector("[data-down]");
-    up.disabled = i === 0;
-    down.disabled = i === blocks.length - 1;
-    up.onclick = () => move(i - 1);
-    down.onclick = () => move(i + 1);
-
-    // The text is folded away by default. A preset with twenty blocks is a list
-    // you scan, not twenty textareas you scroll past.
-    const edit = row.querySelector("[data-edit]");
-    if (edit) edit.onclick = () => {
-      b.open = !b.open;
-      row.classList.toggle("open", b.open);
-      if (b.open) content.focus();
-    };
-    // Three roles, so a button that cycles beats a select that needs two taps.
-    const role = row.querySelector("[data-role]");
-    if (role) role.onclick = () => {
-      const order = ["system", "user", "assistant"];
-      b.role = order[(order.indexOf(b.role) + 1) % order.length];
-      stamp();
-    };
-    const del = row.querySelector("[data-del]");
-    if (del) del.onclick = () => { blocks.splice(i, 1); renderBlocks(); };
-
-    el.appendChild(row);
-  });
+function renderBlocksPick() {
+  const sel = $("#blocksPick");
+  if (!sel) return;
+  const want = editing?.id ?? presetsCache.find((p) => p.is_active)?.id ?? presetsCache[0]?.id ?? "";
+  sel.innerHTML = presetsCache.map((p) =>
+    `<option value="${esc(p.id)}">${esc(p.name)}${p.is_active ? " (active)" : ""}</option>`).join("");
+  sel.value = want;
+  sel.closest("label").hidden = !presetsCache.length;
 }
 
-function openBlocks(p, data) {
+/** Loads a preset's list into the draft: the one being edited, else the active one. */
+function loadBlocks(id = editing?.id) {
+  const p = presetsCache.find((x) => x.id === id) ?? presetsCache.find((x) => x.is_active) ?? presetsCache[0] ?? null;
+  $("#blocksNone").hidden = !!p;
+  $("#addBlockBtn").hidden = !p;
+  $("#blocksResting").hidden = !p || !!p.is_active;
+  if (!p) { editing = null; blocks = []; $("#blockList").innerHTML = ""; setBlocksDirty(false); return; }
+  const data = presetData(p);
   editing = { id: p.id, name: p.name, data };
   // A preset with no list of its own is shown the default pipeline, so the
   // first thing you see is what it is actually sending rather than a blank.
   blocks = Array.isArray(data.blocks) && data.blocks.length
     ? data.blocks.map((b) => ({ ...b }))
     : defaultBlocks();
-  $("#blocksTitle").textContent = `Prompt blocks — ${p.name}`;
+  if ($("#blocksPick")) $("#blocksPick").value = p.id;
+  setBlocksDirty(false);
   renderBlocks();
-  $("#blocksDialog").showModal();
 }
+
+/** From anywhere: the Prompt blocks view, showing this preset. */
+async function openBlocks(p) {
+  if (blocksDirty && editing?.id !== p.id &&
+      !(await askDialog({ title: `Discard your unsaved changes to “${editing.name}”'s blocks?`, confirmLabel: "Discard" }))) {
+    return showPresetView("blocks");
+  }
+  editing = { id: p.id };
+  blocksDirty = false;
+  showPresetView("blocks");
+  loadBlocks(p.id);
+}
+
+$("#blocksPick").onchange = async (e) => {
+  const id = e.target.value;
+  if (blocksDirty && !(await askDialog({ title: `Discard your unsaved changes to “${editing.name}”'s blocks?`, confirmLabel: "Discard" }))) {
+    e.target.value = editing.id;
+    return;
+  }
+  loadBlocks(id);
+};
+
+/** SillyTavern's own settings for a block, if the preset came with any. */
+function stPromptFor(id) {
+  const list = editing?.data?.st?.prompts;
+  return Array.isArray(list) ? list.find((x) => x && (x.identifier ?? x.name) === id) : null;
+}
+
+function renderBlocks() {
+  const el = $("#blockList");
+  el.innerHTML = "";
+  if (!editing) return;
+  if (!blocks.length) {
+    el.innerHTML = `<p class="hint">No blocks yet. Add one to extend every prompt this preset is active for.</p>`;
+    return;
+  }
+  blocks.forEach((b, i) => {
+    const fixed = isPlaceholder(b);
+    const row = document.createElement("div");
+    row.className = "blockcard" + (b.enabled ? "" : " off") + (b.marker ? " marker" : "");
+    const label = b.marker ? (MARKER_LABEL[b.marker] || b.marker) : "";
+    const title = b.marker && (b.name === b.marker || !b.name) ? label : b.name;
+    const size = fixed
+      ? `built in · ${label}`
+      : `${b.role} · ${b.content.length.toLocaleString()} chars · ≈${roughTokens(b.content).toLocaleString()} tokens`;
+    row.innerHTML =
+      `<span class="grip" title="Drag to reorder" aria-label="Drag to reorder" role="button">${ICON.grip}</span>` +
+      `<span class="bdot ${b.marker ? "mark" : ROLE_DOT[b.role] || "sys"}" aria-hidden="true"></span>` +
+      `<span class="meta" data-open role="button" tabindex="0">` +
+        `<span class="t"></span>` +
+        `<span class="s">${esc(size)}</span>` +
+      `</span>` +
+      `<label class="switch" title="On or off"><input type="checkbox" class="b-on" aria-label="Enabled"><span></span></label>` +
+      `<button type="button" class="ico" data-menu title="More" aria-label="More">${ICON.more}</button>`;
+    // Assigned, never interpolated — a quote in a name would break out of it.
+    row.querySelector(".t").textContent = title || `Block ${i + 1}`;
+    row.querySelector(".b-on").checked = b.enabled;
+    row.querySelector(".b-on").onchange = (e) => {
+      b.enabled = e.target.checked;
+      row.classList.toggle("off", !b.enabled);
+      setBlocksDirty(true);
+    };
+    row.onclick = (e) => {
+      if (e.target.closest("[data-menu]")) { e.stopPropagation(); return blockMenu(e.target.closest("[data-menu]"), i); }
+      if (e.target.closest("[data-open]")) openBlock(i);
+    };
+    row.querySelector("[data-open]").onkeydown = (e) => { if (e.key === "Enter") openBlock(i); };
+    el.appendChild(row);
+  });
+}
+
+function moveBlock(from, to) {
+  to = Math.max(0, Math.min(blocks.length - 1, to));
+  if (from === to) return;
+  blocks.splice(to, 0, blocks.splice(from, 1)[0]);
+  setBlocksDirty(true);
+  renderBlocks();
+}
+
+function blockMenu(anchor, i) {
+  const b = blocks[i];
+  popMenu(anchor, [
+    { label: "Open", icon: ICON.edit, run: () => openBlock(i) },
+    i > 0 && { label: "Move up", icon: ICON.up, run: () => moveBlock(i, i - 1) },
+    i < blocks.length - 1 && { label: "Move down", icon: ICON.downArrow, run: () => moveBlock(i, i + 1) },
+    i > 0 && { label: "Move to the top", icon: ICON.up, run: () => moveBlock(i, 0) },
+    i < blocks.length - 1 && { label: "Move to the bottom", icon: ICON.downArrow, run: () => moveBlock(i, blocks.length - 1) },
+    !b.marker && { label: "Duplicate", icon: ICON.copy, run: () => {
+      blocks.splice(i + 1, 0, { ...b, id: crypto.randomUUID(), name: `${b.name} (copy)` });
+      setBlocksDirty(true);
+      renderBlocks();
+    } },
+    !b.marker && { label: "Remove", icon: ICON.del, danger: true, run: async () => {
+      if (!(await ask(`Remove the block "${b.name}"? It is gone once you save.`))) return;
+      blocks.splice(i, 1);
+      setBlocksDirty(true);
+      renderBlocks();
+    } },
+  ]);
+}
+
+dragSort($("#blockList"), ".blockcard", ".grip", (from, to) => moveBlock(from, to));
 
 $("#addBlockBtn").onclick = () => {
   blocks.push({
@@ -6180,37 +7277,588 @@ $("#addBlockBtn").onclick = () => {
     content: "",
     enabled: true,
   });
+  setBlocksDirty(true);
   renderBlocks();
+  openBlock(blocks.length - 1);
 };
 
-$("#blocksForm").addEventListener("submit", async (e) => {
-  if (e.submitter?.value !== "save" || !editing) return;
-  // An empty block would be dropped on the way in anyway; drop it here so what
-  // you see saved is what the server kept.
+$("#blocksRevert").onclick = async () => {
+  if (!(await askDialog({ title: "Throw away your changes to these blocks?", confirmLabel: "Discard" }))) return;
+  loadBlocks(editing?.id);
+};
+
+$("#blocksSave").onclick = async () => {
+  if (!editing) return;
+  // An empty block would be dropped on the way in anyway; say so, and drop it
+  // here, so what you see saved is what the server kept.
+  const empty = blocks.filter((b) => !b.marker && !b.content.trim());
+  if (empty.length && !(await askDialog({
+    title: `${empty.length} block${empty.length > 1 ? "s have" : " has"} no text and will be left out. Save anyway?`,
+    confirmLabel: "Save",
+  }))) return;
   const keep = blocks.filter((b) => b.marker || b.content.trim());
   const r = await api("/presets/" + editing.id, {
     method: "PUT",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ name: editing.name, data: { ...editing.data, blocks: keep } }),
   });
-  editing = null;
-  if (r?.error) return void ($("#presetHint").textContent = r.error);
+  if (r?.error) return toast(r.error);
+  setBlocksDirty(false);
   await refreshPresets();
   toast(keep.length ? `Saved ${keep.length} block${keep.length > 1 ? "s" : ""}.` : "Blocks cleared.");
+};
+
+/* One block, full screen. Edits a copy; Done writes it into the draft. */
+let blockAt = -1;
+let blockBefore = "";
+
+function readBlockForm(b) {
+  const out = { ...b, enabled: $("#bd_on").checked, role: $("#bd_role").value };
+  if (!b.marker || !isPlaceholder(b)) out.name = $("#bd_name").value;
+  if (!isPlaceholder(b)) out.content = $("#bd_text").value;
+  return out;
+}
+
+function openBlock(i) {
+  const b = blocks[i];
+  if (!b) return;
+  blockAt = i;
+  const fixed = isPlaceholder(b);
+  $("#bd_name").value = b.name;
+  $("#bd_name").readOnly = fixed;
+  $("#bd_role").value = b.role;
+  $("#bd_on").checked = b.enabled;
+  $("#bd_text").value = b.content;
+  $("#bd_textRow").hidden = fixed;
+  $("#bd_marker").hidden = !b.marker;
+  $("#bd_marker").textContent = fixed
+    ? `${MARKER_LABEL[b.marker] || b.marker}: Hearth fills this in from the chat. It has no text of its own — only a place in the list and a switch.`
+    : `${MARKER_LABEL[b.marker] || b.marker}: a block SillyTavern knows by name, with text you write.`;
+  const st = stPromptFor(b.id);
+  const injected = st && Number(st.injection_position) === 1;
+  $("#bd_inject").hidden = !injected;
+  if (injected) {
+    $("#bd_inject").textContent =
+      `In SillyTavern this block is placed ${st.injection_depth ?? 4} messages from the end of the chat. ` +
+      `Hearth places it by its position in this list; the depth is kept and goes back out on export.`;
+  }
+  paintBlockCount();
+  blockBefore = JSON.stringify(readBlockForm(b));
+  $("#blockDialog").showModal();
+  if (!fixed) $("#bd_text").focus({ preventScroll: true });
+}
+
+function paintBlockCount() {
+  const t = $("#bd_text").value;
+  $("#bd_count").textContent = `${t.length.toLocaleString()} chars · ≈${roughTokens(t).toLocaleString()} tokens`;
+}
+$("#bd_text").addEventListener("input", paintBlockCount);
+
+$("#bd_done").onclick = () => {
+  const b = blocks[blockAt];
+  if (b) {
+    const next = readBlockForm(b);
+    if (JSON.stringify(next) !== blockBefore) {
+      blocks[blockAt] = next;
+      setBlocksDirty(true);
+      renderBlocks();
+    }
+  }
+  $("#blockDialog").close();
+};
+
+async function leaveBlock() {
+  const b = blocks[blockAt];
+  if (b && JSON.stringify(readBlockForm(b)) !== blockBefore &&
+      !(await askDialog({ title: "Discard the changes to this block?", confirmLabel: "Discard" }))) return;
+  $("#blockDialog").close();
+}
+$("#bd_back").onclick = leaveBlock;
+// Escape and the system back gesture arrive as a cancel; they get the same question.
+$("#blockDialog").addEventListener("cancel", (e) => { e.preventDefault(); leaveBlock(); });
+
+// ---- the spell editor ----------------------------------------------------
+// One regex script, full screen, in parts: the spell itself, where it works,
+// how it transforms, the conditions on it, the raw SillyTavern JSON, and a test
+// chamber that runs it through the server's own engine. Edits a copy; nothing
+// is written until Save.
+
+/** Mirrors src/regex.ts: the fields SillyTavern writes, so anything else can be kept aside. */
+const ST_SCRIPT_KEYS = new Set([
+  "id", "scriptName", "findRegex", "replaceString", "trimStrings", "placement",
+  "disabled", "markdownOnly", "promptOnly", "runOnEdit", "substituteRegex", "minDepth", "maxDepth",
+]);
+
+/** Mirrors toSillyTavern() in src/regex.ts. */
+function scriptToST(s) {
+  const both = s.display && s.prompt;
+  return {
+    ...(s.extra || {}),
+    id: s.id ?? "",
+    scriptName: s.name,
+    findRegex: s.find,
+    replaceString: s.replace,
+    trimStrings: s.trim,
+    placement: s.placement,
+    disabled: !s.enabled,
+    markdownOnly: both ? !s.rewrite : s.display,
+    promptOnly: both ? !s.rewrite : s.prompt,
+    runOnEdit: !!s.runOnEdit,
+    substituteRegex: s.substitute ?? 0,
+    minDepth: s.minDepth,
+    maxDepth: s.maxDepth,
+  };
+}
+
+/**
+ * Mirrors normaliseScript() in src/regex.ts for a SillyTavern-shaped object,
+ * with the checks a hand-edited file needs: the server would quietly coerce a
+ * wrong type, and a person who typed it wants to be told instead.
+ */
+function scriptFromST(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("A spell is one JSON object, in { }.");
+  const problems = [];
+  const want = (k, type) => {
+    if (raw[k] === undefined || raw[k] === null) return;
+    const ok = type === "array" ? Array.isArray(raw[k]) : typeof raw[k] === type;
+    if (!ok) problems.push(`"${k}" should be ${type === "array" ? "a list" : `a ${type}`}.`);
+  };
+  want("scriptName", "string"); want("findRegex", "string"); want("replaceString", "string");
+  want("trimStrings", "array"); want("placement", "array"); want("disabled", "boolean");
+  want("markdownOnly", "boolean"); want("promptOnly", "boolean"); want("runOnEdit", "boolean");
+  want("substituteRegex", "number"); want("minDepth", "number"); want("maxDepth", "number");
+  if (Array.isArray(raw.placement) && raw.placement.some((p) => !Number.isInteger(p))) {
+    problems.push(`"placement" should be a list of numbers: 1 your messages, 2 replies, 3 slash commands, 5 world info, 6 reasoning.`);
+  }
+  if (problems.length) throw new Error(problems.join(" "));
+  const extra = {};
+  for (const [k, v] of Object.entries(raw)) if (!ST_SCRIPT_KEYS.has(k)) extra[k] = v;
+  const md = !!raw.markdownOnly;
+  const po = !!raw.promptOnly;
+  const depth = (v) => (v === null || v === undefined || v === "" || !Number.isFinite(+v) ? null : Math.max(0, Math.floor(+v)));
+  const sub = Number(raw.substituteRegex);
+  return {
+    id: raw.id ? String(raw.id) : null,
+    name: String(raw.scriptName ?? ""),
+    find: String(raw.findRegex ?? ""),
+    replace: String(raw.replaceString ?? ""),
+    trim: (raw.trimStrings ?? []).map(String),
+    placement: (raw.placement ?? [2]).map(Number),
+    enabled: !raw.disabled,
+    display: md || !po,
+    prompt: po || !md,
+    minDepth: depth(raw.minDepth),
+    maxDepth: depth(raw.maxDepth),
+    substitute: sub === 1 || sub === 2 ? sub : 0,
+    runOnEdit: !!raw.runOnEdit,
+    rewrite: !md && !po,
+    extra,
+  };
+}
+
+/** Mirrors compileError() in src/regex.ts. */
+function scriptCompileError(find) {
+  const raw = String(find ?? "").trim();
+  if (!raw) return "The find pattern is empty.";
+  const m = raw.match(/^\/([\s\S]*)\/([a-z]*)$/);
+  if (m && /[^dgimsuy]/.test(m[2])) return `Unknown flag in "${m[2]}". JavaScript allows d, g, i, m, s, u and y.`;
+  try {
+    m ? new RegExp(m[1], m[2]) : new RegExp(raw);
+    return null;
+  } catch (e) {
+    return e.message;
+  }
+}
+
+let spell = null;        // the spell as the form holds it
+let spellBefore = "";    // what it was when opened, for the unsaved-changes question
+let spellPane = "spell";
+
+const blankSpell = () => ({
+  id: null, name: "New spell", find: "", replace: "", trim: [], placement: [2],
+  enabled: true, display: true, prompt: false, minDepth: null, maxDepth: null,
+  substitute: 0, runOnEdit: false, rewrite: false, extra: {}, presetId: null,
 });
 
-$("#presetImport").onchange = async (e) => {
-  const files = [...e.target.files];
-  if (!files.length) return;
-  const fd = new FormData();
-  files.forEach((f) => fd.append("files", f));
-  const r = await uploadResult(await fetch("/api/import/presets", { method: "POST", body: fd }));
-  $("#presetHint").textContent = r.imported
-    ? `Brought in ${r.imported.length}: ${r.imported.join(", ")}.` : r.error;
-  e.target.value = "";
-  refreshPresets();
-  refreshLore();
+function fillSpell(s) {
+  $("#sp_name").value = s.name;
+  $("#sp_find").value = s.find;
+  $("#sp_replace").value = s.replace;
+  $("#sp_trim").value = (s.trim || []).join("\n");
+  $("#sp_display").checked = !!s.display;
+  $("#sp_prompt").checked = !!s.prompt;
+  for (const box of document.querySelectorAll("#spellDialog [data-place]")) {
+    box.checked = (s.placement || []).includes(Number(box.dataset.place));
+  }
+  $("#sp_owner").innerHTML =
+    `<option value="">Shared — runs with any preset</option>` +
+    presetsCache.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}${p.is_active ? " (active)" : ""}</option>`).join("");
+  $("#sp_owner").value = s.presetId ?? "";
+  $("#sp_enabled").checked = !!s.enabled;
+  $("#sp_substitute").value = String(s.substitute ?? 0);
+  $("#sp_runOnEdit").checked = !!s.runOnEdit;
+  $("#sp_rewriteNote").hidden = !s.rewrite;
+  $("#sp_min").value = s.minDepth ?? "";
+  $("#sp_max").value = s.maxDepth ?? "";
+  paintSpellCompile();
+  paintSpellOrder();
+}
+
+function readSpell() {
+  const n = (v) => (v === "" || !Number.isFinite(+v) ? null : Math.max(0, Math.floor(+v)));
+  const placement = [...document.querySelectorAll("#spellDialog [data-place]")]
+    .filter((b) => b.checked).map((b) => Number(b.dataset.place));
+  return {
+    ...spell,
+    name: $("#sp_name").value.trim(),
+    find: $("#sp_find").value.trim(),
+    replace: $("#sp_replace").value,
+    trim: $("#sp_trim").value.split("\n").filter((t) => t !== ""),
+    display: $("#sp_display").checked,
+    prompt: $("#sp_prompt").checked,
+    placement,
+    presetId: $("#sp_owner").value || null,
+    enabled: $("#sp_enabled").checked,
+    substitute: Number($("#sp_substitute").value) || 0,
+    runOnEdit: $("#sp_runOnEdit").checked,
+    minDepth: n($("#sp_min").value),
+    maxDepth: n($("#sp_max").value),
+  };
+}
+
+/** The find box, checked as it is typed: what it compiles to, or why it will not. */
+function paintSpellCompile() {
+  const find = $("#sp_find").value.trim();
+  const err = find ? scriptCompileError(find) : null;
+  const el = $("#sp_compiled");
+  el.classList.toggle("bad", !!err);
+  const m = find.match(/^\/([\s\S]*)\/([a-z]*)$/);
+  el.textContent = !find ? "Write a pattern, as /pattern/flags or bare."
+    : err ? `Will not compile: ${err}`
+    : m ? `Compiles. Flags: ${m[2] || "none"}${m[2].includes("g") ? "" : " — only the first match is replaced"}.`
+    : "Compiles, with no flags — only the first match is replaced. Wrap it as /pattern/g for every match.";
+  const flags = m ? m[2] : "";
+  for (const b of document.querySelectorAll("#sp_flags [data-flag]")) b.classList.toggle("on", flags.includes(b.dataset.flag));
+}
+
+/** A flag button rewrites the /…/flags suffix, wrapping a bare pattern first. */
+$("#sp_flags").onclick = (e) => {
+  const b = e.target.closest("[data-flag]");
+  if (!b) return;
+  const find = $("#sp_find").value.trim();
+  const m = find.match(/^\/([\s\S]*)\/([a-z]*)$/);
+  const body = m ? m[1] : find;
+  let flags = m ? m[2] : "";
+  flags = flags.includes(b.dataset.flag) ? flags.replace(b.dataset.flag, "") : flags + b.dataset.flag;
+  // Kept in JavaScript's own order, so the same pattern always reads the same.
+  flags = [..."dgimsuy"].filter((f) => flags.includes(f)).join("");
+  $("#sp_find").value = `/${body}/${flags}`;
+  paintSpellCompile();
+  testSoon();
 };
+$("#sp_find").addEventListener("input", paintSpellCompile);
+
+function paintSpellOrder() {
+  const at = spell?.id ? regexScripts.findIndex((r) => r.id === spell.id) : -1;
+  $("#sp_order").textContent = at < 0
+    ? "A new spell runs after every other one. Move it once it is saved."
+    : `Runs ${at + 1} of ${regexScripts.length}.`;
+  $("#sp_up").disabled = at <= 0;
+  $("#sp_down").disabled = at < 0 || at >= regexScripts.length - 1;
+}
+// Order moves at once rather than on Save — it is the list's, not the spell's.
+$("#sp_up").onclick = async () => { await moveScript(spell.id, -1); paintSpellOrder(); };
+$("#sp_down").onclick = async () => { await moveScript(spell.id, 1); paintSpellOrder(); };
+
+function showSpellPane(pane) {
+  if (spellPane === "raw" && pane !== "raw") $("#sp_rawError").hidden = true;
+  spellPane = pane;
+  for (const b of document.querySelectorAll("#spellDialog [data-sp]")) b.classList.toggle("on", b.dataset.sp === pane);
+  for (const p of document.querySelectorAll("#spellDialog [data-sp-pane]")) p.hidden = p.dataset.spPane !== pane;
+  if (pane === "raw") paintRaw();
+  if (pane === "test") runTest();
+  $("#spellDialog .febody").scrollTop = 0;
+}
+$("#spellDialog .sptabs").onclick = (e) => {
+  const b = e.target.closest("[data-sp]");
+  if (b) showSpellPane(b.dataset.sp);
+};
+
+function openSpell(r, pane = "spell") {
+  spell = r ? JSON.parse(JSON.stringify(r)) : blankSpell();
+  // The display-only fields the list adds are not part of the spell.
+  delete spell.active; delete spell.presetName; delete spell.position;
+  fillSpell(spell);
+  spellBefore = JSON.stringify(readSpell());
+  $("#sp_error").hidden = true;
+  $("#tc_char").value ||= S.charName || "";
+  $("#tc_user").value ||= S.personaName || "";
+  $("#tc_pipe").checked = !r && pane === "test";
+  $("#spellDialog").showModal();
+  showSpellPane(pane);
+}
+
+function paintRaw() {
+  $("#sp_raw").value = JSON.stringify(scriptToST(readSpell()), null, 2);
+  $("#sp_rawError").hidden = true;
+}
+$("#sp_rawReset").onclick = paintRaw;
+$("#sp_rawApply").onclick = () => {
+  const bad = (msg) => { $("#sp_rawError").textContent = msg; $("#sp_rawError").hidden = false; };
+  let parsed;
+  try { parsed = JSON.parse($("#sp_raw").value); } catch (e) { return bad(`Not valid JSON: ${e.message}`); }
+  let next;
+  try { next = scriptFromST(parsed); } catch (e) { return bad(e.message); }
+  const err = scriptCompileError(next.find);
+  // Applied even so: the form is where a pattern gets fixed, and it says why.
+  spell = { ...spell, ...next, id: spell.id ?? next.id, presetId: readSpell().presetId };
+  fillSpell(spell);
+  $("#sp_rawError").hidden = true;
+  toast(err ? `Applied. The pattern will not compile yet: ${err}` : "Applied to the form. Save to keep it.");
+};
+
+$("#sp_save").onclick = async () => {
+  const s = readSpell();
+  const fail = (msg) => { $("#sp_error").textContent = msg; $("#sp_error").hidden = false; $("#spellDialog .febody").scrollTop = 0; };
+  if (!s.name) return fail("A spell needs a name.");
+  const err = scriptCompileError(s.find);
+  if (err) { showSpellPane("spell"); return fail(`The find pattern does not compile: ${err}`); }
+  if (s.minDepth !== null && s.maxDepth !== null && s.minDepth > s.maxDepth) {
+    showSpellPane("conditions");
+    return fail("Minimum depth is deeper than maximum depth, so the spell could never run.");
+  }
+  if (!s.display && !s.prompt) return fail("Choose at least one of shown or sent, or the spell does nothing.");
+  const r = await api(s.id ? `/regex/${encodeURIComponent(s.id)}` : "/regex", {
+    method: s.id ? "PUT" : "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(s),
+  });
+  if (!r || r.error) return fail(r?.error || "It did not save.");
+  spellBefore = "";
+  $("#spellDialog").close();
+  await refreshRegex();
+  rescript();
+  toast(`Saved “${r.name}”.`);
+};
+
+async function leaveSpell() {
+  if (spellBefore && JSON.stringify(readSpell()) !== spellBefore &&
+      !(await askDialog({ title: "Discard the changes to this spell?", confirmLabel: "Discard" }))) return;
+  $("#spellDialog").close();
+}
+$("#sp_back").onclick = leaveSpell;
+$("#spellDialog").addEventListener("cancel", (e) => { e.preventDefault(); leaveSpell(); });
+
+/* The test chamber. It asks the server, so what it shows is what the engine
+   that runs on your chats does — not a second copy that could drift. */
+let testTimer = null;
+let testSeq = 0;
+const testSoon = () => { clearTimeout(testTimer); testTimer = setTimeout(() => { if (spellPane === "test") runTest(); }, 250); };
+
+/** Whether the spell in the editor belongs to a preset that is not in use. */
+const resting = () => {
+  const owner = $("#sp_owner").value;
+  return !!owner && !presetsCache.find((p) => p.id === owner)?.is_active;
+};
+
+async function runTest() {
+  const text = $("#tc_text").value;
+  const seq = ++testSeq;
+  const r = await api("/regex/test", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      script: readSpell(),
+      text,
+      where: $("#tc_where").value,
+      role: $("#tc_role").value,
+      depth: Number($("#tc_depth").value) || 0,
+      pipeline: $("#tc_pipe").checked,
+      names: { char: $("#tc_char").value, user: $("#tc_user").value },
+    }),
+  });
+  if (seq !== testSeq || !r) return;   // a newer run has already been asked for
+  const status = $("#tc_status");
+  status.classList.toggle("bad", !!r.error);
+  status.textContent = r.error
+    ? `Will not compile: ${r.error}`
+    : !text ? "Give it something to work on."
+    : `${r.matches.length} match${r.matches.length === 1 ? "" : "es"}${r.matches.length >= 500 ? " (showing the first 500)" : ""}. ` +
+      (r.applies ? "It would run on this message." : `It would not run on this message: ${r.reasons.join(" ")} The result below is what it does when it does run.`) +
+      (resting() ? " Its preset is not the active one, so in your chats it is resting." : "");
+
+  // Matches marked in the original, everything escaped first.
+  let html = "";
+  let at = 0;
+  for (const [a, b] of r.matches) {
+    html += esc(text.slice(at, a)) + `<mark>${esc(text.slice(a, b)) || "&#8203;"}</mark>`;
+    at = b;
+  }
+  $("#tc_hits").innerHTML = html + esc(text.slice(at));
+  $("#tc_out").textContent = r.output;
+  $("#tc_pipeWrap").hidden = r.pipeline === null || r.pipeline === undefined;
+  if (r.pipeline !== null && r.pipeline !== undefined) $("#tc_pipeOut").textContent = r.pipeline;
+}
+for (const id of ["tc_text", "tc_where", "tc_role", "tc_depth", "tc_pipe", "tc_char", "tc_user"]) {
+  $("#" + id).addEventListener("input", testSoon);
+  $("#" + id).addEventListener("change", testSoon);
+}
+// Changing the spell while the chamber is open re-runs it too.
+$("#spellDialog .febody").addEventListener("input", (e) => { if (!e.target.closest('[data-sp-pane="test"]')) testSoon(); });
+
+// ---- small shared pieces --------------------------------------------------
+
+/**
+ * A menu opened from a ⋯ on one row. Built on the panel menus' look; fixed to
+ * the viewport so a panel that scrolls cannot clip it, and flipped above the
+ * button when there is no room below.
+ */
+function popMenu(anchor, items) {
+  closePopMenu();
+  const m = document.createElement("div");
+  m.className = "moremenu popmenu";
+  m.setAttribute("role", "menu");
+  for (const it of items) {
+    if (!it) continue;
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "morerow" + (it.danger ? " danger" : "");
+    b.setAttribute("role", "menuitem");
+    b.innerHTML = (it.icon || "") + `<span>${esc(it.label)}</span>`;
+    b.onclick = (e) => { e.stopPropagation(); closePopMenu(); it.run(); };
+    m.append(b);
+  }
+  document.body.append(m);
+  const r = anchor.getBoundingClientRect();
+  const h = m.offsetHeight;
+  const below = r.bottom + 4 + h <= innerHeight - 8;
+  m.style.top = `${below ? r.bottom + 4 : Math.max(8, r.top - h - 4)}px`;
+  m.style.right = `${Math.max(8, innerWidth - r.right)}px`;
+  m.querySelector("button")?.focus({ preventScroll: true });
+  popOpenedAt = performance.now();
+  setTimeout(() => addEventListener("click", closePopMenu, { once: true }));
+}
+let popOpenedAt = 0;
+function closePopMenu() {
+  for (const m of document.querySelectorAll(".popmenu")) m.remove();
+}
+addEventListener("keydown", (e) => { if (e.key === "Escape") closePopMenu(); });
+addEventListener("resize", closePopMenu);
+/*
+ * A scroll moves the button out from under its menu, so the menu goes. But
+ * not one that was already under way: on a phone the list is often still
+ * settling from a flick when the ⋯ is tapped, and that tail end of a scroll
+ * was shutting the menu the instant it opened.
+ */
+document.addEventListener("scroll", () => {
+  if (performance.now() - popOpenedAt > 400) closePopMenu();
+}, true);
+
+/** Pick one of several. Resolves to the chosen value, or null if cancelled. */
+function choose(title, options) {
+  const box = $("#chooseDialog");
+  $("#chooseTitle").textContent = title;
+  const list = $("#chooseList");
+  list.innerHTML = "";
+  return new Promise((resolve) => {
+    const done = (v) => { box.removeEventListener("close", onClose); if (box.open) box.close(); resolve(v); };
+    const onClose = () => done(null);
+    for (const o of options) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "chooserow";
+      b.innerHTML = `<span class="t"></span><span class="s"></span>`;
+      b.querySelector(".t").textContent = o.label;
+      b.querySelector(".s").textContent = o.hint || "";
+      b.onclick = () => done(o.value);
+      list.append(b);
+    }
+    $("#chooseNo").onclick = () => done(null);
+    box.addEventListener("close", onClose);
+    box.showModal();
+  });
+}
+
+/**
+ * Drag to reorder, by a grip, with a finger or a mouse. The rows slide out of
+ * the way as you go, the list scrolls when you hold near its edge, and
+ * `onDrop(from, to)` is told the result — the list itself is redrawn by
+ * whoever owns it, so a drag can never leave the screen and the data
+ * disagreeing.
+ */
+function dragSort(list, itemSel, handleSel, onDrop) {
+  if (!list) return;
+  list.addEventListener("pointerdown", (e) => {
+    const handle = e.target.closest(handleSel);
+    if (!handle || !list.contains(handle) || e.button > 0) return;
+    if (list.classList.contains("selecting")) return;
+    const item = handle.closest(itemSel);
+    const items = [...list.querySelectorAll(`:scope > ${itemSel}`)];
+    const from = items.indexOf(item);
+    if (from < 0 || items.length < 2) return;
+    e.preventDefault();
+
+    let scroller = list.parentElement;
+    while (scroller && scroller !== document.body) {
+      const o = getComputedStyle(scroller).overflowY;
+      if ((o === "auto" || o === "scroll") && scroller.scrollHeight > scroller.clientHeight) break;
+      scroller = scroller.parentElement;
+    }
+    if (scroller === document.body) scroller = null;
+    const scrollAt = () => (scroller ? scroller.scrollTop : 0);
+
+    const startScroll = scrollAt();
+    const startY = e.clientY;
+    const rects = items.map((el) => el.getBoundingClientRect());
+    const step = items.length > 1 ? rects[1].top - rects[0].top : rects[0].height;
+    let to = from;
+    let lastY = e.clientY;
+    let tick = null;
+    item.classList.add("dragging");
+    handle.setPointerCapture?.(e.pointerId);
+
+    const paint = () => {
+      const dy = lastY - startY + (scrollAt() - startScroll);
+      item.style.transform = `translateY(${dy}px)`;
+      const centre = rects[from].top + rects[from].height / 2 + dy;
+      to = from;
+      for (let i = 0; i < items.length; i++) {
+        const c = rects[i].top + rects[i].height / 2;
+        if (i < from && centre < c) { to = i; break; }
+      }
+      for (let i = items.length - 1; i > from; i--) {
+        const c = rects[i].top + rects[i].height / 2;
+        if (centre > c) { to = i; break; }
+      }
+      items.forEach((el, i) => {
+        if (i === from) return;
+        const shift = from < to && i > from && i <= to ? -step : from > to && i < from && i >= to ? step : 0;
+        el.style.transform = shift ? `translateY(${shift}px)` : "";
+      });
+    };
+    const edge = () => {
+      if (!scroller) return;
+      const box = scroller.getBoundingClientRect();
+      const zone = 48;
+      const by = lastY < box.top + zone ? -10 : lastY > box.bottom - zone ? 10 : 0;
+      if (by) { scroller.scrollTop += by; paint(); }
+    };
+    const move = (ev) => { lastY = ev.clientY; paint(); };
+    const end = () => {
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", end);
+      handle.removeEventListener("pointercancel", end);
+      clearInterval(tick);
+      items.forEach((el) => { el.style.transform = ""; });
+      item.classList.remove("dragging");
+      if (to !== from) onDrop(from, to);
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", end);
+    handle.addEventListener("pointercancel", end);
+    tick = setInterval(edge, 16);
+  });
+}
 
 // ---- SillyTavern backup -------------------------------------------------
 
@@ -6326,6 +7974,9 @@ async function runImport(files, prepared, label) {
         (result.notes?.length ? ` Skipped ${result.notes.length} unreadable files.` : "")
       : "Nothing recognisable was found.";
 
+    // A Hearth backup brings its settings and look with it, and those are
+    // only read as the page loads.
+    if (result.reload) { setTimeout(() => location.reload(), 2500); return; }
     await Promise.all([refreshCast(), refreshPersonas(), refreshPresets(), refreshChats(), refreshWallpapers()]);
     await showSplash();
     setTimeout(() => (bar.hidden = true), 1800);
@@ -6550,7 +8201,10 @@ $("#wipeBtn").onclick = async () => {
     text: "This cannot be undone. Your API keys and appearance settings are kept.",
     confirmLabel: "Delete everything",
   }))) return;
-  if (prompt('Last check. Type "delete" to wipe everything.')?.trim().toLowerCase() !== "delete") {
+  // Hearth's own box, not prompt(): on the phone a WebView cancels prompt() outright, so the wipe could never be
+  // confirmed there.
+  const typed = await askDialog({ title: 'Last check. Type "delete" to wipe everything.', confirmLabel: "Wipe", value: "" });
+  if (String(typed ?? "").trim().toLowerCase() !== "delete") {
     $("#wipeHint").textContent = "Nothing was deleted.";
     return;
   }
@@ -6599,6 +8253,7 @@ const money = (n) =>
 
 function setModel(id, info) {
   currentModel = id;
+  modelFor[$("#provider").value] = id || "";
   $("#modelLabel").textContent = id || "Choose a model";
   const m = info ?? allModels.find((x) => x.id === id);
   $("#modelPrice").textContent =
@@ -6625,9 +8280,11 @@ function renderModels(filter = "") {
     b.innerHTML =
       `<span class="mid"><span class="mname">${esc(m.name)}</span>` +
       `<span class="msub">${esc(m.id)}</span></span>` +
+      // A model on a server of your own costs nothing to ask: no price to show.
+      (m.in === null && m.out === null && $("#provider").value === "custom" ? "" :
       `<span class="mprice${free ? " free" : ""}${m.approx ? " approx" : ""}">` +
       `${money(m.in)} in &middot; ${money(m.out)} out` +
-      `<span class="fill">${fillCost(m)}</span></span>`;
+      `<span class="fill">${fillCost(m)}</span></span>`);
     b.onclick = () => { setModel(m.id, m); $("#modelDialog").close(); renderModels(q); };
     list.appendChild(b);
   });
@@ -6635,6 +8292,8 @@ function renderModels(filter = "") {
 
 async function loadModels() {
   $("#modelHint").textContent = "Fetching the model list…";
+  // The address as typed, not as last saved: a model list from the server you meant, the first time you ask.
+  if ($("#provider").value === "custom") await saveSettings();
   const r = await api("/models?provider=" + encodeURIComponent($("#provider").value));
   if (r.error) {
     allModels = [];
@@ -6644,6 +8303,11 @@ async function loadModels() {
   }
   allModels = r.models;
   const priced = allModels.filter((m) => m.in !== null).length;
+  // A server of your own has no prices to sort by: say what it has.
+  if ($("#provider").value === "custom" && !priced) {
+    $("#modelHint").textContent = `${allModels.length} model${allModels.length === 1 ? "" : "s"} on this server.`;
+    return renderModels($("#modelSearch").value);
+  }
   $("#modelHint").innerHTML =
     `${allModels.length} models, cheapest first. Prices are US dollars per million tokens` +
     (priced < allModels.length ? `; ${allModels.length - priced} have no published price.` : ".") +
@@ -6819,8 +8483,9 @@ $("#personaFiles").onchange = async (e) => {
   files.forEach((f) => fd.append("files", f));
   const r = await fetch("/api/import/persona-files", { method: "POST", body: fd })
     .then((x) => x.json()).catch(() => ({ error: "Import failed." }));
-  $("#personaFilesHint").textContent = r.imported
-    ? `Brought in ${r.imported.length}: ${r.imported.join(", ")}.` : r.error;
+  const said = r.imported ? `Brought in ${r.imported.length}: ${r.imported.join(", ")}.` : r.error;
+  const hint = $("#personaFilesHint") ?? $("#personaImportHint");
+  if (hint) hint.textContent = said ?? ""; else if (said) toast(said);
   refreshPersonas();
 };
 
@@ -6851,6 +8516,8 @@ function applyTheme() {
     r.setProperty("--lumiverse-border-hover", `rgba(${R},${G},${B},0.34)`);
     r.setProperty("--lumiverse-primary-muted", `rgba(${R},${G},${B},0.55)`);
   }
+  // The plates are the theme's colour at the chosen solidity; a new colour needs them redone.
+  if ($("#plate_opacity")) paintPlates();
 }
 
 const hexRgb = (h) => ({
@@ -6884,7 +8551,7 @@ function buildSwatches() {
 
 const LORE_SETTINGS = ["lore_scan_depth", "lore_budget", "auto_lore_every", "auto_lore_scope",
                        "summary_at", "summary_size"];
-const LOOK = ["overlay_opacity", "glow_opacity", "font_scale", "avatar_size", "radius", "banner_width", "measure", "fade_start", "plate_blur", "plate_opacity", "tuck"];
+const LOOK = ["overlay_opacity", "glow_opacity", "font_scale", "avatar_size", "radius", "banner_width", "measure", "fade_start", "plate_blur", "plate_opacity"];
 const TOGGLES = ["bleed", "show_stats", "show_cutoff", "sound", "page_faces"];
 /**
  * Behaviour switches. Saved with the look because they ride the same debounce,
@@ -6951,10 +8618,25 @@ $("#carryNo").onclick = () => {
   $("#carryBar").hidden = true;
 };
 
-$("#carryGo").onclick = async () => {
+$("#carryGo").onclick = () => carryOn($("#carryGo"));
+$("#filesCarry").onclick = async () => {
+  if (!(await confirmCarry())) return;
+  await carryOn($("#filesCarry"));
+  if ($("#filesDialog").open) $("#filesDialog").close();
+};
+
+/** Asked first from the permanent buttons: it writes a recap with the model, and moves you to a new chat. */
+const confirmCarry = () => askDialog({ title: "Carry on in a new chat?",
+  text: "This chat is summed up — one call to your model — and the recap goes in its memory book. A new chat starts from it, with the story's calendar and world; this one stays as it is.",
+  confirmLabel: "Carry on" });
+
+/**
+ * Sum up the open chat and carry on in a new one. From the offer that appears when a chat grows long, and from
+ * the buttons that are always there — the chat menu and Manage chat files — so it can be done whenever.
+ */
+async function carryOn(go) {
   if (!S.chatId) return;
   const from = S.chatId;
-  const go = $("#carryGo");
   go.disabled = true;
   const was = go.textContent;
   go.textContent = "Writing the recap…";
@@ -6975,7 +8657,7 @@ $("#carryGo").onclick = async () => {
   await refreshLore();
   await openChat(r.id);
   toast("Carried on. The recap is in this chat's memory book.");
-};
+}
 
 function applyLook() {
   const r = document.documentElement.style;
@@ -6989,8 +8671,11 @@ function applyLook() {
   r.setProperty("--measure", $("#measure").value + "rem");
   r.setProperty("--fade-start", $("#fade_start").value + "%");
   r.setProperty("--plate-blur", $("#plate_blur").value + "px");
+  // No blur means no glass layer at all, not a glass layer blurring by zero:
+  // the layer is what some GPUs misplace, and this is the way to be rid of it.
+  document.body.classList.toggle("noglass", Number($("#plate_blur").value) === 0);
   r.setProperty("--plate-opacity", $("#plate_opacity").value);
-  r.setProperty("--tuck", $("#tuck").value);
+  paintPlates();
   const rad = $("#radius").value;
   r.setProperty("--lumiverse-radius", rad + "px");
   r.setProperty("--lumiverse-radius-sm", Math.round(rad * 0.6) + "px");
@@ -7004,7 +8689,6 @@ function applyLook() {
   $("#v_fade").textContent = $("#fade_start").value + "%";
   $("#v_blur").textContent = $("#plate_blur").value + "px";
   $("#v_solid").textContent = Math.round($("#plate_opacity").value * 100) + "%";
-  $("#v_tuck").textContent = Math.round($("#tuck").value * 100) + "%";
 
   /*
    * Say when the system is overruling two of these.
@@ -7030,6 +8714,40 @@ function applyLook() {
 matchMedia("(prefers-reduced-transparency: reduce)").addEventListener?.(
   "change", () => { try { applyLook(); } catch {} },
 );
+
+/**
+ * The plates' colour at the chosen solidity, as plain rgba().
+ *
+ * The stylesheet used to work it out with color-mix() and a calc() inside it,
+ * and some Android WebViews read that as invalid and drop the whole
+ * declaration, so the solidity slider moved and nothing changed. The theme's
+ * colour is resolved here instead, through a probe element so any way a theme
+ * writes it (hex, rgb, color-mix) comes back as numbers.
+ */
+function plateBackground(alpha, colour = "--lumiverse-bg-elevated") {
+  const probe = document.createElement("i");
+  probe.style.cssText = `position:absolute;visibility:hidden;color:var(${colour})`;
+  document.body.append(probe);
+  const c = getComputedStyle(probe).color;
+  probe.remove();
+  let rgb = c.match(/rgba?\(\s*([\d.]+)[ ,]+([\d.]+)[ ,]+([\d.]+)/)?.slice(1, 4).map(Number);
+  if (!rgb) {
+    const f = c.match(/color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)/);
+    rgb = f ? f.slice(1, 4).map((v) => Math.round(Number(v) * 255)) : [32, 24, 18];
+  }
+  // A floor of 15% keeps text off a bare bright wallpaper; the slider has the rest.
+  const chosen = Math.min(1, Math.max(0, Number.isFinite(alpha) ? alpha : 0.78));
+  const a = Math.round((0.15 + 0.85 * chosen) * 1000) / 1000;
+  return `rgba(${rgb.map((v) => Math.round(v)).join(", ")}, ${a})`;
+}
+
+/** Both kinds of plate, the character's and your own (a shade cooler), from the slider. */
+function paintPlates() {
+  const r = document.documentElement.style;
+  const op = Number($("#plate_opacity")?.value);
+  r.setProperty("--plate-bg", plateBackground(op));
+  r.setProperty("--plate-bg-mine", plateBackground(op, "--lumiverse-bg"));
+}
 
 let lookTimer;
 function saveLook() {
@@ -7124,7 +8842,6 @@ function applyToggles() {
   document.body.classList.toggle("pagefaces", !!$("#page_faces")?.checked);
   const page = document.body.dataset.msgstyle === "page";
   $("#fadeRow").hidden = page || !$("#bleed").checked;
-  $("#tuckRow").hidden = page || !$("#bleed").checked || document.body.dataset.msgstyle !== "banner";
   document.body.classList.toggle("nostats", !$("#show_stats").checked);
   /*
    * In tabletop mode dice are always on, so a switch offering to turn them on
@@ -7206,8 +8923,9 @@ function setMsgStyle(style) {
   document.body.dataset.msgstyle = style;
   document.querySelectorAll("[data-style]").forEach((b) =>
     b.classList.toggle("on", b.dataset.style === style));
-  $("#avatarRow").hidden = style !== "portrait";
-  $("#bannerRow").hidden = style !== "banner";
+  // Hearthside and Banner both size their portrait from the one slider.
+  $("#avatarRow").hidden = true;
+  $("#bannerRow").hidden = style === "page";
   // Only offered where it does anything; the other two styles always show faces.
   if ($("#pagefaceRow")) $("#pagefaceRow").hidden = style !== "page";
   $("#fadeRow").hidden = style === "page" || !$("#bleed").checked;
@@ -7381,8 +9099,7 @@ $("#themeCopy").onclick = async () => {
     Object.entries(themeVars).map(([k, v]) => `  ${k}: ${v};`).join("\n") +
     `\n  --overlay-opacity: ${$("#overlay_opacity").value};` +
     `\n  --glow-opacity: ${$("#glow_opacity").value};\n}`;
-  await navigator.clipboard.writeText(css).catch(() => {});
-  $("#themeHint").textContent = "Theme copied to the clipboard.";
+  $("#themeHint").textContent = (await copyText(css)) ? "Theme copied to the clipboard." : "Could not copy it here — nothing was copied.";
   setTimeout(() => ($("#themeHint").textContent = ""), 3000);
 };
 
@@ -7420,21 +9137,29 @@ $("#tabletop_difficulty")?.addEventListener("change", showDifficultyHint);
  * clipboard as well — an export you cannot save is still an export you can
  * paste somewhere.
  */
-function download(name, text) {
-  try {
-    const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
-    const a = document.createElement("a");
-    a.href = url; a.download = name;
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
-  } catch {}
-  navigator.clipboard?.writeText(text).then(
-    () => toast("Saved, and copied to the clipboard."),
-    () => {},
-  );
+/**
+ * A file the page made, saved. Handed to the server, then fetched from it by an ordinary address — the way every
+ * other export is — rather than through a blob: link: on the phone a download is handed to the app, which fetches
+ * it over HTTP and cannot fetch a blob:, so a story, a calendar, the classes and the face template each said it
+ * would not save. `data` is text, or a Blob for something that is not (a picture).
+ */
+async function saveFile(name, data, type = "application/json") {
+  let body;
+  if (data instanceof Blob) {
+    const bytes = new Uint8Array(await data.arrayBuffer());
+    let bin = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    body = { name, type: data.type || type, base64: btoa(bin) };
+  } else {
+    body = { name, type, text: String(data ?? "") };
+  }
+  const r = await api("/download", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  if (!r?.url) { toast(r?.error || "That could not be saved."); return false; }
+  window.location.href = r.url;
+  return true;
 }
+window.saveFile = saveFile;
+const download = (name, text) => saveFile(name, text);
 
 // ---- classes and races ---------------------------------------------------
 
@@ -7723,8 +9448,8 @@ async function paintSelfLinks() {
     copy.innerHTML = `<svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/>` +
       `<path d="M15 6.5V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h1.5"/></svg>`;
     copy.onclick = async () => {
-      try { await navigator.clipboard.writeText(link.url); toast("Copied."); }
-      catch { field.select(); }
+      if (await copyText(link.url)) toast("Copied.");
+      else field.select();
     };
     row.append(field, copy);
     box.append(row);
@@ -7739,6 +9464,8 @@ function renderTogether() {
   const on = !!TG.share;
   shut.hidden = on;
   live.hidden = !on;
+  // A table closed, or none: the composer is free again.
+  if (!on) hostTurnGate();
 
   /*
    * Pick the chat here rather than requiring you to be sitting in it.
@@ -7774,12 +9501,13 @@ function renderTogether() {
   /*
    * The rotation, from the host's side.
    *
-   * The host is not in it — see `seatOrder` on the server. Somebody has to be
-   * able to answer the person whose turn it is, and a narrator waiting their
-   * go is a table that has stopped.
+   * The host is in it — first seat, under their persona's name — since the
+   * narrator is the model and the host is a player like anybody else. They
+   * keep the override: any seat can be handed the turn from here, their own
+   * included.
    */
   const turn = TG.share.turn ?? { on: false, player: null };
-  const seats = people.filter((p) => !p.host);
+  const seats = people;
   const box = $("#tgTurns");
   if (box) box.checked = !!turn.on;
   const state = $("#tgTurnState");
@@ -7787,11 +9515,13 @@ function renderTogether() {
     const who = seats.find((p) => p.id === turn.player);
     state.textContent = !turn.on
       ? "Off. Anyone can speak whenever they like."
-      : !seats.length
-        ? "On, but nobody has sat down yet. It starts with whoever arrives first."
-        : `On. It is ${who ? who.name : "nobody"}'s turn. Yours is not in the rotation — `
-          + "you are running the game, so you can always speak.";
+      : seats.length < 2
+        ? "On, but nobody else has sat down yet. It goes round once somebody does."
+        : turn.player === "host"
+          ? "On. It is your turn."
+          : `On. It is ${who ? who.name : "nobody"}'s turn. You can still hand it to anyone, yourself included.`;
   }
+  hostTurnGate();
 
   list.innerHTML = "";
   for (const p of people) {
@@ -7804,16 +9534,18 @@ function renderTogether() {
 
     // Handing the turn to somebody in particular, for when the order and the
     // room have come apart — which they do, constantly, at a real table.
-    if (turn.on && !p.host && !theirs) {
+    if (turn.on && !theirs) {
       const hand = document.createElement("button");
       hand.className = "ico";
-      hand.title = `Hand the turn to ${p.name}`;
-      hand.setAttribute("aria-label", `Hand the turn to ${p.name}`);
+      hand.title = p.id === "host" ? "Take the turn yourself" : `Hand the turn to ${p.name}`;
+      hand.setAttribute("aria-label", hand.title);
       hand.innerHTML = `<svg viewBox="0 0 24 24"><path d="M5 12h13M13 7l5 5-5 5"/></svg>`;
       hand.onclick = () => setTurns({ player: p.id });
       row.append(hand);
     }
 
+    // The host's own seat is this machine; there is nobody to show the door.
+    if (p.id === "host") { list.append(row); continue; }
     const kick = document.createElement("button");
     kick.className = "ico danger";
     kick.title = "Show them the door";
@@ -7836,6 +9568,34 @@ function renderTogether() {
  * asked for, so a hand-off to somebody who has just left corrects itself here
  * instead of leaving the panel telling a story the table is not in.
  */
+/**
+ * The host's composer, when it is not their go — the same closed door a
+ * guest's has. Only the typing is held: sending an empty turn still lets the
+ * narrator carry on, which is not taking a turn. The server holds the line
+ * too; see POST /chats/:id/generate.
+ */
+function hostTurnGate() {
+  if (GUEST.on) return;
+  const input = $("#input");
+  if (!input) return;
+  const turn = TG.share?.turn ?? { on: false, player: null };
+  const here = !!TG.share && TG.share.chat_id === S.chatId;
+  const waiting = here && turn.on && !!turn.player && turn.player !== "host";
+  const form = $("#composer");
+  form?.classList.toggle("myturn", here && turn.on && turn.player === "host");
+  form?.classList.toggle("waiting", waiting);
+  if (waiting) {
+    if (input.dataset.freePlaceholder === undefined) input.dataset.freePlaceholder = input.placeholder;
+    const who = (TG.share.players ?? []).find((p) => p.id === turn.player);
+    input.disabled = true;
+    input.placeholder = `Waiting on ${who ? who.name : "somebody else"}… Send empty to let the story go on.`;
+  } else if (input.dataset.freePlaceholder !== undefined) {
+    input.disabled = false;
+    input.placeholder = input.dataset.freePlaceholder;
+    delete input.dataset.freePlaceholder;
+  }
+}
+
 async function setTurns(patch) {
   if (!TG.share) return;
   const r = await api(`/shares/${TG.share.id}/turns`, {
@@ -7909,6 +9669,15 @@ function renderDoor() {
   const btn = $("#tgDoor"), note = $("#tgDoorState");
   if (!btn || !note) return;
   const d = TG.door;
+  // On the phone: no tunnel to offer, so say what does work instead.
+  btn.hidden = d?.possible === false;
+  if (d?.possible === false) {
+    note.textContent = "A phone cannot open a door to the internet itself. Turn on "
+      + "“Answer the network directly” below: anyone on the same Wi-Fi can then join. "
+      + "For anyone further away, put the same VPN on both devices — Tailscale is free — "
+      + "and use this phone's VPN address.";
+    return;
+  }
   btn.textContent = d?.running ? "Close the door" : "Open the door";
   note.textContent = d?.running
     ? `Open at ${d.url}. Anyone with the link can sit down, so treat it like a door key.`
@@ -8021,7 +9790,14 @@ function tgListen() {
  */
 async function tgAnswer(evt) {
   if (S.chatId !== TG.share?.chat_id) { await refreshChats(); return; }
-  await openChat(S.chatId).catch(() => {});
+  /*
+   * The guest's words, drawn in where the thread already stands. This reopened
+   * the chat on every guest turn, which closed whatever panel the host had up,
+   * redrew every message, and jumped the view — a table with three people
+   * talking looked like it was glitching, because in a way it was.
+   */
+  await rethread().catch(() => {});
+  stick();
 
   /*
    * Two people typing at once must not become two narrators talking over each
@@ -8076,7 +9852,7 @@ $("#tgClose").onclick = async () => {
 $("#tgCopy").onclick = async () => {
   if (!TG.share) return;
   try {
-    await navigator.clipboard.writeText(tgLinkFor(TG.share));
+    if (!(await copyText(tgLinkFor(TG.share)))) throw new Error("not copied");
     $("#tgCopy").classList.add("done");
     setTimeout(() => $("#tgCopy").classList.remove("done"), 1400);
   } catch {
@@ -8103,9 +9879,20 @@ const FIELDS = [
 
 let providerMeta = {};
 let keys = {};
+/**
+ * The model last used with each provider. One shared "model" meant switching
+ * from NanoGPT to Google AI Studio carried NanoGPT's model name across, which
+ * Google has never heard of; now each provider comes back with its own.
+ */
+let modelFor = {};
+/** Set by the phone's server when it had to rebuild a damaged database. */
+let recoveryNotice = "";
 
 async function loadSettings() {
   const s = await api("/settings");
+  taleBlind = s.apocrypha_blind === "1";
+  recoveryNotice = s.recovery_notice || "";
+  showTrackers = s.show_trackers === "1";
   providerMeta = s.providers;
   const sel = $("#provider");
   sel.innerHTML = "";
@@ -8127,6 +9914,9 @@ async function loadSettings() {
   showSamplingSource();
   paintSampling();
   for (const id of Object.keys(providerMeta)) keys[id] = s["key_" + id] ?? "";
+  for (const id of Object.keys(providerMeta)) modelFor[id] = s["model_" + id] ?? "";
+  // A library from before this remembers one model, the current provider's.
+  if (s.model && !modelFor[s.provider]) modelFor[s.provider] = s.model;
   S.personaName = s.persona_name || "You";
   setModelLabel(s.model);
 
@@ -8267,8 +10057,10 @@ function showProvider() {
   $("#keyHint").innerHTML = custom
     // A local server almost never has a key, and saying so saves somebody
     // inventing one to get past a field they think is required.
-    ? `Leave the key empty for anything running on this machine. ` +
-      `The address should end where the paths begin &mdash; usually <code>/v1</code>.`
+    ? `Leave the key empty for anything running on this device or your home network. ` +
+      `The address should end where the paths begin &mdash; usually <code>/v1</code>. ` +
+      (S.onPhone ? `On this phone, <code>localhost</code> is the phone itself: right for a model served here (Termux's llama-server is ` +
+        `<code>http://127.0.0.1:8080/v1</code>); for one on your computer, use its address, like <code>http://192.168.1.20:1234/v1</code>.` : "")
     : `Keys are stored separately per provider. Get one at ` +
       `<a href="${meta.keyUrl}" target="_blank" rel="noopener">${meta.keyUrl.replace(/^https:\/\//, "")}</a>`;
 }
@@ -8277,6 +10069,9 @@ $("#provider").onchange = () => {
   $("#testHint").textContent = "";
   allModels = [];              // each provider has its own catalogue
   $("#modelHint").textContent = "";
+  // The model this provider was last used with — never the one from the provider before it.
+  setModelLabel(modelFor[$("#provider").value] || "");
+  saveSettings();
 };
 $("#api_key").oninput = () => { keys[$("#provider").value] = $("#api_key").value; };
 // A different address is a different catalogue, the same as a different provider.
@@ -8305,6 +10100,7 @@ function collect() {
   const patch = {};
   FIELDS.forEach((f) => { const v = fieldValue(f); if (v !== undefined) patch[f] = v; });
   for (const [id, v] of Object.entries(keys)) patch["key_" + id] = v;
+  for (const [id, v] of Object.entries(modelFor)) patch["model_" + id] = v;
   patch.model = currentModel;
   return patch;
 }
@@ -8519,6 +10315,8 @@ function guestTurn() {
 const GUEST_PLACEHOLDER = $("#input")?.placeholder || "Say something";
 
 function guestPaint() {
+  // Story World, in a line, from the table's own state. Defined in storyworld.js.
+  if (typeof paintGuestWorldLine === "function") paintGuestWorldLine();
   const thread = $("#thread");
   thread.innerHTML = "";
   for (const m of GUEST.state.messages ?? []) thread.append(messageEl(m));
@@ -8656,6 +10454,11 @@ function guestListen() {
       return;
     }
     if (evt.event === "closed") { guestClosed(); return; }
+    if (evt.event === "world") {
+      GUEST.state.world = evt.world;
+      if (typeof paintGuestWorldLine === "function") paintGuestWorldLine(evt.world);
+      return;
+    }
     if (evt.event === "said") {
       GUEST.state.messages.push(evt.message);
       $("#thread").append(messageEl(evt.message));
@@ -8663,6 +10466,9 @@ function guestListen() {
       return;
     }
     if (evt.event === "rolled") { if (evt.thrown) showDie(evt.thrown); return; }
+    // The host moved the table to another branch: everything on screen is
+    // the old one's, so all of it is fetched again.
+    if (evt.event === "moved") { guestSync(); return; }
 
     if (evt.event !== "frame") return;
     // A generation frame: delta, then done.
@@ -8745,7 +10551,7 @@ $("#tablePassCopy").onclick = async () => {
   const v = $("#tablePass")?.value;
   if (!v) return;
   try {
-    await navigator.clipboard.writeText(v);
+    if (!(await copyText(v))) throw new Error("not copied");
     $("#tablePassCopy").classList.add("done");
     setTimeout(() => $("#tablePassCopy").classList.remove("done"), 1400);
   } catch { $("#tablePass").select(); }
@@ -8998,6 +10804,28 @@ async function boot() {
     catch (err) { console.error(`Hearth: ${label} failed to load`, err); }
   }
   openTheHearth();
+  tellOfRecovery();
+}
+
+/**
+ * Says, once, that the library was rebuilt from a damaged file.
+ *
+ * Only the phone's server ever sets this. Losing the newest few messages
+ * without a word would look like the app quietly eating them; being told
+ * lets someone go and check, and know where the original went.
+ */
+async function tellOfRecovery() {
+  if (!recoveryNotice) return;
+  const text = recoveryNotice;
+  recoveryNotice = "";
+  await askDialog({ title: "Your library was repaired", text, confirmLabel: "OK" });
+  try {
+    await api("/settings", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ recovery_notice: "" }),
+    });
+  } catch {}
 }
 
 /**
@@ -9024,13 +10852,14 @@ function openTheHearth() {
    * So there is nothing left to wait for: it is already at full height, and
    * only has to draw back.
    */
-  const RISE = el.classList.contains("lit") ? 260 : 2600;
+  const lit = location.hash === "#lit";
+  const RISE = lit ? 260 : (window.HearthFire?.RISE_MS ?? 2600);
   const wait = Math.max(0, RISE - performance.now());
-  setTimeout(() => {
-    el.classList.add("parting");
-    // Gone rather than hidden: it sits over the whole app, and a decoration
-    // has no business staying in the tree once it is done.
-    setTimeout(() => el.remove(), 1000);
+  setTimeout(async () => {
+    // The ball of fire spirals in and bursts, and the blast clears the hearth away to show the app. Gone rather
+    // than hidden afterwards: it sits over the whole app, and a decoration has no business staying in the tree.
+    if (window.HearthFire) await window.HearthFire.part();
+    el.remove();
   }, wait);
 }
 
@@ -9086,14 +10915,42 @@ function guestNoSeat() {
   if (!thread) return;
   thread.hidden = false;
   thread.innerHTML = "";
+  /*
+   * Whoever this is, they reached a Hearth whose owner opened its door — for
+   * their own computer (desk mode) or for a table. The owner's case first:
+   * the phone is showing a code for exactly this, and the right one makes
+   * this browser theirs for good. A guest whose seat has gone is the second
+   * case, and gets the same plain sentence it always did, below.
+   */
+  const mine = document.createElement("div");
+  mine.className = "empty pairbox";
+  mine.innerHTML = `<h3>Is this your Hearth?</h3>` +
+    `<p>Enter the code your phone is showing, under Connection → ` +
+    `<em>Use this library from your computer</em>.</p>` +
+    `<form id="pairForm"><input id="pairCode" inputmode="numeric" autocomplete="one-time-code" ` +
+    `maxlength="7" placeholder="123 456" aria-label="Code from your phone">` +
+    `<button class="solid" type="submit">Open my library</button></form>` +
+    `<p class="hint" id="pairHint"></p>`;
+  thread.append(mine);
+
   const note = document.createElement("div");
-  note.className = "empty";
-  note.innerHTML = `<h3>Your seat is not here any more.</h3>` +
-    `<p>This is somebody else's table, and the browser has forgotten which chair ` +
-    `was yours — which happens on its own if the tab was private, or if it has ` +
-    `been a while. Nothing has been lost at their end.</p>` +
-    `<p>Ask whoever invited you for the link again, and open it once more.</p>`;
+  note.className = "empty seatnote";
+  note.innerHTML = `<h3>Here for a seat at someone's table?</h3>` +
+    `<p>The browser has forgotten which chair was yours — which happens on its own ` +
+    `if the tab was private, or if it has been a while. Nothing has been lost at ` +
+    `their end. Ask whoever invited you for the link again, and open it once more.</p>`;
   thread.append(note);
+
+  $("#pairCode").focus();
+  $("#pairForm").onsubmit = async (e) => {
+    e.preventDefault();
+    const r = await fetch("/pair", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ code: $("#pairCode").value }),
+    }).then((x) => x.json()).catch(() => ({ error: "Could not reach the phone." }));
+    if (r.ok) { location.replace("/"); return; }
+    $("#pairHint").textContent = r.error ?? "That did not work.";
+  };
 }
 
 /* ---- everything, from one box -----------------------------------------------
@@ -9539,6 +11396,7 @@ const ambience = (() => {
  * right not to; opening a chat is not consent to be made to hear rain.
  */
 function applyChatRoom() {
+  window.hearthMusic?.follow(chatMeta);
   const r = document.documentElement.style;
   const accent = chatMeta?.accent || "";
   if (accent) {
@@ -9560,7 +11418,7 @@ function applyChatRoom() {
   if (!want) { ambience.stop(); return; }
   // Already awake means a press happened at some point in this session, so
   // carrying the sound from chat to chat is a continuation rather than a
-  // surprise. Otherwise it waits for the Scene dialog.
+  // surprise. Otherwise it waits for Chat settings.
   if (ambience.awake) ambience.play(want);
 }
 
@@ -9595,7 +11453,7 @@ function wirePanelChrome() {
         if (el.classList.contains("grow")) continue;
         // Anything that only means something once you have picked something
         // belongs with the picking, not in a menu you opened beforehand.
-        if (/(Count|Delete|Group)$/.test(el.id)) { sel.append(el); continue; }
+        if (/(Count|Delete|Group|Batch)$/.test(el.id)) { sel.append(el); continue; }
         if (el.tagName !== "BUTTON" && el.tagName !== "LABEL") { menu.append(el); continue; }
         el.classList.add("morerow");
         const label = document.createElement("span");
@@ -9674,3 +11532,765 @@ addEventListener("keydown", (e) => {
 });
 
 wirePanelChrome();
+
+/* ---- apocrypha ---------------------------------------------------------------
+   The second shelf in the bookcase. The Archives are the lorebooks — what is
+   so. The Apocrypha are stories not yet told: a premise, then chapters and
+   scenes, for a chat to follow one scene at a time. See src/apocrypha.ts for
+   why the model only ever sees the scene it is in.
+
+   A book with no scenes is an omen: an idea, standing slimmer on the shelf
+   until it is given a chapter. */
+
+let apocrypha = [];
+let pulledApoc = null;
+let editingApoc = null;
+/** Which book the open chat follows, so its spine can wear the ribbon. */
+let followedApoc = null;
+let shelfWing = "archives";
+try { if (localStorage.getItem("hearth.shelfWing") === "apocrypha") shelfWing = "apocrypha"; } catch {}
+
+const JSON_HEADERS = { "content-type": "application/json" };
+const sceneCount = (a) => a.chapters.reduce((n, c) => n + c.scenes.length, 0);
+// Not crypto.randomUUID: that only exists in a secure context, and a guest
+// reaching a hosted table over plain http is not one. The server gives every
+// chapter and scene a proper id on save anyway.
+const draftId = () => "n" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+
+function showWing(w) {
+  shelfWing = w;
+  try { localStorage.setItem("hearth.shelfWing", w); } catch {}
+  for (const b of document.querySelectorAll(".shelfwings [data-wing]")) {
+    const on = b.dataset.wing === w;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-selected", String(on));
+  }
+  $("#archivesWing").hidden = w !== "archives";
+  $("#apocWing").hidden = w !== "apocrypha";
+  if (w === "apocrypha") refreshApocrypha();
+}
+document.querySelector(".shelfwings").onclick = (e) => {
+  const b = e.target.closest("[data-wing]");
+  if (b) showWing(b.dataset.wing);
+};
+
+async function refreshApocrypha() {
+  const r = await api("/apocrypha");
+  if (!Array.isArray(r)) return;
+  apocrypha = r;
+  const t = S.chatId ? await api(`/chats/${S.chatId}/apocrypha`) : null;
+  followedApoc = t?.book?.id ?? null;
+  renderApocShelf();
+}
+
+function apocSpine(a) {
+  const seed = spineSeed(a.name);
+  const n = sceneCount(a);
+  const omen = n === 0;
+  const w = omen ? 18 + (seed % 3) * 3 : 30 + (seed % 5) * 5;
+  const h = (omen ? 110 : 132) + ((seed >> 3) % 6) * 9;
+  const leather = LEATHERS[(seed >> 7) % LEATHERS.length];
+  const what = omen ? "an omen — no scenes yet" : `${n} scene${n === 1 ? "" : "s"}`;
+  return `<div role="button" tabindex="0" class="spine${omen ? " omen" : ""}${a.id === followedApoc ? " inplay" : ""}"
+      data-apoc="${a.id}" style="--w:${w}px;--h:${h}px;--leather:${leather}" title="${esc(a.name)} — ${what}">
+      <span class="band"></span>
+      <span class="spinetitle">${esc(a.name)}</span>
+      <span class="band"></span>
+      ${omen ? "" : `<span class="spinecount">${n}</span>`}
+    </div>`;
+}
+
+function renderApocShelf() {
+  const shelf = $("#apocShelf");
+  if (!shelf) return;
+  shelf.innerHTML = apocrypha.length
+    ? apocrypha.map(apocSpine).join("")
+    : `<p class="hint">No stories on this shelf yet.</p>`;
+  for (const s of shelf.querySelectorAll("[data-apoc]")) {
+    s.classList.toggle("pulled", s.dataset.apoc === pulledApoc);
+    s.onkeydown = (e) => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); s.click(); }
+    };
+    s.onclick = () => {
+      pulledApoc = pulledApoc === s.dataset.apoc ? null : s.dataset.apoc;
+      renderApocShelf();
+    };
+  }
+  renderPulledApoc();
+}
+
+function renderPulledApoc() {
+  const box = $("#apocDetail");
+  const a = apocrypha.find((x) => x.id === pulledApoc);
+  if (!a) { box.hidden = true; return; }
+  const n = sceneCount(a);
+  const chapters = a.chapters.length;
+  box.hidden = false;
+  box.innerHTML =
+    `<div class="pulledhead">` +
+    `<span class="pulledname">${esc(a.name)}</span>` +
+    `<span class="pulledcount">${n
+      ? `${chapters} chapter${chapters === 1 ? "" : "s"} · ${n} scene${n === 1 ? "" : "s"}`
+      : "An omen"}</span>` +
+    `</div>` +
+    (a.premise ? `<p class="hint">${esc(a.premise)}</p>` : "") +
+    `<div class="pulledacts">` +
+    `<button class="ghost" data-edit>Open and edit</button>` +
+    (S.chatId && n
+      ? `<button class="ghost" data-follow>${a.id === followedApoc ? "Followed in this chat" : "Follow in this chat"}</button>`
+      : "") +
+    `<button class="ghost" data-export>Export</button>` +
+    `<button class="ghost" data-export-md>Export as an outline</button>` +
+    `<button class="ghost danger" data-del>Delete</button>` +
+    `</div>`;
+  box.onclick = async (e) => {
+    if (e.target.closest("[data-edit]")) return openApoc(a);
+    if (e.target.closest("[data-export]")) return exportApoc(a, "json");
+    if (e.target.closest("[data-export-md]")) return exportApoc(a, "md");
+    if (e.target.closest("[data-follow]")) {
+      if (a.id === followedApoc) return;
+      const r = await api(`/chats/${S.chatId}/apocrypha`, {
+        method: "PUT", headers: JSON_HEADERS, body: JSON.stringify({ book: a.id }),
+      });
+      if (r.error) return toast(r.error);
+      followedApoc = a.id;
+      renderApocShelf();
+      refreshTaleNav();
+      return toast(`This chat now follows ${a.name}.`);
+    }
+    if (e.target.closest("[data-del]")) {
+      if (!(await ask(`Delete “${a.name}”?`))) return;
+      await api(`/apocrypha/${a.id}`, { method: "DELETE" });
+      pulledApoc = null;
+      await refreshApocrypha();
+      refreshTaleNav();
+      toast("Story deleted.");
+    }
+  };
+}
+
+/* The editor: a premise, then chapters, each a run of scenes. Every field is
+   optional — a scene can be no more than a title — and every placeholder says
+   what the model will make of it, because "beats" written as a script get
+   played as a script. */
+
+const SCENE_FIELDS = [
+  ["title", "Scene", "input", "A Lion Cornered"],
+  ["setting", "Where and when", "input", "The Red Keep, that evening"],
+  ["cast", "Who is meant to be there", "input", "Jaime, Cersei"],
+  ["purpose", "What the scene is for", "textarea", "What changes because of it"],
+  ["beats", "Things that could happen", "textarea", "Possibilities, not a script — the player can always go elsewhere"],
+  ["ending", "Roughly where it ends", "textarea", "Where it tends to stop, not a goal to drive toward"],
+];
+const blankScene = () => ({ id: draftId(), title: "", setting: "", cast: "", purpose: "", beats: "", ending: "" });
+
+function openApoc(a) {
+  editingApoc = JSON.parse(JSON.stringify(a));
+  $("#ap_name").value = a.name;
+  $("#ap_premise").value = a.premise;
+  $("#ap_steering").value = a.steering || "gentle";
+  paintSteeringHint();
+  renderApocChapters();
+  $("#apocDialog").showModal();
+}
+
+function renderApocChapters() {
+  $("#ap_omen").hidden = sceneCount(editingApoc) > 0;
+  $("#ap_chapters").innerHTML = editingApoc.chapters.map((ch, ci) =>
+    `<section class="apocchapter">` +
+    `<div class="apocchead">` +
+    randField(`<input data-ci="${ci}" data-f="title" value="${esc(ch.title)}" placeholder="Chapter ${ci + 1}" aria-label="Chapter title">`, "chapter.title", ci, "", "grow") +
+    `<button class="ico" data-rmchapter="${ci}" title="Remove chapter" aria-label="Remove chapter">${ICON.del}</button>` +
+    `</div>` +
+    randField(`<textarea rows="2" data-ci="${ci}" data-f="summary" placeholder="What this chapter is about (optional)">${esc(ch.summary)}</textarea>`, "chapter.summary", ci) +
+    ch.scenes.map((sc, si) =>
+      `<details class="entry apocscene"${sc.title ? "" : " open"}>` +
+      `<summary><span class="etitle">${esc(sc.title || "Untitled scene")}</span>` +
+      `<span class="ekeys">${esc(sc.setting)}</span>` +
+      `<button class="ico" data-rmscene="${ci}:${si}" title="Remove scene" aria-label="Remove scene">${ICON.del}</button></summary>` +
+      `<div class="ebody">` +
+      SCENE_FIELDS.map(([f, label, kind, hint]) => `<label>${label}${randField(kind === "input"
+        ? `<input data-ci="${ci}" data-si="${si}" data-f="${f}" value="${esc(sc[f])}" placeholder="${esc(hint)}">`
+        : `<textarea rows="3" data-ci="${ci}" data-si="${si}" data-f="${f}" placeholder="${esc(hint)}">${esc(sc[f])}</textarea>`,
+        `scene.${f}`, ci, si)}</label>`,
+      ).join("") +
+      `</div></details>`,
+    ).join("") +
+    `<button class="linkish" data-addscene="${ci}">Add a scene</button>` +
+    `</section>`,
+  ).join("");
+}
+
+$("#ap_chapters").addEventListener("input", (e) => {
+  const el = e.target;
+  if (el.dataset.ci === undefined) return;
+  const ch = editingApoc.chapters[+el.dataset.ci];
+  (el.dataset.si === undefined ? ch : ch.scenes[+el.dataset.si])[el.dataset.f] = el.value;
+  // The folded heading names the scene; keep it in step with what is typed.
+  if (el.dataset.si !== undefined && (el.dataset.f === "title" || el.dataset.f === "setting")) {
+    const head = el.closest("details")?.querySelector(el.dataset.f === "title" ? ".etitle" : ".ekeys");
+    if (head) head.textContent = el.value || (el.dataset.f === "title" ? "Untitled scene" : "");
+  }
+});
+
+$("#ap_chapters").addEventListener("click", async (e) => {
+  const add = e.target.closest("[data-addscene]");
+  const rmScene = e.target.closest("[data-rmscene]");
+  const rmChapter = e.target.closest("[data-rmchapter]");
+  if (add) {
+    editingApoc.chapters[+add.dataset.addscene].scenes.push(blankScene());
+    renderApocChapters();
+  } else if (rmScene) {
+    // Inside a <summary>, where a click would otherwise fold the scene too.
+    e.preventDefault();
+    if (!(await ask("Remove this scene?"))) return;
+    const [ci, si] = rmScene.dataset.rmscene.split(":").map(Number);
+    editingApoc.chapters[ci].scenes.splice(si, 1);
+    renderApocChapters();
+  } else if (rmChapter) {
+    if (!(await ask("Remove this chapter and every scene in it?"))) return;
+    editingApoc.chapters.splice(+rmChapter.dataset.rmchapter, 1);
+    renderApocChapters();
+  }
+});
+
+$("#ap_addChapter").onclick = () => {
+  editingApoc.chapters.push({ id: draftId(), title: "", summary: "", scenes: [blankScene()] });
+  renderApocChapters();
+};
+
+$("#ap_close").onclick = () => $("#apocDialog").close();
+
+/** What each strength of steering does, said under the choice. */
+const STEERING_HINTS = {
+  gentle: "The story leans toward the plan and never pushes. Scenes take as long as they take.",
+  guided: "Each scene's purpose is something the story works toward, a step at a time, through the world and the other characters.",
+  firm: "The story drives each scene to its ending within a few replies. Your character's choices stay yours.",
+};
+function paintSteeringHint() {
+  $("#ap_steeringHint").textContent = STEERING_HINTS[$("#ap_steering").value] ?? "";
+}
+$("#ap_steering").onchange = paintSteeringHint;
+
+/**
+ * A die in every field of the story editor: a fresh take on that one field,
+ * written by the model with the rest of the plan in view. It replaces what is
+ * there — that is what a randomize button is for — and the toast offers the
+ * old text back. Nothing is saved until Save.
+ */
+const DIE = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3.5"/><circle cx="9" cy="9" r="1.1"/><circle cx="15" cy="15" r="1.1"/><circle cx="15" cy="9" r="1.1"/><circle cx="9" cy="15" r="1.1"/><circle cx="12" cy="12" r="1.1"/></svg>`;
+
+function randField(control, field, ci = "", si = "", extra = "") {
+  return `<span class="randwrap ${extra}">${control}<button type="button" class="randbtn" data-rand="${field}"` +
+    ` data-ci="${ci}" data-si="${si}" title="Randomize" aria-label="Randomize">${DIE}</button></span>`;
+}
+
+$("#apocDialog").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-rand]");
+  if (!b || b.disabled) return;
+  e.preventDefault();
+  const box = b.parentElement.querySelector("input, textarea");
+  const field = b.dataset.rand;
+  b.disabled = true;
+  b.classList.add("rolling");
+  try {
+    const r = await api("/apocrypha/write", {
+      method: "POST", headers: JSON_HEADERS,
+      body: JSON.stringify({
+        what: "field", field, chapter: b.dataset.ci, scene: b.dataset.si,
+        book: { name: $("#ap_name").value, premise: $("#ap_premise").value, chapters: editingApoc.chapters },
+      }),
+    });
+    if (r?.error) return toast(r.error);
+    const before = box.value;
+    const put = (v) => {
+      box.value = v;
+      // Through the editor's own listener, so the draft and the folded heading follow.
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    put(r.value);
+    // The old text back, offered in the field itself: the editor is a modal
+    // dialog, and a toast sits underneath it where nobody can press it.
+    b.parentElement.querySelector(".randundo")?.remove();
+    if (before.trim()) {
+      const undo = document.createElement("button");
+      undo.type = "button";
+      undo.className = "randundo linkish";
+      undo.textContent = "Undo";
+      undo.onclick = (ev) => { ev.preventDefault(); put(before); undo.remove(); };
+      b.after(undo);
+      setTimeout(() => undo.remove(), 10000);
+    }
+  } catch {
+    toast("The model could not be reached.");
+  } finally {
+    b.disabled = false;
+    b.classList.remove("rolling");
+  }
+});
+
+$("#ap_save").onclick = async () => {
+  const r = await api("/apocrypha/" + editingApoc.id, {
+    method: "PUT", headers: JSON_HEADERS,
+    body: JSON.stringify({ name: $("#ap_name").value, premise: $("#ap_premise").value, chapters: editingApoc.chapters,
+      steering: $("#ap_steering").value }),
+  });
+  if (r.error) return toast(r.error);
+  $("#apocDialog").close();
+  await refreshApocrypha();
+  toast("Story saved.");
+};
+
+$("#apocImportBtn").onclick = () => $("#apocImport").click();
+$("#apocImport").onchange = async (e) => {
+  const files = [...(e.target.files ?? [])];
+  e.target.value = "";
+  let made = 0;
+  for (const file of files) {
+    const r = await api("/apocrypha/import", {
+      method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ text: await file.text(), filename: file.name }),
+    });
+    if (r?.error) { toast(`${file.name}: ${r.error}`); continue; }
+    made += r.books.length;
+    if (r.books.length) pulledApoc = r.books[0].id;
+  }
+  if (!made) return;
+  await refreshApocrypha();
+  toast(made === 1 ? "Story imported." : `${made} stories imported.`);
+};
+
+async function exportApoc(a, format) {
+  const r = await api(`/apocrypha/${a.id}/export${format === "md" ? "?format=md" : ""}`);
+  if (r?.error) return toast(r.error);
+  saveFile(r.filename, r.text, format === "md" ? "text/markdown" : "application/json");
+}
+
+$("#newApocBtn").onclick = async () => {
+  const name = await askFor("Name this story", "");
+  if (name === null) return;
+  const r = await api("/apocrypha", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ name }) });
+  if (r.error) return toast(r.error);
+  pulledApoc = r.id;
+  await refreshApocrypha();
+  const made = apocrypha.find((a) => a.id === r.id);
+  if (made) openApoc(made);
+};
+
+/* In Chat settings: which story this chat follows, where it has got to, and
+   the one button that matters while playing — this scene is done. All of it
+   takes effect at once rather than waiting for Save, because it is the
+   chat's place in a book, not a setting of the room. */
+
+let sceneTale = { book: null, mark: null };
+
+async function renderTale() {
+  if (!S.chatId) return;
+  const [list, tale] = await Promise.all([api("/apocrypha"), api(`/chats/${S.chatId}/apocrypha`)]);
+  if (Array.isArray(list)) apocrypha = list;
+  sceneTale = tale && !tale.error ? tale : { book: null, mark: null };
+  const followable = apocrypha.filter((a) => sceneCount(a) > 0);
+  $("#sceneTale").innerHTML =
+    `<option value="">None — let the story find its own way</option>` +
+    followable.map((a) =>
+      `<option value="${a.id}"${a.id === sceneTale.book?.id ? " selected" : ""}>${esc(a.name)}</option>`).join("");
+  drawTaleScenes();
+}
+
+/** Whether stories are played blind: the switch while it is on the page, the saved setting when it is not. */
+let taleBlind = false;
+function playingBlind() {
+  const box = $("#apocrypha_blind");
+  return box ? box.checked : taleBlind;
+}
+
+function drawTaleScenes() {
+  const box = $("#sceneTaleScenes");
+  const { book, mark } = sceneTale;
+  $("#sceneTaleActs").hidden = !(book && mark?.scene);
+  if (!book || !mark) { box.innerHTML = ""; return; }
+  const status = (id) => mark.scene === id ? "now" : mark.done.includes(id) ? "done"
+    : mark.skipped.includes(id) ? "skipped" : "ahead";
+  const WORD = { now: "Now", done: "Done", skipped: "Skipped", ahead: "" };
+  // Played blind, what is ahead stays shut: a chapter not yet reached is not
+  // named, and a scene not yet reached is only a place in the list.
+  // The setting, not the switch: the switch is only on the page while Story World's settings are open, and with
+  // them shut a book played blind showed every chapter ahead.
+  const blind = playingBlind();
+  box.innerHTML = book.chapters.map((ch) => {
+    const reached = ch.scenes.some((sc) => status(sc.id) !== "ahead");
+    if (blind && !reached) return "";
+    return (ch.title ? `<div class="talechapter">${esc(ch.title)}</div>` : "") +
+    ch.scenes.map((sc) => {
+      const st = status(sc.id);
+      if (blind && st === "ahead") {
+        return `<div class="talescene ahead sealed"><span>A scene not yet told</span><em></em></div>`;
+      }
+      return `<button type="button" class="talescene ${st}" data-scene="${sc.id}"
+          title="${st === "now" ? "The scene being played" : "Play this scene now"}">` +
+        `<span>${esc(sc.title || "Untitled scene")}</span><em>${WORD[st]}</em></button>`;
+    }).join("");
+  }).join("") +
+  (blind && book.chapters.some((ch) => !ch.scenes.some((sc) => status(sc.id) !== "ahead"))
+    ? `<p class="hint">Playing blind — the rest of the story is still shut.</p>` : "") +
+  (mark.scene ? "" : `<p class="hint">Every scene has been played. The story is yours from here.</p>`);
+}
+
+const taleChanged = (r) => {
+  if (r.error) { toast(r.error); return; }
+  sceneTale = r;
+  followedApoc = r.book?.id ?? null;
+  drawTaleScenes();
+  paintTaleNav();
+  // Moving on answers any "move to the next scene?" waiting in Story World.
+  if (typeof paintWorldLine === "function") paintWorldLine();
+};
+
+/* In the composer tray: back a scene, and on to the next. Only there while
+   the open chat follows a story, so a chat that does not is not asked to make
+   room for two buttons it has no use for. */
+
+/**
+ * Putting the story where it actually is, by hand — for when the Steward's
+ * guess is wrong, or there was no guess. Every chapter and scene, the one now
+ * marked; a tap moves there. Later than now counts the scenes between as
+ * played; earlier reopens. Shown in full even when playing blind: this is
+ * asking to see the plan.
+ */
+async function openScenePicker() {
+  if (!S.chatId) return;
+  const r = await api(`/chats/${S.chatId}/apocrypha`);
+  if (!r?.book) return toast("This chat is not following a story.");
+  sceneTale = r;
+  let d = $("#scenePicker");
+  if (!d) {
+    d = document.createElement("dialog");
+    d.id = "scenePicker";
+    d.className = "scenepicker";
+    document.body.appendChild(d);
+    d.addEventListener("click", async (e) => {
+      if (e.target === d || e.target.closest("[data-close]")) return d.close();
+      const pick = e.target.closest("[data-pick]");
+      if (!pick || pick.classList.contains("now")) return;
+      const res = await api(`/chats/${S.chatId}/apocrypha`, {
+        method: "PUT", headers: JSON_HEADERS,
+        body: JSON.stringify({ book: sceneTale.book.id, scene: pick.dataset.pick }),
+      });
+      d.close();
+      taleChanged(res);
+      if (!res.error) toast(`Now: ${pick.dataset.title || "an untitled scene"}`);
+    });
+  }
+  const { book, mark } = sceneTale;
+  const state = (id) => mark?.scene === id ? "now" : mark?.done.includes(id) ? "done" : mark?.skipped.includes(id) ? "skipped" : "";
+  const WORD = { now: "Now", done: "Played", skipped: "Skipped", "": "" };
+  d.innerHTML = `<div class="sphead"><h2>Where is the story?</h2>
+      <button type="button" class="ico" data-close aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <p class="hint">Tap the scene the story is in. A later one counts the scenes before it as played; an earlier one is opened again.${playingBlind() ? " This shows the whole plan, even though you are playing blind." : ""}</p>
+    <div class="splist">${book.chapters.map((ch, ci) =>
+      `<div class="talechapter">${esc(ch.title || `Chapter ${ci + 1}`)}</div>` +
+      ch.scenes.map((sc) => { const st = state(sc.id); return `<button type="button" class="talescene ${st || "ahead"}" data-pick="${sc.id}" data-title="${esc(sc.title)}">` +
+        `<span>${esc(sc.title || "Untitled scene")}</span><em>${WORD[st]}</em></button>`; }).join("")).join("")}</div>`;
+  d.showModal();
+  d.querySelector(".talescene.now")?.scrollIntoView({ block: "center" });
+}
+
+const sceneList = (book) => book.chapters.flatMap((c) => c.scenes);
+const sceneName = (sc) => sc?.title?.trim() || "an untitled scene";
+
+function paintTaleNav() {
+  const nav = $("#taleNav");
+  if (!nav) return;
+  const { book, mark } = sceneTale;
+  nav.hidden = !(S.chatId && book && mark);
+  if (nav.hidden) return;
+  const all = sceneList(book);
+  const at = all.findIndex((sc) => sc.id === mark.scene);
+  const now = at >= 0 ? all[at] : null;
+  // Before the first scene there is nothing to go back to; once the book has
+  // run out, back means the last scene.
+  $("#talePrev").disabled = at === 0 || !all.length;
+  $("#taleNext").disabled = !now;
+  $("#talePrev").title = "Previous scene";
+  $("#taleNext").title = now ? `Scene done — next (now: ${sceneName(now)})` : "Every scene has been played";
+}
+
+/** Asked of the server whenever a different chat opens. */
+async function refreshTaleNav() {
+  if (!S.chatId) { sceneTale = { book: null, mark: null }; paintTaleNav(); return; }
+  const r = await api(`/chats/${S.chatId}/apocrypha`);
+  sceneTale = r && !r.error ? r : { book: null, mark: null };
+  paintTaleNav();
+}
+
+$("#taleNext").onclick = async () => {
+  const r = await api(`/chats/${S.chatId}/apocrypha/advance`, {
+    method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ how: "done" }),
+  });
+  if (r.error) return toast(r.error);
+  taleChanged(r);
+  const now = sceneList(r.book).find((sc) => sc.id === r.mark.scene);
+  toast(now ? `Now: ${sceneName(now)}` : "That was the last scene. The story is yours from here.");
+};
+
+$("#talePrev").onclick = async () => {
+  const { book, mark } = sceneTale;
+  if (!book || !mark) return;
+  const all = sceneList(book);
+  const at = all.findIndex((sc) => sc.id === mark.scene);
+  const back = at > 0 ? all[at - 1] : at < 0 ? all[all.length - 1] : null;
+  if (!back) return;
+  const r = await api(`/chats/${S.chatId}/apocrypha`, {
+    method: "PUT", headers: JSON_HEADERS, body: JSON.stringify({ book: book.id, scene: back.id }),
+  });
+  if (r.error) return toast(r.error);
+  taleChanged(r);
+  toast(`Back to: ${sceneName(back)}`);
+};
+
+$("#sceneTale").onchange = async () => {
+  taleChanged(await api(`/chats/${S.chatId}/apocrypha`, {
+    method: "PUT", headers: JSON_HEADERS, body: JSON.stringify({ book: $("#sceneTale").value }),
+  }));
+};
+
+$("#sceneTaleScenes").onclick = async (e) => {
+  const b = e.target.closest("[data-scene]");
+  if (!b || !sceneTale.book || b.classList.contains("now")) return;
+  taleChanged(await api(`/chats/${S.chatId}/apocrypha`, {
+    method: "PUT", headers: JSON_HEADERS,
+    body: JSON.stringify({ book: sceneTale.book.id, scene: b.dataset.scene }),
+  }));
+};
+
+const advanceTale = async (how) => {
+  taleChanged(await api(`/chats/${S.chatId}/apocrypha/advance`, {
+    method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ how }),
+  }));
+};
+$("#sceneTaleDone").onclick = () => advanceTale("done");
+$("#sceneTalePick").onclick = () => { $("#sceneDialog")?.close(); openScenePicker(); };
+
+/**
+ * Reading the latest messages for where the story is in its plan. Any answer
+ * is a question by the writing line, never a move — so this says where to look.
+ */
+$("#sceneTaleFind").onclick = async () => {
+  const b = $("#sceneTaleFind");
+  b.disabled = true;
+  const label = b.textContent;
+  b.textContent = "Reading the story…";
+  try {
+    const r = await api(`/chats/${S.chatId}/apocrypha/locate`, { method: "POST" });
+    if (r?.error) return toast(r.error);
+    if (r.asked) {
+      $("#sceneDialog")?.close();
+      if (typeof paintWorldLine === "function") await paintWorldLine();
+      toast("Found it — the question is above the writing line.");
+    } else toast(r.here ? "The story is already at the scene you are in." : "Could not tell which scene the story is at.");
+  } finally {
+    b.disabled = false;
+    b.textContent = label;
+  }
+};
+$("#sceneTaleSkip").onclick = () => advanceTale("skipped");
+
+showWing(shelfWing);
+
+/* ---- where a chat's notes go -------------------------------------------------
+   Asked once when a chat begins, and until now never again: a chat whose book
+   had been replaced by a corrected copy had no way to be pointed at it. This
+   is that way, in Chat settings, and as a button on any book taken off the
+   shelf. */
+
+const NEW_NOTES = "__new__";
+
+async function renderNotesPick() {
+  if (!S.chatId) return;
+  const [list, now] = await Promise.all([api("/lorebooks"), api(`/chats/${S.chatId}/autolore`)]);
+  const current = now?.book?.id ?? "";
+  const shelf = Array.isArray(list) ? list : [];
+  $("#sceneNotes").innerHTML =
+    `<option value=""${current ? "" : " selected"}>Don't take notes in this chat</option>` +
+    shelf.map((b) => `<option value="${b.id}"${b.id === current ? " selected" : ""}>${esc(b.name)}</option>`).join("") +
+    `<option value="${NEW_NOTES}">A new lorebook…</option>`;
+}
+
+async function sendNotesTo(choice) {
+  let body = {};
+  if (choice === NEW_NOTES) {
+    const name = await askFor("Name the new lorebook", `${chatMeta?.title || chatMeta?.character_name || "This tale"} — notes`);
+    if (name === null) return false;
+    body = { name: name.trim() || "Notes" };
+  } else if (choice) body = { book_id: choice };
+  const r = await api(`/chats/${S.chatId}/autolore`, {
+    method: "PUT", headers: JSON_HEADERS, body: JSON.stringify(body),
+  });
+  if (r.error) { toast(r.error); return false; }
+  if (chatMeta) chatMeta.auto_lore_book_id = r.book_id ?? null;
+  toast(choice ? "This chat's notes go there from now on." : "This chat will not take notes.");
+  refreshLore();
+  return true;
+}
+
+$("#sceneNotes").onchange = async () => {
+  await sendNotesTo($("#sceneNotes").value);
+  renderNotesPick();
+};
+
+/* ---- desk mode ---------------------------------------------------------------
+   Your computer, using the library on this device. The door is the same one a
+   shared table uses (hosting.ts); what is new is getting through it as
+   yourself without typing a thirty-character key — a six-digit code instead,
+   see /pair in index.ts — and, on a phone, staying awake while the computer
+   is using it (ServingService on the Android side). */
+
+const DESK = { code: "", until: 0, timer: null };
+const desktopHost = () => (typeof HearthHost !== "undefined" && HearthHost.startServing ? HearthHost : null);
+
+async function paintDesk() {
+  const box = $("#deskBody");
+  if (!box) return;
+  const h = await api("/hosting").catch(() => null);
+  const on = !!h?.on;
+  $("#deskOn").checked = on;
+  if (!on) { box.innerHTML = ""; clearInterval(DESK.timer); DESK.timer = null; return; }
+
+  const where = (h.addresses ?? []).map((a) => `http://${a}:${h.port}`);
+  const left = Math.max(0, Math.round((DESK.until - Date.now()) / 1000));
+  box.innerHTML =
+    (where.length
+      ? `<p class="hint">On the computer, type this into the browser's address bar:</p>` +
+        where.map((u) => `<p class="deskaddr">${esc(u)}</p>`).join("")
+      : `<p class="hint">This device has no Wi-Fi address right now, so nothing can reach it. ` +
+        `Is it connected to your home Wi-Fi?</p>`) +
+    (DESK.code && left
+      ? `<p class="hint">Then enter this code. It works once, for the next ` +
+        `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}:</p>` +
+        `<p class="deskcode">${DESK.code.slice(0, 3)} ${DESK.code.slice(3)}</p>`
+      : `<p class="hint">A computer you have already let in just needs the address.</p>`) +
+    `<button class="ghost" id="deskNewCode">${DESK.code && left ? "A new code" : "Show a code"}</button>`;
+  $("#deskNewCode").onclick = deskCode;
+  if (!DESK.timer && DESK.code) {
+    DESK.timer = setInterval(() => {
+      if (DESK.until <= Date.now()) { DESK.code = ""; clearInterval(DESK.timer); DESK.timer = null; }
+      paintDesk();
+    }, 1000);
+  }
+}
+
+async function deskCode() {
+  const r = await api("/pair/start", { method: "POST" });
+  if (r.error) return toast(r.error);
+  DESK.code = r.code;
+  DESK.until = r.until;
+  paintDesk();
+}
+
+$("#deskOn").onchange = async () => {
+  const on = $("#deskOn").checked;
+  const r = await api("/hosting", {
+    method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ on }),
+  });
+  if (r.error) { toast(r.error); $("#deskOn").checked = !on; return; }
+  // On a phone, stay awake while the door is open — Android pauses an app that
+  // is not on screen, and the computer would lose it mid-sentence.
+  try { on ? desktopHost()?.startServing() : desktopHost()?.stopServing(); } catch {}
+  if (on) await deskCode();
+  else { DESK.code = ""; DESK.until = 0; }
+  paintDesk();
+  paintSelfLinks();
+  refreshHosting?.();
+};
+
+// Painted with the rest of the Connection panel.
+document.querySelector('[data-tab="connection"]')?.addEventListener("click", () => { paintDesk(); });
+document.querySelector('.raillink[data-tab="connection"]')?.addEventListener("click", () => { paintDesk(); });
+
+
+/* ---- what came to pass offstage -------------------------------------------
+   A plan finished in the world offstage shows for a moment under the cast bar:
+   who, and what — or, while the ledger is sealed, only that something did. It
+   goes by itself after fifteen seconds, or at once with the ×; pressed, it
+   opens the ledger. Looked for after each reply (the Offstage takes its turn
+   then, in the background) and now and then while a chat is open. */
+
+const NEWS_MS = 15000;
+const newsKey = (chatId) => `hearth.news.${chatId}`;
+
+async function checkNews() {
+  const chatId = S.chatId;
+  if (!chatId || (typeof GUEST !== "undefined" && GUEST.on)) return;
+  if (typeof worldOn === "function" && !worldOn()) return;
+  let since = 0;
+  try { since = Number(localStorage.getItem(newsKey(chatId))) || 0; } catch {}
+  const r = await api(`/chats/${chatId}/offstage/news?since=${since}`).catch(() => null);
+  if (!r || r.error || S.chatId !== chatId) return;
+  // The first look at a chat starts from now: what came to pass long ago is in the ledger, not news.
+  const next = since ? Math.max(since, ...r.news.map((n) => n.at)) : r.now;
+  try { localStorage.setItem(newsKey(chatId), String(next)); } catch {}
+  if (since) for (const n of r.news) showNews(n);
+}
+
+/** After a reply: now, and again as the world offstage finishes its turn. */
+function watchNews() {
+  checkNews();
+  for (const ms of [10000, 30000, 75000]) setTimeout(checkNews, ms);
+}
+setInterval(() => { if (!document.hidden) checkNews(); }, 90000);
+
+function showNews(n) {
+  const tray = $("#newsTray");
+  if (!tray || tray.querySelector(`[data-news="${CSS.escape(n.id)}"]`)) return;
+  const open = typeof W !== "undefined" && W.ledgerOpen;
+  const card = document.createElement("div");
+  card.className = "newscard";
+  card.dataset.news = n.id;
+  // One line, kept small: who, and what came to pass. The rest is in the ledger a tap away.
+  card.title = open ? `Came to pass offstage — ${n.who}: ${n.goal}${n.how ? `. ${n.how}` : ""}` : "Came to pass offstage";
+  card.innerHTML =
+    `<span class="newsmark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3l1.8 5.4L19 10l-5.2 1.6L12 17l-1.8-5.4L5 10l5.2-1.6z"/></svg></span>` +
+    (open ? `<span class="newsbody"><b>${esc(n.who)}</b> ${esc(n.goal)}</span>`
+          : `<span class="newsbody">Something came to pass offstage</span>`) +
+    `<button type="button" class="newsx" aria-label="Dismiss"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>` +
+    `<span class="newstime" style="animation-duration:${NEWS_MS}ms"></span>`;
+  const gone = () => { if (!card.isConnected) return; card.classList.add("out"); setTimeout(() => card.remove(), 260); };
+  const timer = setTimeout(gone, NEWS_MS);
+  card.querySelector(".newsx").onclick = (e) => { e.stopPropagation(); clearTimeout(timer); gone(); };
+  card.onclick = async () => {
+    clearTimeout(timer); gone();
+    if (typeof openWorld === "function") {
+      await openWorld();
+      W.tab = "offstage";
+      if (typeof paintWorld === "function") paintWorld();
+    }
+  };
+  tray.appendChild(card);
+  // Never more than three at once: the oldest goes.
+  while (tray.children.length > 3) tray.firstElementChild.remove();
+}
+
+
+/* The order the cast stands in: dragged by the handle in Actors. It is the order of the cast bar, and of the
+   list a scene goes down when turns go in order. */
+/** A new order for the cast, from either list it can be dragged in. */
+async function saveCastOrder(from, to, redraw) {
+  if (from === to || !S.chatId) return;
+  const ids = S.cast.map((m) => m.id);
+  const [moved] = ids.splice(from, 1);
+  ids.splice(to, 0, moved);
+  const r = await api(`/chats/${S.chatId}/members`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ order: ids }),
+  }).catch(() => null);
+  if (!r || r.error) toast("That order could not be saved.");
+  await redraw();
+}
+dragSort($("#memberList"), ".blockrow", ".grip", (from, to) => saveCastOrder(from, to, openRoom));
+dragSort($("#sceneMembers"), ".blockrow", ".grip", (from, to) => saveCastOrder(from, to, async () => { await loadRoom(); renderScene(); }));
+
+/** Connection's folds stay as you left them, on this device. Storage may be refused; then they simply start shut. */
+for (const fold of document.querySelectorAll("details[data-fold]")) {
+  const key = `hearth.fold.${fold.dataset.fold}`;
+  try { if (localStorage.getItem(key) === "1") fold.open = true; } catch {}
+  fold.addEventListener("toggle", () => { try { localStorage.setItem(key, fold.open ? "1" : "0"); } catch {} });
+}

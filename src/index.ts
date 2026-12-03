@@ -1,7 +1,10 @@
 import { Hono } from "hono";
+import { held_ } from "./memory";
+import { elevenTrouble, voiceSteadiness, linesOf, voiceBase } from "./voice";
+import { bareName, fielded, hasName } from "./fields";
 import { writeFile } from "./fsx";
-import { db, uid, now, getSettings, setSettings, KEY_FIELDS } from "./db";
-import { generate, PROVIDERS } from "./providers";
+import { db, uid, now, getSettings, setSettings, KEY_FIELDS, mergeDatabase, settle } from "./db";
+import { ContextFull, generate, isLocalBase, PROVIDERS, YieldedToReply, type ChatMessage } from "./providers";
 
 /**
  * The connection half of a generate() call, from settings.
@@ -11,6 +14,15 @@ import { generate, PROVIDERS } from "./providers";
  * five about a base address and a wire format. They ask for a connection now
  * and do not know there is more than one kind.
  */
+/**
+ * The model to use with a provider: the story's own when it is the story's provider, otherwise the one
+ * last used with that provider — so a Steward pointed at a different service is not handed a model name
+ * that service has never heard of.
+ */
+function modelFor(s: Record<string, string>, provider: string): string {
+  return provider === s.provider ? s.model : s[`model_${provider}`] || s.model;
+}
+
 function connectionFrom(s: Record<string, string>, provider = s.provider) {
   return {
     provider,
@@ -20,14 +32,16 @@ function connectionFrom(s: Record<string, string>, provider = s.provider) {
   };
 }
 import { dirname, join } from "node:path";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { buildParts, buildMessages, buildPostHistory, macros, stripSpeakerLabel, type Character } from "./prompt";
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { buildParts, buildMessages, buildPostHistory, estimateTokens, macros, stripSpeakerLabel, windowOf, type Character } from "./prompt";
+import { namedIn, recall, recallBrief, related } from "./recall";
+import { active as stillGoing, gossipDay, gossipOf, told as knowingTold, willSpread, type Knowing } from "./whispers";
 import { entryFromNote, freshCount, isDue, messagesForNote, notePrompt, parseNote, NOTE_SYSTEM, type Scope } from "./autolore";
 import { CARRY_SYSTEM, carryEntry, carryPrompt, carriedTitle, cleanSummary, recentFor, tailBudget } from "./carryon";
 import { normaliseExtension, runServerHook, type Extension } from "./extensions";
 import { archiveUrls, buildFromRepo, parseRepo, type RepoFile } from "./extinstall";
 import { DICE_BRIEF, describeRoll, resolveRolls, rollDice } from "./dice";
-import { ABILITY_NAMES, CHECK_BRIEF, CLASSES, abilityAsked, abilityCheck, askedFor, describeCheck, makeSheet, modifier, provideClasses, provideRaces,
+import { ABILITY_NAMES, CHECK_BRIEF, CLASSES, abilityCheck, afterTime, askedFor, describeCheck, makeSheet, modifier, provideClasses, provideRaces,
          normaliseSheet, resolveChecks, sheetForPrompt, type Ability, type Sheet } from "./tabletop";
 import { LEVELS, difficultyForPrompt } from "./difficulty";
 import { bookIsUsable, seedFromBook } from "./frombook";
@@ -45,19 +59,34 @@ import { FIGHT_BRIEF, describeInitiative, fightForPrompt, foesDown, hurt, normal
          startFight, stateOf, type Fight } from "./fight";
 import { VERB_BRIEF, resolveVerbs, type Intent } from "./verbs";
 import { STARTER, libraryIsEmpty, narratorMissing } from "./starter";
+import { WRITE_APOC_SYSTEM, catchUpTo, steeringOf, advance, apocFieldPrompt, apocWritePrompt, cleanField, briefFor, jumpTo, normaliseChapters, readBookmark, readImport, readOutline, scenesOf, startBookmark, toOutline, type Apocryphon, type Bookmark } from "./apocrypha";
+import { BUILTINS, UNDATED, builtin, format as formatDate, fromParts, later, minutesPerDay, normaliseCalendar, partOf, readSpan, type Calendar } from "./calendar";
+import { armsFromName, chargeFor, drawArms, normaliseBlazon, uploadProblem, UPLOAD_GUIDE, withContrast, type Blazon } from "./heraldry";
+import { BOND_START, STATUS_FIELDS, bondsOf, clockOf, factionsOf, threadsOf, live as liveEntries, forBranch, forCarryOn, messageRefs, normaliseEntry as normaliseChronicleEntry, pending, statusOf, view as chronicleView, type Entry as ChronicleEntry } from "./chronicle";
+import { ACTORS_PER_RUN, OFFSTAGE_SYSTEM, identityOf, levelOf, names as namesIn, offstagePrompt, pressureOf, protectionOf, readDecision,
+         resolve as resolveAttempt, saysNothing, daysIn, rule as ruleOn, traceOf, discretionOf, type Discretion, type Agenda, type View } from "./offstage";
+import { DEFAULT_LIMITS, checkAnswer, fieldOf, findEvidence, groupKey, needsFoldedSystem, storyOnly, stewardRequest, wayOf, withoutSheets, withoutThinking, type Claim, type Passage, type Person } from "./steward";
 import { unzipSync } from "fflate";
 import { readCard, writeCardPng, toCard } from "./cards";
 import { packIsUsable, readPackManifest, slugId } from "./avatar";
 import { listModels } from "./models";
 import { readZip, planBackup, eachZipEntry, type Entry } from "./backup";
-import { listDir, inspect, collect, places, isWanted } from "./localfs";
-import { normaliseBook, normaliseEntry, activate, place, type LoreEntry } from "./lore";
-import { PRESET_FIELDS, DEFAULT_BLOCKS, fromSillyTavern, normaliseBlocks, type PromptBlock } from "./presets";
+import { listDir, collect, places, isWanted } from "./localfs";
+import { audioKind, playlistOf, rangeOf, titleOf } from "./music";
+import { A_PERSON, NOT_A_PERSON, nonPeople } from "./persons";
+import { normaliseBook, normaliseEntry, activate, place, stampEntries, recencyOf, type LoreEntry } from "./lore";
+import {
+  PRESET_FIELDS, DEFAULT_BLOCKS, fromHearth, fromSillyTavern, isHearthPreset, keptOnly, normaliseBlocks,
+  toSillyTavernPreset, type PresetData, type PromptBlock,
+} from "./presets";
 import { TABLE_PRESET, tablePresetOn } from "./tablepreset";
 import { WRITE_SYSTEM, looksWritten, parseWritten, writePrompt } from "./campaignwrite";
 import { CAMPAIGNS, campaignById, campaignForPrompt, dreamCampaign, normaliseCampaign, openingBrief,
          type Campaign } from "./campaigns";
-import { PLACEMENT, applyScripts, normaliseScript, type RegexScript } from "./regex";
+import {
+  PLACEMENT, RUNS_HERE, applies, applyScripts, compileError, matchesOf, normaliseScript, runScript,
+  toSillyTavern as scriptToSillyTavern, type RegexScript,
+} from "./regex";
 
 const DATA = process.env.DATA_DIR ?? "./data";
 const UPLOADS = join(DATA, "uploads");
@@ -277,6 +306,29 @@ app.use("/api/*", async (c, next) => {
 });
 
 /**
+ * A body the routes can read, or a plain answer saying it could not be read — before any route sees it. Every
+ * route reads its body as an object: given JSON that is not one (null, a list, a bare word) or not JSON at all,
+ * a hundred of them threw, answered "Something went wrong", and some had already half done their work. The one
+ * route that takes a list as well says so here.
+ */
+const LIST_BODIES = new Set(["/api/kits/import", "/api/regex/import"]);
+app.use("/api/*", async (c, next) => {
+  const m = c.req.method;
+  if ((m === "POST" || m === "PUT" || m === "PATCH") && /application\/json/i.test(c.req.header("content-type") ?? "")) {
+    // No body at all is no body, and the route decides: "Stop" is sent as JSON with nothing in it.
+    const said = await c.req.text();
+    if (!said.trim()) return next();
+    let body: unknown;
+    try { body = JSON.parse(said); } catch { return c.json({ error: "That request could not be read." }, 400); }
+    const list = Array.isArray(body) && LIST_BODIES.has(c.req.path);
+    if (!list && (body === null || typeof body !== "object" || Array.isArray(body))) {
+      return c.json({ error: "That request could not be read." }, 400);
+    }
+  }
+  return next();
+});
+
+/**
  * The pictures, for people who are actually at a table.
  *
  * Avatars have to load for a guest or the chat is a wall of initials, but the
@@ -342,6 +394,158 @@ api.put("/settings", async (c) => {
   delete body.providers;
   setSettings(body);
   return c.json({ ok: true });
+});
+
+// ---- a call: speaking and listening (src/voice.ts) -----------------------
+
+const elevenKey = () => String(getSettings().key_elevenlabs ?? "");
+const NO_VOICE_KEY = { error: "Add an ElevenLabs key under Connection → Voice to make a call." } as const;
+
+api.get("/voice/status", (c) => {
+  const s = getSettings();
+  return c.json({ ready: !!elevenKey(), default: s.voice_default, narrator: s.voice_narrator, user: s.voice_user ?? "", reads: s.voice_reads,
+    pause: Number(s.voice_pause) || 1.2, interrupt: s.voice_interrupt === "1", tts: s.voice_tts_model, stt: s.voice_stt_model,
+    stability: s.voice_stability ?? "" });
+});
+
+/**
+ * Whose voice a line is said in. The telling: the narrator's, else the speaker's. Yours: your persona's own, else
+ * "Your voice", else the characters' default. A character's: their own, else the characters' default.
+ */
+function voiceFor(who: unknown, characterId: unknown, chatId: unknown): string {
+  const s = getSettings();
+  if (who === "user") {
+    const chat = typeof chatId === "string" && chatId ? db.query("SELECT persona_id FROM chats WHERE id = ?").get(chatId) as any : null;
+    const me = whoAmI(chat?.persona_id) as any;
+    const mine = me?.id ? String((db.query("SELECT voice FROM personas WHERE id = ?").get(me.id) as any)?.voice ?? "") : "";
+    return mine || s.voice_user || s.voice_default;
+  }
+  const own = typeof characterId === "string" && characterId
+    ? String((db.query("SELECT voice FROM characters WHERE id = ?").get(characterId) as any)?.voice ?? "") : "";
+  return (who === "narrator" ? s.voice_narrator : "") || own || s.voice_default;
+}
+
+/** Everyone a chat's lines are said by, and the voice each has: the cast, you, and the narrator. */
+api.get("/voice/cast", (c) => {
+  const s = getSettings();
+  const chat = db.query("SELECT * FROM chats WHERE id = ?").get(c.req.query("chat") ?? "") as any;
+  const cast = chat ? (membersOf(chat) as any[]).map((m) => {
+    const id = m.character_id ?? m.id;
+    const row = db.query("SELECT id, name, avatar, voice FROM characters WHERE id = ?").get(id) as any;
+    return row ? { id: row.id, name: row.name, avatar: row.avatar ?? "", voice: row.voice ?? "" } : null;
+  }).filter(Boolean) : [];
+  if (chat && !cast.length) {
+    const row = db.query("SELECT id, name, avatar, voice FROM characters WHERE id = ?").get(chat.character_id) as any;
+    if (row) cast.push({ id: row.id, name: row.name, avatar: row.avatar ?? "", voice: row.voice ?? "" });
+  }
+  const me = whoAmI(chat?.persona_id) as any;
+  const mine = me?.id ? db.query("SELECT id, name, avatar, voice FROM personas WHERE id = ?").get(me.id) as any : null;
+  return c.json({ cast, you: mine ? { id: mine.id, name: mine.name, avatar: mine.avatar ?? "", voice: mine.voice ?? "" } : null,
+    defaults: { characters: s.voice_default, narrator: s.voice_narrator, user: s.voice_user } });
+});
+
+/** The speaking models the account can use, newest ElevenLabs lists first. */
+api.get("/voice/models", async (c) => {
+  if (!elevenKey()) return c.json(NO_VOICE_KEY, 400);
+  try {
+    const res = await fetch(`${voiceBase()}/v1/models`, { headers: { "xi-api-key": elevenKey() }, signal: AbortSignal.timeout(15_000) });
+    if (!res.ok) return c.json({ error: elevenTrouble(res.status, await res.text().catch(() => "")) }, 502);
+    const all = await res.json().catch(() => []);
+    const models = (Array.isArray(all) ? all : []).filter((m: any) => m?.model_id && m.can_do_text_to_speech !== false)
+      .map((m: any) => ({ id: String(m.model_id), name: String(m.name || m.model_id), description: String(m.description || "").slice(0, 240) }));
+    return c.json({ models });
+  } catch (e: any) {
+    return c.json({ error: `ElevenLabs could not be reached (${e?.message ?? "no connection"}).` }, 502);
+  }
+});
+
+/** The voices on the account, every page of them. */
+api.get("/voice/voices", async (c) => {
+  if (!elevenKey()) return c.json(NO_VOICE_KEY, 400);
+  const voices: { id: string; name: string; category: string; preview: string | null }[] = [];
+  let next = "";
+  try {
+    for (let page = 0; page < 10; page++) {
+      const res = await fetch(`${voiceBase()}/v2/voices?page_size=100${next ? `&next_page_token=${encodeURIComponent(next)}` : ""}`,
+        { headers: { "xi-api-key": elevenKey() } });
+      if (!res.ok) return c.json({ error: elevenTrouble(res.status, await res.text()) }, 502);
+      const j: any = await res.json();
+      for (const v of Array.isArray(j?.voices) ? j.voices : []) {
+        if (v?.voice_id) voices.push({ id: String(v.voice_id), name: String(v.name ?? v.voice_id), category: String(v.category ?? ""), preview: v.preview_url ?? null });
+      }
+      if (!j?.has_more || !j?.next_page_token) break;
+      next = String(j.next_page_token);
+    }
+  } catch (e: any) {
+    return c.json({ error: `ElevenLabs could not be reached (${e?.message ?? "no connection"}).` }, 502);
+  }
+  return c.json({ voices });
+});
+
+/** A reply, as the lines a call says: see linesOf. */
+api.post("/voice/lines", async (c) => {
+  const { text, mode } = await c.req.json().catch(() => ({}));
+  const reads = mode === "all" || mode === "speech" ? mode : getSettings().voice_reads === "all" ? "all" : "speech";
+  return c.json({ lines: linesOf(typeof text === "string" ? text.slice(0, 60_000) : "", reads) });
+});
+
+/**
+ * One line, spoken: ElevenLabs' audio passed straight through as it is made, so it plays from the first bytes. The
+ * voice is the one asked for; else, for the telling, the narrator's; else the character's own; else the default.
+ */
+api.post("/voice/speak", async (c) => {
+  if (!elevenKey()) return c.json(NO_VOICE_KEY, 400);
+  const b = await c.req.json().catch(() => ({}));
+  const s = getSettings();
+  const said = text(b.text).trim().slice(0, 2000);
+  if (!said) return c.json({ error: "Nothing to say." }, 400);
+  const voice = text(b.voice) || voiceFor(b.who, b.character_id, b.chat_id);
+  if (!voice) return c.json({ error: "Choose a voice under Connection → Voice, or one for this character." }, 400);
+  const model = text(b.model) || s.voice_tts_model || "eleven_flash_v2_5";
+  // How steady the voice is, when chosen: lower varies more from line to line, higher keeps it even. Left unchosen,
+  // the voice's own setting on ElevenLabs stands. Eleven v3 takes only three steps of it.
+  const steady = voiceSteadiness(model, b.stability ?? s.voice_stability);
+  let res: Response;
+  try {
+    res = await fetch(`${voiceBase()}/v1/text-to-speech/${encodeURIComponent(voice)}/stream?output_format=mp3_44100_64`, {
+      method: "POST",
+      headers: { "xi-api-key": elevenKey(), "content-type": "application/json", accept: "audio/mpeg" },
+      // Flash reads numbers well only with normalisation on (ElevenLabs' models page).
+      body: JSON.stringify({ text: said, model_id: model, apply_text_normalization: model.startsWith("eleven_flash") ? "on" : "auto",
+        ...(steady === null ? {} : { voice_settings: { stability: steady } }),
+        ...(typeof b.previous === "string" && b.previous ? { previous_text: b.previous.slice(-600) } : {}) }),
+      signal: c.req.raw.signal,
+    });
+  } catch (e: any) {
+    return c.json({ error: `ElevenLabs could not be reached (${e?.message ?? "no connection"}).` }, 502);
+  }
+  if (!res.ok || !res.body) return c.json({ error: elevenTrouble(res.status, await res.text().catch(() => "")) }, 502);
+  return new Response(res.body, { headers: { "content-type": res.headers.get("content-type") || "audio/mpeg", "cache-control": "no-store" } });
+});
+
+/** What was said into the microphone, as words: the recording goes to ElevenLabs and its transcript comes back. */
+api.post("/voice/hear", async (c) => {
+  if (!elevenKey()) return c.json(NO_VOICE_KEY, 400);
+  const form = await c.req.formData();
+  const file = form.get("file");
+  if (!(file instanceof File) || file.size < 800) return c.json({ text: "" });
+  const out = new FormData();
+  out.set("model_id", getSettings().voice_stt_model || "scribe_v3");
+  // No "(laughs)" or "(door slams)" in what you said: those are for subtitles, not for a message.
+  out.set("tag_audio_events", "false");
+  out.set("file", file, file.name || "speech.webm");
+  let res: Response;
+  try {
+    res = await fetch(`${voiceBase()}/v1/speech-to-text`, { method: "POST", headers: { "xi-api-key": elevenKey() }, body: out });
+  } catch (e: any) {
+    return c.json({ error: `ElevenLabs could not be reached (${e?.message ?? "no connection"}).` }, 502);
+  }
+  const body = await res.text();
+  if (!res.ok) return c.json({ error: elevenTrouble(res.status, body) }, 502);
+  let j: any = {};
+  try { j = JSON.parse(body); } catch { /* answered with something else: nothing heard */ }
+  const heard = String(j?.text ?? (Array.isArray(j?.transcripts) ? j.transcripts.map((t: any) => t?.text ?? "").join(" ") : "")).trim();
+  return c.json({ text: heard, language: j?.language_code ?? null });
 });
 
 /** Fires one tiny generation so key and model problems surface before a roleplay does. */
@@ -451,9 +655,15 @@ api.get("/cast/elsewhere", (c) =>
   ).all()),
 );
 
+/** A field that is meant to be words: the words, or the fallback if it is anything else. */
+const text = (v: unknown, fallback = ""): string => (typeof v === "string" ? v : fallback);
+
 api.post("/characters", async (c) => {
   const b = await c.req.json();
-  if (!b.name?.trim()) return c.json({ error: "A character needs a name." }, 400);
+  b.name = text(b.name);
+  if (!b.name.trim()) return c.json({ error: "A character needs a name." }, 400);
+  for (const f of ["description", "personality", "scenario", "first_message"]) b[f] = text(b[f]);
+  b.avatar = text(b.avatar) || null;
   const id = uid();
   db.query(
     `INSERT INTO characters (id, name, description, personality, scenario, first_message, avatar, created_at, world)
@@ -471,21 +681,26 @@ api.post("/characters", async (c) => {
     // table's, and does not turn up in a library of seven hundred others.
     currentWorld(),
   );
+  if (typeof b.voice === "string" && b.voice.trim()) db.query("UPDATE characters SET voice = ? WHERE id = ?").run(b.voice.trim().slice(0, 100), id);
   return c.json(db.query("SELECT * FROM characters WHERE id = ?").get(id));
 });
 
 api.put("/characters/:id", async (c) => {
   const b = await c.req.json();
+  const cur = db.query("SELECT * FROM characters WHERE id = ?").get(c.req.param("id")) as any;
+  if (!cur) return c.json({ error: "Character not found." }, 404);
+  // What was sent is changed, and what was not is kept: a save that left a field out wiped it.
   db.query(
     `UPDATE characters SET name=?, description=?, personality=?, scenario=?, first_message=? WHERE id=?`,
   ).run(
-    b.name,
-    b.description ?? "",
-    b.personality ?? "",
-    b.scenario ?? "",
-    b.first_message ?? "",
+    text(b.name).trim() || cur.name,
+    text(b.description, cur.description ?? ""),
+    text(b.personality, cur.personality ?? ""),
+    text(b.scenario, cur.scenario ?? ""),
+    text(b.first_message, cur.first_message ?? ""),
     c.req.param("id"),
   );
+  if (typeof b.voice === "string") db.query("UPDATE characters SET voice = ? WHERE id = ?").run(b.voice.trim().slice(0, 100), c.req.param("id"));
   return c.json({ ok: true });
 });
 
@@ -550,7 +765,7 @@ api.post("/chats", async (c) => {
 api.get("/chats/:id", (c) => {
   const chat = db
     .query(
-      `SELECT chats.*, characters.name AS character_name, characters.avatar,
+      `SELECT chats.*, characters.name AS character_name, characters.avatar, characters.world AS character_world,
               (SELECT title FROM chats AS p WHERE p.id = chats.parent_chat_id) AS parent_title
        FROM chats JOIN characters ON characters.id = chats.character_id WHERE chats.id = ?`,
     )
@@ -577,8 +792,8 @@ api.put("/chats/:id", async (c) => {
     `UPDATE chats SET title = ?, author_note = ?, note_depth = ?, wallpaper = ?,
                       persona_id = ?, scenario = ?, accent = ?, ambience = ? WHERE id = ?`,
   ).run(
-    (b.title ?? cur.title).trim() || cur.title,
-    b.author_note ?? cur.author_note,
+    text(b.title, cur.title).trim() || cur.title,
+    text(b.author_note, cur.author_note ?? ""),
     Number.isFinite(+b.note_depth) ? Math.max(0, Math.min(20, +b.note_depth)) : cur.note_depth,
     b.wallpaper !== undefined ? String(b.wallpaper) : cur.wallpaper,
     b.persona_id !== undefined ? (b.persona_id || null) : cur.persona_id,
@@ -601,8 +816,8 @@ api.get("/chats/:id/export", (c) => {
     .get(c.req.param("id")) as any;
   if (!chat) return c.json({ error: "Chat not found." }, 404);
   const messages = db
-    .query("SELECT role, name, content, created_at, swipes, swipe_index, reasoning FROM messages WHERE chat_id = ? ORDER BY created_at, rowid")
-    .all(chat.id);
+    .query("SELECT id, role, name, content, created_at, swipes, swipe_index, reasoning FROM messages WHERE chat_id = ? ORDER BY created_at, rowid")
+    .all(chat.id) as any[];
 
   const safe = (chat.title || chat.character_name).replace(/[^\w.-]+/g, "_");
 
@@ -637,13 +852,89 @@ api.get("/chats/:id/export", (c) => {
     });
   }
 
-  return new Response(JSON.stringify({ hearth: 1, chat, messages }, null, 2), {
+  // The world goes with it: the Story World's ledger, each entry tied to its message by where that message
+  // is in the file, and who sits at a group's table, by name. Without these an exported chat came back
+  // undated, empty of everything the story had established, and alone.
+  const at = new Map(messages.map((m, i) => [m.id, i]));
+  const chronicle = (db.query("SELECT * FROM chronicle WHERE chat_id = ? ORDER BY created_at").all(chat.id) as any[])
+    .map(({ chat_id: _c, message_id, ...e }) => ({ ...e, message_at: message_id && at.has(message_id) ? at.get(message_id) : null,
+      // The replies its own record names, by their place in the file too (see messageRefs).
+      data: messageRefs(e.data, (id) => (at.has(id) ? `@msg:${at.get(id)}` : null)) }));
+  const members = (db.query(`SELECT characters.name, chat_members.position, chat_members.muted FROM chat_members
+    JOIN characters ON characters.id = chat_members.character_id WHERE chat_members.chat_id = ? ORDER BY chat_members.position`).all(chat.id) as any[]);
+  return new Response(JSON.stringify({ hearth: 1, chat, members, messages: messages.map(({ id: _id, ...m }) => m), chronicle }, null, 2), {
     headers: {
       "content-type": "application/json",
       "content-disposition": `attachment; filename="${safe}.json"`,
     },
   });
 });
+
+/**
+ * What a Hearth export carries besides its messages, put back: the chat's own settings and calendar, its
+ * persona and followed story where this library has them, the people at a group's table by name, and the
+ * Story World's ledger — every entry under a new id, the links between entries rewritten to match, each tied
+ * to its message again by where that message was in the file.
+ */
+function restoreWorld(chatId: string, characterId: string, own: any, ids: (string | null)[]) {
+  const ch = own.chat ?? {};
+  const world = Array.isArray(own.chronicle) && own.chronicle.length > 0;
+  const str = (v: unknown, n = 20000) => (typeof v === "string" ? v.slice(0, n) : "");
+  const persona = typeof ch.persona_id === "string" && db.query("SELECT 1 FROM personas WHERE id = ?").get(ch.persona_id) ? ch.persona_id : null;
+  // A followed story only if it is on this shelf too; otherwise the chat would follow nothing it could find.
+  let tale = "";
+  try { const a = JSON.parse(ch.apocrypha || "{}"); if (a?.book && db.query("SELECT 1 FROM apocrypha WHERE id = ?").get(a.book)) tale = ch.apocrypha; } catch {}
+  db.query(`UPDATE chats SET author_note = ?, note_depth = ?, scenario = ?, location = ?, accent = ?, ambience = ?, calendar = ?,
+              apocrypha = ?, steward_at = ?, offstage_day = ?, persona_id = COALESCE(?, persona_id), turn_order = ? WHERE id = ?`)
+    .run(str(ch.author_note), Number.isFinite(+ch.note_depth) ? +ch.note_depth : 2, str(ch.scenario), str(ch.location, 400),
+      /^#[0-9a-f]{6}$/i.test(String(ch.accent ?? "")) ? ch.accent : "", str(ch.ambience, 20), str(ch.calendar), tale,
+      // Where the Steward had read up to, only with the ledger it read into: an older export, without one,
+      // is read afresh, so its world is built again rather than counted as already done.
+      world && Number.isFinite(+ch.steward_at) ? +ch.steward_at : 0, world && Number.isFinite(+ch.offstage_day) ? +ch.offstage_day : -1, persona,
+      ["list", "named"].includes(ch.turn_order) ? ch.turn_order : "", chatId);
+
+  // The table: everyone this library has by name, the chat's own character first.
+  const members = Array.isArray(own.members) ? own.members : [];
+  if (members.length > 1) {
+    const found = members.map((m: any) => ({ m, c: db.query("SELECT id FROM characters WHERE name = ? AND deleted_at IS NULL ORDER BY created_at LIMIT 1").get(String(m?.name ?? "")) as any }))
+      .filter((x: any) => x.c);
+    if (found.length > 1) {
+      const add = db.query("INSERT INTO chat_members (id, chat_id, character_id, position, muted) VALUES (?,?,?,?,?)");
+      const seen = new Set<string>();
+      let pos = 0;
+      if (!found.some((x: any) => x.c.id === characterId)) { add.run(uid(), chatId, characterId, pos++, 0); seen.add(characterId); }
+      for (const { m, c } of found) {
+        if (seen.has(c.id)) continue;
+        seen.add(c.id);
+        add.run(uid(), chatId, c.id, pos++, m.muted ? 1 : 0);
+      }
+      db.query("UPDATE chats SET is_group = 1 WHERE id = ?").run(chatId);
+    }
+  }
+
+  const entries = Array.isArray(own.chronicle) ? own.chronicle.filter((e: any) => e && typeof e.id === "string") : [];
+  if (!entries.length) return;
+  const fresh = new Map<string, string>(entries.map((e: any) => [e.id, uid()]));
+  // Ids are UUIDs, so wherever one appears in another entry's fields it is that entry, and nothing else.
+  const relink = (v: unknown) => {
+    if (typeof v !== "string" || !v) return v ?? null;
+    let out = v;
+    for (const [from, to] of fresh) if (out.includes(from)) out = out.split(from).join(to);
+    return out;
+  };
+  const ins = db.query(`INSERT INTO chronicle (id, chat_id, message_id, kind, day, minute, span, title, body, visibility, source, evidence,
+    scene_id, subject, field, object, amount, data, created_at, undone_at, proposed) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+  db.transaction(() => {
+    for (const e of entries) {
+      const at = Number.isInteger(e.message_at) ? ids[e.message_at] ?? null : null;
+      ins.run(fresh.get(e.id)!, chatId, at, str(e.kind, 40) || "event", Number.isFinite(e.day) ? e.day : null, Number.isFinite(e.minute) ? e.minute : null,
+        Number(e.span) || 0, str(e.title), str(e.body), str(e.visibility, 20) || "table", str(e.source, 20) || "user", str(e.evidence),
+        relink(e.scene_id), relink(e.subject), str(e.field, 40) || null, relink(e.object), Number(e.amount) || 0,
+        messageRefs(String(relink(str(e.data, 200000)) ?? ""), (ref) => { const m = /^@msg:(\d+)$/.exec(ref); return m ? ids[Number(m[1])] ?? null : null; }),
+        Number(e.created_at) || now(), Number.isFinite(e.undone_at) ? e.undone_at : null, e.proposed ? 1 : 0);
+    }
+  })();
+}
 
 /** Accepts a Hearth export or a SillyTavern .jsonl. */
 api.post("/chats/import", async (c) => {
@@ -658,14 +949,17 @@ api.post("/chats/import", async (c) => {
   const text = await file.text();
   let title = file.name.replace(/\.(json|jsonl)$/i, "");
   let rows: any[] = [];
+  // A Hearth export carries the chat around its messages too: its world, its calendar, its table.
+  let own: any = null;
 
   try {
     if (/\.jsonl$/i.test(file.name)) {
       rows = text.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => JSON.parse(l));
     } else {
       const j = JSON.parse(text);
-      rows = j.messages ?? [];
+      rows = Array.isArray(j.messages) ? j.messages : [];
       title = j.chat?.title ?? title;
+      if (j.hearth) own = j;
     }
   } catch {
     return c.json({ error: "That file could not be read." }, 400);
@@ -677,21 +971,29 @@ api.post("/chats/import", async (c) => {
     .run(chatId, characterId, title, t, t);
 
   const ins = db.query(
-    "INSERT INTO messages (id, chat_id, role, name, content, created_at, swipes, swipe_index) VALUES (?,?,?,?,?,?,?,?)",
+    "INSERT INTO messages (id, chat_id, role, name, content, created_at, swipes, swipe_index, reasoning) VALUES (?,?,?,?,?,?,?,?,?)",
   );
+  // A Hearth export's own times, when they are in order — what the Story World measured from — or else now,
+  // one apart, in the order they came.
+  const times = rows.map((r) => Number(r?.created_at));
+  const ownTimes = !!own && times.every((x, i) => Number.isFinite(x) && x > 0 && (i === 0 || x >= times[i - 1]));
   let n = 0;
+  const ids: (string | null)[] = [];
   db.transaction(() => {
-    for (const r of rows) {
-      const content = r.content ?? r.mes;
-      if (content === undefined) continue;                    // ST metadata line
+    for (const [i, r] of rows.entries()) {
+      const content = r?.content ?? r?.mes;
+      if (content === undefined) { ids.push(null); continue; }   // ST metadata line
       const isUser = r.role ? r.role === "user" : r.is_user === true;
-      ins.run(uid(), chatId, isUser ? "user" : "assistant", r.name ?? "", String(content), t + n,
+      const id = uid();
+      ids.push(id);
+      ins.run(id, chatId, isUser ? "user" : "assistant", r.name ?? "", String(content), ownTimes ? times[i] : t + n,
         typeof r.swipes === "string" ? r.swipes
           : JSON.stringify(Array.isArray(r.swipes) ? r.swipes : [String(content)]),
-        Number(r.swipe_index ?? r.swipe_id ?? 0));
+        Number(r.swipe_index ?? r.swipe_id ?? 0), typeof r.reasoning === "string" ? r.reasoning : "");
       n++;
     }
   })();
+  if (n && own) restoreWorld(chatId, characterId, own, ids);
 
   if (!n) {
     db.query("DELETE FROM chats WHERE id = ?").run(chatId);
@@ -723,19 +1025,48 @@ export function editsLocked(): boolean {
 
 const LOCKED = { error: "This table does not rewrite what happened." } as const;
 
+/** The reply straight after a player's message, if the next message is one. */
+function replyAfter(id: string): { id: string; chat_id: string; content: string } | null {
+  const me = db.query("SELECT role FROM messages WHERE id = ?").get(id) as any;
+  if (me?.role !== "user") return null;
+  const next = db.query("SELECT n.id, n.chat_id, n.role, n.content FROM messages n, messages me WHERE me.id = ? AND n.chat_id = me.chat_id AND (n.created_at > me.created_at OR (n.created_at = me.created_at AND n.rowid > me.rowid)) ORDER BY n.created_at, n.rowid LIMIT 1").get(id) as any;
+  return next?.role === "assistant" ? next : null;
+}
+
+/**
+ * The time a reply opens on, read again after the player's message before it changed or went. Its "The next
+ * morning," was not counted for being her own skip said again: take the skip out of her message, or the message,
+ * and it is the reply's to count; put one in that the reply already counted, and it is said twice. Only the time
+ * it opens on: what the narrator marked ([[rest: long]]) is the reply's, whatever her message says — the rest has
+ * healed the party.
+ */
+function rereadOpening(chatId: string, reply: { id: string; content: string } | null) {
+  const opens = reply ? openingClause(String(reply.content ?? "")) : "";
+  if (!reply || !opens) return;
+  db.query("UPDATE chronicle SET undone_at = ? WHERE message_id = ? AND kind = 'time' AND source = 'narrator' AND title = ? AND undone_at IS NULL").run(now(), reply.id, opens);
+  openingTime(chatId, reply.id, String(reply.content ?? ""));
+}
+
 /** Messages have no bin — they are cheap and numerous, so removal is direct. */
 api.post("/messages/delete", async (c) => {
   if (editsLocked()) return c.json(LOCKED, 403);
   const { ids } = await c.req.json();
   if (!Array.isArray(ids) || !ids.length) return c.json({ error: "Nothing selected." }, 400);
+  const gone = new Set(ids.map(String));
+  const after = [...gone].map(replyAfter).filter((r): r is NonNullable<typeof r> => !!r && !gone.has(r.id));
+  forgetSteward([...gone], false);
   const stmt = db.query("DELETE FROM messages WHERE id = ?");
   db.transaction((list: string[]) => { for (const id of list) stmt.run(id); })(ids);
+  for (const r of after) rereadOpening(r.chat_id, r);
   return c.json({ deleted: ids.length });
 });
 
 api.delete("/messages/:id", (c) => {
   if (editsLocked()) return c.json(LOCKED, 403);
+  const after = replyAfter(c.req.param("id"));
+  forgetSteward([c.req.param("id")], false);
   db.query("DELETE FROM messages WHERE id = ?").run(c.req.param("id"));
+  if (after) rereadOpening(after.chat_id, after);
   return c.json({ ok: true });
 });
 
@@ -768,6 +1099,63 @@ export function nextSpeaker(chat: any, wanted?: string, roll: () => number = Mat
   if (!cast.length) return undefined;
   if (wanted) return cast.find((m) => m.id === wanted) ?? cast[0];
   if (cast.length === 1) return cast[0];
+
+  // The author's way, when they have chosen one. Whoever the latest message names first — the player's, or a
+  // character's, by their own name, not their house. A player's message that names nobody leaves it to the reply
+  // before it: Jaime asked Arys something, so Arys answers. Naming nobody at all, the next down the list.
+  const order = String(chat.turn_order ?? "");
+  if (order === "named") {
+    const latest = db.query("SELECT role, content, character_id FROM messages WHERE chat_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 2")
+      .all(chat.id) as { role: string; content: string; character_id: string | null }[];
+    // Who can answer: whoever the record has in the scene, and anyone who has spoken in the last few messages — the
+    // record is often a reply behind, and someone who just spoke is plainly there. Not someone only written to:
+    // "I write to my brother Emeric at the Eyrie" named him, and he answered from the Eyrie.
+    const lately = new Set((db.query("SELECT character_id FROM messages WHERE chat_id = ? AND role = 'assistant' ORDER BY created_at DESC, rowid DESC LIMIT 8")
+      .all(chat.id) as any[]).map((r) => r.character_id).filter(Boolean));
+    const reachable = getSettings().story_world === "0" ? cast
+      : (() => { const h = inScene(chat, chronicleOf(chat.id)); return cast.filter((m) => h(m.name) || lately.has(m.id)); })();
+    const mine = latest[0]?.role === "user" ? latest[0] : null;
+    if (mine) {
+      // The first of them the latest message names answers. Spoken to by name, they answer wherever the record last
+      // had them.
+      const spokenTo = addressed(mine.content, cast);
+      if (spokenTo) return spokenTo;
+      const first = calledOn(mine.content, reachable.length ? reachable : cast, null);
+      if (first) return first;
+    }
+    const reply = mine ? latest[1] : latest[0];
+    if (reply && reply.role !== "user") {
+      if (mine) {
+        // My message names nobody: I am answering whoever spoke last — "according to you something is at my door" is
+        // said to Nick, and Nick answers, not Abel because Nick's reply mentioned him, nor the next down the list.
+        // Unless that reply spoke to someone by name — "Abel, grab the crate" — and then the one asked answers.
+        const asked = addressed(reply.content, cast.filter((m) => m.id !== reply.character_id));
+        if (asked) return asked;
+        const lastOne = cast.find((m) => m.id === reply.character_id);
+        if (lastOne) return lastOne;
+      } else {
+        // Sent empty, to let the scene go on: whoever the last reply speaks to, or names, takes it up.
+        const named = calledOn(reply.content, reachable.length ? reachable : cast, reply.character_id ?? "");
+        if (named) return named;
+      }
+    }
+  }
+  // Nobody named: the next is someone in the scene. Left to the list or to whoever has spoken least, Tywin at his
+  // desk across the city answered a feast he was not at. Named, they answer if they are in the scene, or spoken to
+  // (see addressed). With nobody known to be here, the whole cast as before.
+  if (getSettings().story_world !== "0") {
+    const isHere = inScene(chat, chronicleOf(chat.id));
+    const here = cast.filter((m) => isHere(m.name));
+    if (here.length && here.length < cast.length) cast.splice(0, cast.length, ...here);
+    if (cast.length === 1) return cast[0];
+  }
+  if (order === "list" || order === "named") {
+    // The one after whoever spoke last, in the order of the cast; round again from the top.
+    const lastId = (db.query("SELECT character_id FROM messages WHERE chat_id = ? AND role = 'assistant' AND character_id IS NOT NULL ORDER BY created_at DESC, rowid DESC LIMIT 1")
+      .get(chat.id) as any)?.character_id;
+    const i = cast.findIndex((m) => m.id === lastId);
+    return cast[(i + 1) % cast.length];
+  }
 
   // Opening greetings are scripted, not a turn anyone took — counting them
   // would make whoever greeted first always look "quietest" for the very
@@ -891,6 +1279,73 @@ api.post("/chats/:id/auto", async (c) => {
   return c.json({ ok: true });
 });
 
+/** Who answers when the player sends: the quietest, down the list, or whoever the message names first. */
+api.post("/chats/:id/turns", async (c) => {
+  const b = await c.req.json().catch(() => ({}));
+  const order = ["list", "named"].includes(b.order) ? b.order : "";
+  db.query("UPDATE chats SET turn_order = ? WHERE id = ?").run(order, c.req.param("id"));
+  return c.json({ ok: true, order });
+});
+
+/**
+ * Where in a message a person is first named, by their own name — "Arys", not "Oakheart" or "Ser" — as a whole
+ * word; -1 if they are not.
+ */
+/**
+ * The first of the cast a message calls on. In a character's reply the speaker is left out — their own name is all
+ * through their prose — and what is said aloud comes before what is told: in `Jaime glanced at Davren. "Arys, take
+ * the left."` it is Arys who is spoken to. `speaker` is null for the player's own message; a reply with no one
+ * speaking it (the narrator) passes "".
+ */
+export function calledOn(text: string, cast: any[], speaker: string | null = null): any | undefined {
+  const others = cast.filter((m) => m.id !== speaker);
+  const said = String(text ?? "").match(/"[^"]*"|“[^”]*”/g)?.join(" ") ?? "";
+  for (const where of speaker !== null ? [said, String(text ?? "")] : [String(text ?? "")]) {
+    const first = others.map((m) => ({ m, at: firstMention(where, m.name) })).filter((x) => x.at >= 0).sort((a, b) => a.at - b.at)[0];
+    if (first) return first.m;
+  }
+  return undefined;
+}
+
+
+const TITLES = new Set(["ser", "lord", "lady", "king", "queen", "prince", "princess", "maester", "septa", "septon", "bronze", "the", "old", "young", "little", "grand", "high", "sir", "dame"]);
+/** The word a person is called by: the first of their name that is not a title — "Jaime" of "Ser Jaime Lannister". */
+const ownWordOf = (person: string) => person.split(/\s+/).find((w) => w.length > 2 && !TITLES.has(w.toLowerCase())) ?? "";
+
+/**
+ * Spoken to by name, aloud: "Jaime, what do you make of it?", "What do you think, Ser Jaime?" — in what the player's
+ * character says, not what she thinks or writes. Not a list ("Tywin, Jaime and Roose rode out") and not a letter
+ * ("Dear Emeric,"). Whoever is spoken to is there to hear it, whatever the record says of where they were last.
+ */
+export function addressed(text: string, cast: any[]): any | undefined {
+  const quotes = String(text ?? "").match(/"[^"]*"|“[^”]*”/g) ?? [];
+  const words = cast.map((m) => ({ m, own: ownWordOf(m.name).toLowerCase().replace(/[^a-z']/g, "") })).filter((x) => x.own);
+  const anyOwn = words.map((x) => x.own).join("|");
+  const title = "(?:(?:ser|sir|lord|lady|my lord|my lady|prince|princess|maester|king|queen)\\s+)?";
+  let best: { m: any; at: number } | undefined;
+  let offset = 0;
+  for (const q of quotes) {
+    const inner = q.slice(1, -1).toLowerCase();
+    for (const { m, own } of words) {
+      // Opening a sentence and set off by its mark — not when the next word is another of them, or "and": a list.
+      const opening = new RegExp(`(^|[.!?…]\\s+)${title}${own}(?:\\s+[a-z']+)?\\s*[,!?](?!\\s*(?:and\\b|${anyOwn}\\b))`).exec(inner);
+      // Closing a sentence after a comma: "…, Jaime?", "Thank you, Ser Jaime."
+      const closing = new RegExp(`,\\s*${title}${own}(?:\\s+[a-z']+)?\\s*(?:[.!?…]|$)`).exec(inner);
+      const at = Math.min(opening ? opening.index : Infinity, closing ? closing.index : Infinity);
+      if (at < Infinity && (!best || offset + at < best.at)) best = { m, at: offset + at };
+    }
+    offset += q.length + 1;
+  }
+  return best?.m;
+}
+
+export function firstMention(text: string, person: string): number {
+  const own = ownWordOf(person);
+  if (!own) return -1;
+  const m = new RegExp(`(^|[^a-z])${own.toLowerCase().replace(/[^a-z']/g, "")}(?=[^a-z]|$)`).exec(String(text).toLowerCase());
+  return m ? m.index + m[1].length : -1;
+}
+
 // ---- generation -----------------------------------------------------------
 
 const EFFORTS = ["off", "minimal", "low", "medium", "high"] as const;
@@ -918,7 +1373,9 @@ function sampling(s: Record<string, string>) {
  * call, not just the browser's fetch, or the completion is paid for in full and
  * saved after you thought you had cancelled it.
  */
-const running = new Map<string, AbortController>();
+const running = held_(new Map<string, AbortController>(), (m) => { for (const c of m.values()) c.abort(); });
+/** Replies stopped because a newer one began: dropped, not saved, so the newer one is the only one the chat gets. */
+const superseded = new WeakSet<AbortController>();
 
 api.post("/chats/:id/stop", (c) => {
   const ac = running.get(c.req.param("id"));
@@ -947,6 +1404,48 @@ api.get("/chats/:id/running", (c) =>
  * uses. Do not rebuild any of it here: an inspector that can disagree with the
  * real prompt is worse than no inspector at all.
  */
+/** Where each chat's window of the conversation begins (see windowOf). Kept while the server runs; lost, it is chosen again. */
+const windows = held_(new Map<string, string | null>());
+/**
+ * A smaller budget for a chat whose server proved to hold less than Hearth's settings send: learnt once, kept — for
+ * that server only. Moved to a bigger model, the chat has its whole budget back.
+ */
+const fitBudgets = held_(new Map<string, { server: string; tokens: number }>());
+const serverOf = (s: Record<string, string>) => `${s.provider}|${s.provider === "custom" ? s.custom_base ?? "" : ""}|${s.model}`;
+/**
+ * Whether the conversation's window is held steady (see windowOf): for a model on this device or this network, which
+ * keeps what it has read and is slow to read it again. Elsewhere the newest that fits, as it always was.
+ */
+const steadyWindow = (s: Record<string, string>) => s.provider === "custom" && isLocalBase(String(s.custom_base ?? ""));
+/** How much of the conversation a chat may send: the setting, or less if its server has said it holds less. */
+function historyBudget(chatId: string, s: Record<string, string>) {
+  const set = Number(s.context_tokens) > 0 ? Number(s.context_tokens) : 8000;
+  const fit = fitBudgets.get(chatId);
+  return fit && fit.server === serverOf(s) ? Math.min(set, fit.tokens) : set;
+}
+
+/**
+ * A story made to fit a server whose context is smaller than Hearth's settings: the oldest messages left out until
+ * what is sent, with room for the whole reply, is inside it. The server said how many tokens it was sent, so
+ * characters are counted at its own rate rather than guessed. Never the newest two; never beginning on the
+ * narrator's turn, which some chat templates refuse.
+ */
+export function fitToContext(system: string, messages: ChatMessage[], full: { nPrompt: number; nCtx: number; reply: number }) {
+  const text = (m: ChatMessage) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content));
+  const chars = system.length + messages.reduce((n, m) => n + text(m).length, 0);
+  const perChar = full.nPrompt / Math.max(1, chars);
+  let over = full.nPrompt + full.reply + 128 - full.nCtx;
+  const out = [...messages];
+  let dropped = 0;
+  while (over > 0 && out.length > 2) {
+    over -= text(out[0]).length * perChar + 4;
+    out.shift();
+    dropped++;
+  }
+  while (out.length > 2 && out[0].role === "assistant") { out.shift(); dropped++; }
+  return { messages: out, dropped, fits: over <= 0 };
+}
+
 api.post("/chats/:id/generate", async (c) => {
   const chatId = c.req.param("id");
   const { content = "", mode = "reply", guide = "", speaker: speakerId = "" } =
@@ -982,7 +1481,7 @@ api.post("/chats/:id/generate", async (c) => {
    */
   if (mode === "swipe" && getSettings().mode === "tabletop") {
     const allowance = swipeAllowance();
-    const taken = Math.max(1, JSON.parse(swipeTarget?.swipes || "[]").length || 1) - 1;
+    const taken = Math.max(1, swipesOf(swipeTarget).length || 1) - 1;
     if (taken >= allowance) {
       return c.json({
         error: allowance === 0
@@ -992,12 +1491,30 @@ api.post("/chats/:id/generate", async (c) => {
     }
   }
 
+  /*
+   * The host waits their turn too, when the table is taking turns. Only their
+   * own words: an empty reply is the narrator answering whoever just spoke,
+   * which is this machine's job whatever the rotation says.
+   */
+  if (mode === "reply" && content.trim()) {
+    const share = db.query("SELECT * FROM shares WHERE chat_id = ? AND open = 1 LIMIT 1").get(chatId) as any;
+    const turn = share ? turnAt(share) : { on: false, player: null };
+    if (turn.on && turn.player && turn.player !== HOST_SEAT) {
+      const who = seatOrder(share.id).find((p) => p.id === turn.player);
+      return c.json({ error: `It is ${who?.name || "somebody else"}'s turn. Together can hand it to you.` }, 409);
+    }
+  }
+
   const t = now();
   let userMessageId: string | null = null;
   if (mode === "reply" && content.trim()) {
     userMessageId = uid();
     db.query("INSERT INTO messages (id, chat_id, role, name, content, created_at, tokens) VALUES (?,?,?,?,?,?,?)")
       .run(userMessageId, chatId, "user", "", content.trim(), t, Math.round(content.trim().length / 4));
+    // "Three days later, I ride out…": the player's own time, read as the narrator's opening is, before the reply is
+    // written — so the reply, and Story World with it, are on the day the player said, not two readings behind.
+    openingTime(chatId, userMessageId, content.trim());
+    hostSpoke(chatId);
   }
   db.query("UPDATE chats SET updated_at = ? WHERE id = ?").run(t, chatId);
 
@@ -1034,6 +1551,10 @@ api.post("/chats/:id/generate", async (c) => {
   );
 
   const ac = new AbortController();
+  // One reply per chat at a time. One still going — its page gone, its connection dropped — is stopped and let go,
+  // not left to run unseen: a model on a phone answers one request at a time, and the new reply waited behind it.
+  const before = running.get(chatId);
+  if (before) { superseded.add(before); before.abort(); }
   running.set(chatId, ac);
   /*
    * A dropped connection deliberately does NOT stop the reply.
@@ -1094,21 +1615,35 @@ api.post("/chats/:id/generate", async (c) => {
       let full = "";
       let think = "";
       let tokens = 0;
+      let read = 0;
+      // The message this reply was saved as: news it brought in is tied to it, and goes back on the road if it is swiped.
+      let savedId = "";
+      // When the first of the reply came: until then the model was reading what it was sent.
+      let firstAt = 0;
       let failed = false;
       const t0 = Date.now();
 
       try {
         try {
+          // Asked once as it is; and if the server's context is too small for it, once more, made to fit — the
+          // oldest messages left out before any of the reply's length is given up (see fitToContext).
+          let messages = shaped.messages, sampling = a.sampling, fitReply = false;
+          let rethought = false;
+          for (let attempt = 0; ; attempt++) {
+          try {
           for await (const chunk of generate({
             ...connectionFrom(s, a.provider),
             model: a.model,
             system: shaped.system,
-            messages: shaped.messages,
-            sampling: a.sampling,
+            messages,
+            sampling,
             prefill: a.prefill,
             signal: ac.signal,
+            fitReply,
           })) {
-            if (chunk.kind === "usage") { tokens = chunk.tokens; continue; }
+            if (chunk.kind === "usage") { tokens = chunk.tokens; if (chunk.read) read = chunk.read; continue; }
+            if (chunk.kind === "stop") continue;
+            if (!firstAt) firstAt = Date.now();
             if (chunk.kind === "reasoning") {
               think += chunk.text;
               send({ reasoning: chunk.text });
@@ -1117,17 +1652,56 @@ api.post("/chats/:id/generate", async (c) => {
             full += chunk.text;
             send({ delta: chunk.text });
           }
+          // All thinking and no story: asked once more, before saying so. GLM on NanoGPT, told not to think, mostly
+          // does not — and now and then thinks through the whole reply anyway (one in eight, played on the author's
+          // own chat). Twice in a row is rare; once is not worth an error.
+          if (!full.trim() && think.trim() && !ac.signal.aborted && mode !== "continue" && !rethought) {
+            rethought = true;
+            console.log(`[reply] ${a.model} thought through the whole reply (${tokens || Math.round(think.length / 4)} tokens) and wrote nothing; asking again.`);
+            think = "";
+            tokens = 0;
+            send({ notice: "The model thought through the whole reply without writing; asking it again." });
+            continue;
+          }
+          break;
+          } catch (err: any) {
+            if (!(err instanceof ContextFull) || attempt > 0 || full || think || ac.signal.aborted) throw err;
+            const fit = fitToContext(shaped.system, messages, err);
+            messages = fit.messages;
+            // And remembered, so the next turns are sent to fit the first time, from a window that holds still.
+            fitBudgets.set(chatId, { server: serverOf(s), tokens: Math.max(500, Math.floor(fit.messages.reduce((n, m) => n + estimateTokens(String(m.content)) + 4, 0) * 0.9)) });
+            windows.delete(chatId);
+            // Even the newest messages alone are too many: then the reply's room is cut, as for any other asking.
+            fitReply = !fit.fits;
+            console.log(`[fit] the story was ${err.nPrompt} tokens with ${err.reply} for the reply, in ${err.nCtx}: ${fit.dropped} of the oldest messages left out.`);
+          }
+          }
         } catch (err: any) {
           // A stop is not a failure. Whatever arrived before it is kept, so the
           // screen and the database still agree afterwards.
           if (ac.signal.aborted) failed = false;
-          else {
+          // Nor is a connection that broke partway through a reply: on a phone that is the commonest way a
+          // reply ends early, and throwing away the nine paragraphs that did arrive, already read on screen,
+          // for the tenth that did not, is the worst answer. Kept, and said, so Continue can finish it.
+          else if (full.trim().length >= 80) {
+            failed = false;
+            send({ warning: `The reply was cut off (${err?.message ?? "the connection broke"}). What arrived is kept — Continue to finish it.` });
+          } else {
             failed = true;
             send({ error: err?.message ?? "Generation failed." });
           }
         }
 
         if (failed) return;
+        if (superseded.has(ac)) { send({ stopped: true }); return; }
+        // Nothing for the story: not saved as an empty message with only its numbers on it, and said why. A thinking
+        // model can spend the whole reply on thinking, which is kept out of the story and shown nowhere else.
+        if (!full.trim() && !ac.signal.aborted && mode !== "continue") {
+          send({ error: think.trim()
+            ? `The model spent the whole reply thinking and wrote nothing for the story (${tokens || Math.round(think.length / 4)} tokens of thinking). Set Thinking to "No thinking" in generation settings, raise Reply length, or use a model that does not think (Qwen3's Instruct-2507).`
+            : "The model sent back nothing for the story. Try again; if it keeps happening, try another model." });
+          return;
+        }
         // Stopped before any prose arrived — during the thinking phase, say.
         // Saving an empty message would put a blank plate in the thread.
         if (ac.signal.aborted && !full) { send({ stopped: true }); return; }
@@ -1203,7 +1777,9 @@ api.post("/chats/:id/generate", async (c) => {
          * still not leave a Marla behind, and a reply that *was* saved must
          * have her, or the next prompt describes a taproom with nobody in it.
          */
-        if (getSettings().mode === "tabletop") full = applyVerbs(chatId, full, a.playerId);
+        // Not for words written for the player to send, or not: those are a draft, saved nowhere, and what they marked
+        // would be tied to no message and outlive every swipe.
+        if (getSettings().mode === "tabletop" && mode !== "impersonate") full = applyVerbs(chatId, full, a.playerId);
 
         // And extensions get the reply before it is saved, so what an
         // extension changes is what the chat keeps rather than a display trick
@@ -1214,7 +1790,8 @@ api.post("/chats/:id/generate", async (c) => {
         const ms = Date.now() - t0;
         // Not every provider reports usage; a rough estimate beats a blank.
         if (!tokens) tokens = Math.round((full.length + think.length) / 4);
-        const stats = { tokens, ms };
+        const wait = firstAt ? firstAt - t0 : 0;
+        const stats = { tokens, ms, wait, read };
 
         if (mode === "impersonate") {
           send({ done: true, impersonated: full, ...stats });
@@ -1222,23 +1799,33 @@ api.post("/chats/:id/generate", async (c) => {
           const joined = (a.prefill ?? "") + full;
           db.query("UPDATE messages SET content = ?, ms = ?, tokens = ? WHERE id = ?")
             .run(joined, ms, tokens, continuingId);
+          savedId = continuingId;
+          tieNarration(chatId, continuingId, t0);
           send({ done: true, id: continuingId, text: joined, thrown, ...stats });
         } else if (mode === "swipe" && swipeTarget) {
-          const list = JSON.parse(swipeTarget.swipes || "[]");
+          const list = swipesOf(swipeTarget);
           if (!list.length) list.push(swipeTarget.content);
           list.push(full);
           db.query(
-            "UPDATE messages SET content = ?, swipes = ?, swipe_index = ?, reasoning = ?, tokens = ?, ms = ? WHERE id = ?",
-          ).run(full, JSON.stringify(list), list.length - 1, think, tokens, ms, swipeTarget.id);
+            "UPDATE messages SET content = ?, swipes = ?, swipe_index = ?, reasoning = ?, tokens = ?, ms = ?, wait_ms = ?, read_tokens = ? WHERE id = ?",
+          ).run(full, JSON.stringify(list), list.length - 1, think, tokens, ms, wait, read, swipeTarget.id);
+          savedId = swipeTarget.id;
+          // What the Steward made of the reply this one replaced no longer happened.
+          forgetSteward([swipeTarget.id]);
+          tieNarration(chatId, swipeTarget.id, t0);
+          openingTime(chatId, swipeTarget.id, full);
           send({ done: true, id: swipeTarget.id, text: full, swipes: list.length, index: list.length - 1, thrown, ...stats });
         } else {
           const id = uid();
           db.query(
-            `INSERT INTO messages (id, chat_id, role, name, content, created_at, swipes, swipe_index, reasoning, tokens, ms, character_id)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+            `INSERT INTO messages (id, chat_id, role, name, content, created_at, swipes, swipe_index, reasoning, tokens, ms, wait_ms, read_tokens, character_id)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
           ).run(id, chatId, "assistant", who.name, full, now(), JSON.stringify([full]), 0,
-                think, tokens, ms, who.id ?? null);
-          send({ done: true, id, text: full, swipes: 1, index: 0, name: who.name, avatar: who.avatar ?? "", thrown, ...stats });
+                think, tokens, ms, wait, read, who.id ?? null);
+          savedId = id;
+          tieNarration(chatId, id, t0);
+          openingTime(chatId, id, full);
+          send({ done: true, id, text: full, swipes: 1, index: 0, name: who.name, avatar: who.avatar ?? "", character_id: who.id ?? null, thrown, ...stats });
         }
       } finally {
         clearInterval(beat);
@@ -1251,6 +1838,22 @@ api.post("/chats/:id/generate", async (c) => {
         // awaited and never allowed to throw: a failed note is a missing note,
         // not a broken reply.
         if (!failed && !ac.signal.aborted) takeNote(chatId).catch(() => {});
+        // And the Steward, on the same terms: a failed reading is a gap in the
+        // records, never a broken reply.
+        if (!failed && !ac.signal.aborted) stewardTurn(chatId).catch(() => {});
+        // The threat this reply was handed has had its reply; it was a scene to start, not a standing order. Only that
+        // one — any other waits its turn — and marked with the reply that played it, so a swipe gives it back.
+        // A draft written for the player (impersonate) is saved nowhere: it plays no threat and brings in no news.
+        const replied = !failed && !ac.signal.aborted && !!savedId;
+        if (replied) {
+          const played = threatToPlay(chronicleOf(chatId), t0);
+          if (played) db.query("UPDATE chronicle SET undone_at = ?, data = ? WHERE id = ?")
+            .run(now(), JSON.stringify({ ...dataOf(played), played_by: savedId }), played.id);
+        }
+        // News that was due: did this reply bring it in? If not, it is offered again — a few times, then dropped.
+        if (replied) { try { settleNews(chatId, full, savedId); } catch (e) { console.error("[news]", e); } }
+        // And the Offstage, when a day has turned: what the people nobody is watching do.
+        if (!failed && !ac.signal.aborted) offstageTurn(chatId).catch(() => {});
       }
     },
     // Same reasoning as the dropped connection above: the reader going away
@@ -1267,14 +1870,28 @@ api.post("/chats/:id/generate", async (c) => {
   });
 });
 
+/**
+ * A message's alternates, as a list of strings, whatever is stored: a reply imported from elsewhere, or a row
+ * half-written when the app was killed, must never make saving the next swipe throw — that loses the reply.
+ */
+function swipesOf(m: { swipes?: unknown } | null | undefined): string[] {
+  try {
+    const v = typeof m?.swipes === "string" ? JSON.parse(m.swipes || "[]") : m?.swipes;
+    return Array.isArray(v) ? v.map((x) => String(x ?? "")) : [];
+  } catch { return []; }
+}
+
 api.post("/messages/:id/swipe", async (c) => {
   const { index } = await c.req.json();
   const m = db.query("SELECT * FROM messages WHERE id = ?").get(c.req.param("id")) as any;
   if (!m) return c.json({ error: "Message not found." }, 404);
-  const list = JSON.parse(m.swipes || "[]");
+  const list = swipesOf(m);
   if (!list[index]) return c.json({ error: "No such alternate." }, 400);
+  if (index !== m.swipe_index) forgetSteward([m.id]);
   db.query("UPDATE messages SET content = ?, swipe_index = ? WHERE id = ?")
     .run(list[index], index, m.id);
+  // The take chosen opens on its own time — "Two days later" — read as a new reply's is.
+  if (index !== m.swipe_index && m.role === "assistant") openingTime(m.chat_id, m.id, String(list[index] ?? ""));
   return c.json({ ok: true, content: list[index] });
 });
 
@@ -1295,6 +1912,7 @@ api.post("/import/settings", async (c) => {
   } catch {
     return c.json({ error: "That is not readable JSON." }, 400);
   }
+  if (!json || typeof json !== "object" || Array.isArray(json)) return c.json({ error: "That isn't a SillyTavern settings file." }, 400);
 
   const pu = json.power_user ?? {};
   const names: Record<string, string> = pu.personas ?? json.personas ?? {};
@@ -1357,9 +1975,10 @@ api.post("/import/settings", async (c) => {
     const { name, data } = fromSillyTavern(oai);
     const label = oai.preset_settings_openai || name;
     if (Object.keys(data).length) {
+      const pid = uid();
       db.query("INSERT INTO presets (id, name, data, is_active, created_at) VALUES (?,?,?,?,?)")
-        .run(uid(), label, JSON.stringify(data), 0, now());
-      importScriptsFrom(oai, label);
+        .run(pid, label, JSON.stringify(data), 0, now());
+      importScriptsFrom(oai, label, pid);
       preset = label;
     }
   }
@@ -1376,7 +1995,53 @@ api.post("/import/settings", async (c) => {
 api.put("/messages/:id", async (c) => {
   if (editsLocked()) return c.json(LOCKED, 403);
   const { content } = await c.req.json();
-  db.query("UPDATE messages SET content = ? WHERE id = ?").run(content, c.req.param("id"));
+  // Checked before anything is taken back: an edit that cannot be saved changes nothing.
+  if (typeof content !== "string") return c.json({ error: "An edit needs the new words." }, 400);
+  const m = db.query("SELECT chat_id, role, content, swipes, swipe_index FROM messages WHERE id = ?").get(c.req.param("id")) as any;
+  if (!m) return c.json({ error: "Message not found." }, 404);
+  // An edit is the same take in the author's own words, not another take: that is what a swipe is for. So what
+  // happened stays — the threat the reply played is not handed to the next to play again, the day it set off is not
+  // decided over with other dice, a death said yes to is not asked about again — and only what the new words no
+  // longer say goes. Before, any edit counted as a new take, and a typo fixed did all of that.
+  const id = c.req.param("id");
+  const was = String(m?.content ?? ""), is = String(content ?? "");
+  const settled = m?.role === "assistant" ? newsSettledBy(id) : [];
+  // The Steward's reading of the words is taken back, and read again from the new ones.
+  forgetSteward([id], true, false);
+  // The words changed: a reading of the old ones still under way is not kept, and who is here is read again.
+  if (m) { changedAt.set(id, ++storyChanges); worldChanged(m.chat_id); }
+  if (m) {
+    const before: Passage[] = [{ id, who: "", text: was }], after: Passage[] = [{ id, who: "", text: is }];
+    const marks = (t: string) => (t.match(/\[\[[^\]]*\]\]/g) ?? []).join("\n");
+    const opening = openingClause(was);
+    for (const e of liveEntries(chronicleOf(m.chat_id))) {
+      if (e.message_id !== id || e.source !== "narrator") continue;
+      // What was quoted from the old words and is not in the new: "Eddard Stark was dead" made "was alive" — gone,
+      // with what followed it. Only the story's own quotes: a death's follow-ups say "has died" in their own words.
+      if (e.evidence) { if (findEvidence(e.evidence, before) && !findEvidence(e.evidence, after)) undoEntry(e.id, now()); continue; }
+      // The time it opens on, when that is what changed: read again below.
+      if (e.kind === "time" && opening && e.title === opening) { if (openingClause(is) !== opening) undoEntry(e.id, now()); continue; }
+      // What the narrator marked ([[passed: 2 days]], [[event: …]]), when the marks changed: it goes with them, as
+      // it always has. A mark is not run again — a rest would heal twice.
+      if (marks(was) !== marks(is)) undoEntry(e.id, now());
+    }
+  }
+  // News it brought in, or let go by, read again from the new words.
+  editedNews(id, settled, is);
+  // The take on screen is the one changed: kept in its place among the swipes too, or moving away from it and back
+  // would bring the old words back — and the Story World, which read the new ones, would disagree with the story.
+  let swipes = m?.swipes ?? null;
+  try {
+    const list = JSON.parse(swipes || "null");
+    if (Array.isArray(list) && Number.isInteger(m.swipe_index) && m.swipe_index >= 0 && m.swipe_index < list.length) {
+      list[m.swipe_index] = content;
+      swipes = JSON.stringify(list);
+    }
+  } catch {}
+  db.query("UPDATE messages SET content = ?, swipes = ? WHERE id = ?").run(content, swipes, c.req.param("id"));
+  // The time it opens on was taken back with the old words; read again from the new ones, as a new reply's is.
+  if (m?.role === "assistant" || m?.role === "user") openingTime(m.chat_id, c.req.param("id"), String(content ?? ""));
+  if (m?.role === "user") rereadOpening(m.chat_id, replyAfter(c.req.param("id")));
   return c.json({ ok: true });
 });
 
@@ -1520,6 +2185,90 @@ api.delete("/avatar/packs/:id", (c) => {
   if (!id || !existsSync(dir)) return c.json({ error: "No such pack." }, 404);
   rmSync(dir, { recursive: true, force: true });
   return c.json({ ok: true });
+});
+
+// ---- music ----------------------------------------------------------------
+
+// Under uploads, so a full backup carries the music and a restore brings it back, as it does the pictures.
+const MUSIC = join(UPLOADS, "music");
+const MUSIC_MOST = 150 * 1024 * 1024;
+
+/** Every track, by title. */
+api.get("/music", (c) =>
+  c.json(db.query("SELECT id, title, type, size, created_at FROM tracks ORDER BY title COLLATE NOCASE").all()));
+
+/** Files brought in, one or many: each kept, named after its file. What is not audio is said, and left out. */
+api.post("/music", async (c) => {
+  const form = await c.req.formData().catch(() => null);
+  if (!form) return c.json({ error: "No files received." }, 400);
+  mkdirSync(MUSIC, { recursive: true });
+  const added: any[] = [], skipped: string[] = [];
+  for (const f of form.getAll("files")) {
+    if (!(f instanceof File)) continue;
+    const kind = audioKind(f.name);
+    if (!kind) { skipped.push(`${f.name} (not a sound file Hearth can play)`); continue; }
+    if (f.size > MUSIC_MOST) { skipped.push(`${f.name} (over ${MUSIC_MOST / 1024 / 1024} MB)`); continue; }
+    const id = uid();
+    const file = `${id}.${kind.ext}`;
+    writeFileSync(join(MUSIC, file), new Uint8Array(await f.arrayBuffer()));
+    const row = { id, title: titleOf(f.name), file, type: kind.type, size: f.size, created_at: now() };
+    db.query("INSERT INTO tracks (id, title, file, type, size, created_at) VALUES (?,?,?,?,?,?)")
+      .run(row.id, row.title, row.file, row.type, row.size, row.created_at);
+    added.push({ id, title: row.title, type: row.type, size: row.size, created_at: row.created_at });
+  }
+  return c.json({ added, skipped });
+});
+
+api.put("/music/:id", async (c) => {
+  const b = await c.req.json().catch(() => ({}));
+  const title = text(b.title).replace(/\s+/g, " ").trim().slice(0, 120);
+  if (!title) return c.json({ error: "A track needs a title." }, 400);
+  const r = db.query("UPDATE tracks SET title = ? WHERE id = ?").run(title, c.req.param("id"));
+  return r.changes ? c.json({ ok: true }) : c.json({ error: "No such track." }, 404);
+});
+
+/** Gone for good, file and all, and out of every chat's playlist. */
+api.delete("/music/:id", (c) => {
+  const id = c.req.param("id");
+  const row = db.query("SELECT file FROM tracks WHERE id = ?").get(id) as any;
+  if (!row) return c.json({ error: "No such track." }, 404);
+  try { rmSync(join(MUSIC, row.file)); } catch {}
+  db.query("DELETE FROM tracks WHERE id = ?").run(id);
+  for (const ch of db.query("SELECT id, music FROM chats WHERE music LIKE ?").all(`%${id}%`) as any[]) {
+    const p = playlistOf(ch.music);
+    db.query("UPDATE chats SET music = ? WHERE id = ?").run(JSON.stringify({ ...p, tracks: p.tracks.filter((t) => t !== id) }), ch.id);
+  }
+  return c.json({ ok: true });
+});
+
+/** The sound itself: the whole file, or the part a player asks for. */
+api.get("/music/:id/play", (c) => {
+  const row = db.query("SELECT file, type FROM tracks WHERE id = ?").get(c.req.param("id")) as any;
+  const path = row ? join(MUSIC, row.file) : "";
+  let size = 0;
+  try { size = row ? statSync(path).size : 0; } catch {}
+  if (!row || !size) return c.json({ error: "That track is not here any more." }, 404);
+  const want = rangeOf(c.req.header("range"), size);
+  const head = { "content-type": row.type, "accept-ranges": "bytes", "cache-control": "no-store" };
+  if (want === "bad") return new Response(null, { status: 416, headers: { ...head, "content-range": `bytes */${size}` } });
+  const { start, end } = want ?? { start: 0, end: size - 1 };
+  const bytes = new Uint8Array(end - start + 1);
+  const fd = openSync(path, "r");
+  try { readSync(fd, bytes, 0, bytes.length, start); } finally { closeSync(fd); }
+  return new Response(bytes as unknown as BodyInit, {
+    status: want ? 206 : 200,
+    headers: { ...head, "content-length": String(bytes.length), ...(want ? { "content-range": `bytes ${start}-${end}/${size}` } : {}) },
+  });
+});
+
+/** A chat's playlist: which of your tracks play under it, and whether shuffled. Tracks that are not yours are left out. */
+api.put("/chats/:id/music", async (c) => {
+  const b = await c.req.json().catch(() => ({}));
+  const p = playlistOf(b);
+  const known = new Set((db.query("SELECT id FROM tracks").all() as any[]).map((t) => t.id));
+  const kept = { tracks: p.tracks.filter((t) => known.has(t)), shuffle: p.shuffle };
+  const r = db.query("UPDATE chats SET music = ? WHERE id = ?").run(JSON.stringify(kept), c.req.param("id"));
+  return r.changes ? c.json(kept) : c.json({ error: "No such chat." }, 404);
 });
 
 // ---- wallpapers -----------------------------------------------------------
@@ -1732,10 +2481,16 @@ api.post("/chats/delete", async (c) => {
 
 /** Chats grouped under the character they belong to. */
 api.get("/cast", (c) => {
-  const cast = db.query(
-    `SELECT id, name, avatar, description, world FROM characters
-     WHERE deleted_at IS NULL AND ${worldWhere()} ORDER BY name COLLATE NOCASE`,
-  ).all() as any[];
+  // One character by id, whichever room it belongs to: the chat list of the chat you have open. Filtered by the
+  // room, a story chat left open after switching to the table listed "No chats yet" for its own character, and
+  // read as every chat gone.
+  const only = c.req.query("character");
+  const cast = (only
+    ? db.query("SELECT id, name, avatar, description, world FROM characters WHERE id = ? AND deleted_at IS NULL").all(only)
+    : db.query(
+      `SELECT id, name, avatar, description, world FROM characters
+       WHERE deleted_at IS NULL AND ${worldWhere()} ORDER BY name COLLATE NOCASE`,
+    ).all()) as any[];
   const chats = db
     .query(`SELECT id, character_id, title, updated_at,
                    (SELECT COUNT(*) FROM messages WHERE messages.chat_id = chats.id) AS turns,
@@ -1760,17 +2515,59 @@ api.post("/messages/:id/branch", (c) => {
 
   const newId = uid();
   const t = now();
+  /*
+   * Everything about the chat comes across, the way carrying on already did.
+   *
+   * This listed a handful of columns and left the rest behind — who is in the
+   * scene, which persona you are playing, where everyone is standing, the
+   * wallpaper, the sound, the campaign — so switching to a branch quietly
+   * switched all of those back to defaults: a group scene became a one-on-one
+   * with whoever started it, and the player became somebody else. Branching
+   * is "the same story, told again from here"; only what genuinely belongs
+   * to the moment is left out.
+   *
+   * The fight is the exception. It describes the end of the parent, and a
+   * branch from three exchanges before the wolves arrived must not open with
+   * them already mid-fight.
+   */
   db.query(
     `INSERT INTO chats (id, character_id, title, created_at, updated_at, parent_chat_id, branch_note,
-                        author_note, note_depth, auto_lore_book_id, auto_lore_asked, auto_lore_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+                        author_note, note_depth, wallpaper, persona_id, is_group, auto_reply, scenario,
+                        location, fight, campaign, campaign_asked, accent, ambience,
+                        auto_lore_book_id, auto_lore_asked, auto_lore_at, apocrypha, calendar)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
   ).run(newId, src.character_id, `${src.title} — branch`, t, t, src.id,
         (m.content ?? "").slice(0, 80), src.author_note ?? "", src.note_depth ?? 2,
+        src.wallpaper ?? "", src.persona_id ?? null, src.is_group ?? 0, src.auto_reply ?? 0,
+        src.scenario ?? "", src.location ?? "", "", src.campaign ?? "", src.campaign_asked ?? 0,
+        src.accent ?? "", src.ambience ?? "",
         // A branch is the same story told again from a fork, so it keeps its
         // parent's record-keeping. Without this, every branch asks where to
         // file its notes all over again — and branching is exactly the moment
         // you least want to be interrupted with a question you have answered.
-        src.auto_lore_book_id ?? null, src.auto_lore_asked ?? 0, src.auto_lore_at ?? 0);
+        // (It is then given a copy of that book to write into: ownNotesBook, below.)
+        src.auto_lore_book_id ?? null, src.auto_lore_asked ?? 0, src.auto_lore_at ?? 0,
+        // And its place in the plan, as a copy: from here the two go their
+        // own ways through the same book.
+        src.apocrypha ?? "",
+        // The same calendar: the story is still counting the same days.
+        src.calendar ?? "");
+
+  // The room — every member of a group, in order — and the people the
+  // narrator has introduced, who are part of the story so far.
+  const members = db.query(
+    "SELECT character_id, position, muted FROM chat_members WHERE chat_id = ? ORDER BY position",
+  ).all(src.id) as any[];
+  const addMember = db.query(
+    "INSERT INTO chat_members (id, chat_id, character_id, position, muted) VALUES (?,?,?,?,?)",
+  );
+  const npcs = db.query("SELECT name, brief, avatar, created_at FROM npcs WHERE chat_id = ? AND deleted_at IS NULL")
+    .all(src.id) as any[];
+  const addNpc = db.query("INSERT INTO npcs (id, chat_id, name, brief, avatar, created_at) VALUES (?,?,?,?,?,?)");
+  db.transaction(() => {
+    for (const x of members) addMember.run(uid(), newId, x.character_id, x.position, x.muted ?? 0);
+    for (const n of npcs) addNpc.run(uid(), newId, n.name, n.brief, n.avatar, n.created_at);
+  })();
 
   /*
    * Lorebooks pinned to the chat come along too.
@@ -1796,11 +2593,51 @@ api.post("/messages/:id/branch", (c) => {
     `INSERT INTO messages (id, chat_id, role, name, content, created_at, swipes, swipe_index, reasoning, tokens, ms)
      VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
   );
+  // Which copy each message became, so the chronicle can follow them across.
+  const kept = new Map<string, string>();
   db.transaction(() => {
-    for (const r of rows)
-      ins.run(uid(), newId, r.role, r.name, r.content, r.created_at, r.swipes, r.swipe_index,
+    for (const r of rows) {
+      const copy = uid();
+      kept.set(r.id, copy);
+      ins.run(copy, newId, r.role, r.name, r.content, r.created_at, r.swipes, r.swipe_index,
               r.reasoning ?? "", r.tokens ?? 0, r.ms ?? 0);
+    }
   })();
+
+  // The story so far, exactly as far as the fork and no further.
+  copyChronicle(forBranch(chronicleOf(src.id), kept, m.created_at), newId);
+  // And where its keepers had got to. The Steward had read the parent as far as it had — never past the fork,
+  // which is as far as this one goes — so the copied messages are not all "unread" to be read and paid for again;
+  // and the Offstage's day is the day the story stands at here.
+  db.query("UPDATE chats SET turn_order = ? WHERE id = ?").run(src.turn_order ?? "", newId);
+  db.query("UPDATE chats SET steward_at = ?, offstage_day = ? WHERE id = ?").run(
+    Math.min(Number(src.steward_at) || 0, m.created_at),
+    (Number(src.offstage_day) ?? -1) >= 0 ? clockOf(calendarOf(newId), chronicleOf(newId)).day : -1, newId);
+
+  /*
+   * And a notes book of its own.
+   *
+   * A branch used to go on writing into its parent's book, so two versions of
+   * one story filed contradictory notes in the same place and each was fed
+   * the other's. It now writes into a copy, named for what it is. Only for
+   * branches made from here on: a branch that already shares a book is left
+   * sharing it until somebody asks for it to be split (/own-notes, below).
+   */
+  const notes = ownNotesBook(newId);
+  // The copy as the book stood at the fork. What was added after the story went on past this point — notes on
+  // scenes the branch never had, a goal "come to pass" in the parent's later days — is the parent's future, not
+  // the branch's. Kept: anything written before the next message after the fork existed, which is what the branch has.
+  const next = (db.query("SELECT MIN(created_at) t FROM messages WHERE chat_id = ? AND created_at > ?").get(src.id, m.created_at) as any)?.t;
+  if (notes && next) {
+    const book = db.query("SELECT entries FROM lorebooks WHERE id = ?").get(notes) as any;
+    try {
+      const all = JSON.parse(book?.entries || "[]");
+      if (Array.isArray(all)) {
+        const kept = all.filter((e: any) => !(Number(e?.added_at) >= next));
+        if (kept.length !== all.length) db.query("UPDATE lorebooks SET entries = ? WHERE id = ?").run(JSON.stringify(kept), notes);
+      }
+    } catch {}
+  }
 
   return c.json({ id: newId, copied: rows.length });
 });
@@ -1886,8 +2723,8 @@ api.post("/chats/:id/carry-on", async (c) => {
     `INSERT INTO chats (id, character_id, title, created_at, updated_at, parent_chat_id, branch_note,
                         author_note, note_depth, wallpaper, persona_id, is_group, auto_reply, scenario,
                         location, fight, campaign, campaign_asked, accent, ambience,
-                        auto_lore_book_id, auto_lore_asked, auto_lore_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+                        auto_lore_book_id, auto_lore_asked, auto_lore_at, apocrypha, calendar)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
   ).run(
     newId, src.character_id, carriedTitle(src.title || char.name), t, t, src.id,
     "Summed up and carried on",
@@ -1900,6 +2737,9 @@ api.post("/chats/:id/carry-on", async (c) => {
     // transcript this chat does not have: with the old timestamp every message
     // in the new chat would read as already covered.
     0,
+    // Still in the same scene of the same plan: carrying on is not starting over.
+    src.apocrypha ?? "",
+    src.calendar ?? "",
   );
 
   /*
@@ -1921,6 +2761,11 @@ api.post("/chats/:id/carry-on", async (c) => {
     for (const m of members) addMember.run(uid(), newId, m.character_id, m.position, m.muted ?? 0);
   })();
 
+  // The same story, so all of what has happened in it so far.
+  copyChronicle(forCarryOn(chronicleOf(src.id)), newId);
+  // Who answers when the player sends goes on as it was.
+  db.query("UPDATE chats SET turn_order = ? WHERE id = ?").run(src.turn_order ?? "", newId);
+
   // The books pinned to the old chat, exactly as a branch inherits them.
   const pinned = db
     .query("SELECT book_id FROM lorebook_links WHERE scope = 'chat' AND target_id = ?")
@@ -1939,10 +2784,8 @@ api.post("/chats/:id/carry-on", async (c) => {
    * gets one made for it: refusing to carry on because of a question nobody
    * answered would be a strange place to stop.
    */
-  let bookId: string | null = src.auto_lore_book_id ?? null;
-  if (bookId && !db.query("SELECT id FROM lorebooks WHERE id = ? AND deleted_at IS NULL").get(bookId)) {
-    bookId = null;
-  }
+  // Including a book that was replaced by a re-imported copy of itself.
+  let bookId: string | null = notesBookOf(src.id);
   if (!bookId) {
     bookId = uid();
     db.query("INSERT INTO lorebooks (id, name, entries, created_at, world) VALUES (?,?,?,?,?)")
@@ -1961,9 +2804,8 @@ api.post("/chats/:id/carry-on", async (c) => {
 
   const book = db.query("SELECT * FROM lorebooks WHERE id = ?").get(bookId) as any;
   const entries = readEntries(book);
-  entries.push(normaliseEntry(carryEntry(summary, src.title || char.name)));
   db.query("UPDATE lorebooks SET entries = ? WHERE id = ?")
-    .run(JSON.stringify(entries), bookId);
+    .run(JSON.stringify(stampEntries(entries, [...entries, normaliseEntry(carryEntry(summary, src.title || char.name))], now())), bookId);
 
   /*
    * And the last thing that was said, word for word.
@@ -2012,7 +2854,34 @@ function softDelete(table: BinTable, ids: string[]) {
  * See src/starter.ts for why it is a narrator and why a deleted one stays
  * deleted.
  */
+/**
+ * Rows whose parent is gone for good — a chat's chronicle after the chat was emptied out of the bin. Deleting the
+ * parent takes them with it, by the database's own rule; on the phone that rule was switched off after the first
+ * save of every session (see flush in mobile/server/db.mobile.ts), and what it should have taken stayed, out of
+ * reach of anything. Parents first, so a chat whose character went takes its own with it.
+ */
+export function dropOrphans(): number {
+  const gone: [string, string, string][] = [
+    ["chats", "character_id", "characters"],
+    ["messages", "chat_id", "chats"], ["npcs", "chat_id", "chats"], ["rolls", "chat_id", "chats"],
+    ["chronicle", "chat_id", "chats"], ["steward_runs", "chat_id", "chats"], ["offstage_runs", "chat_id", "chats"],
+    ["shares", "chat_id", "chats"], ["chat_members", "chat_id", "chats"], ["chat_members", "character_id", "characters"],
+    ["lorebook_links", "book_id", "lorebooks"], ["players", "share_id", "shares"],
+  ];
+  let n = 0;
+  db.transaction(() => {
+    for (const [t, col, parent] of gone) {
+      try { n += db.query(`DELETE FROM ${t} WHERE ${col} IS NOT NULL AND ${col} NOT IN (SELECT id FROM ${parent})`).run().changes; } catch { /* a table this copy does not have */ }
+    }
+  })();
+  if (n) console.log(`[tidy] ${n} row(s) left behind by something deleted for good were cleared.`);
+  return n;
+}
+
 export function ensureStarterCharacter() {
+  dropOrphans();
+  repairBranchReading();
+  repairBranchLinks();
   if (!libraryIsEmpty(db)) return;
   db.query(
     `INSERT INTO characters
@@ -2155,21 +3024,44 @@ api.post("/wipe", async (c) => {
 
 // ---- export ---------------------------------------------------------------
 
-/** The database plus every uploaded image, as one downloadable archive. */
-api.get("/backup/export", async (c) => {
-  const { zipSync } = await import("fflate");
-  const { readdirSync, readFileSync, statSync } = await import("node:fs");
+/**
+ * The database plus every uploaded image, as one downloadable archive.
+ *
+ * Streamed, a megabyte at a time, and stored rather than compressed. It used
+ * to build the whole zip in memory before sending a byte — every picture, the
+ * database, and the compressed copy of all of it at once. A 190 MB library
+ * took the server to 770 MB to export, which a desktop shrugs at and a phone
+ * does not: Android kills the app, or the zip takes so long to build on a
+ * phone's processor that the download gives up waiting for its first byte.
+ * Either way "export" did nothing at all, on exactly the device where a
+ * backup matters most. Now the first bytes leave at once and memory stays
+ * around one chunk, whatever the library weighs. The pictures are already
+ * compressed, so storing them costs nothing; the database is the only thing
+ * that would shrink, and it is not worth a phone's minute of CPU.
+ */
+api.get("/backup/export", async () => {
+  const { Zip, ZipPassThrough } = await import("fflate");
+  const { closeSync, openSync, readSync, readdirSync, statSync } = await import("node:fs");
 
-  // Fold the write-ahead log back in so the copied file is complete.
-  try { db.exec("PRAGMA wal_checkpoint(TRUNCATE)"); } catch {}
+  // Everything still in memory or in a write-ahead log, onto disk first.
+  settle();
 
-  const files: Record<string, Uint8Array> = {};
+  const files: [name: string, path: string][] = [];
   const add = (name: string, path: string) => {
-    try { files[name] = new Uint8Array(readFileSync(path)); } catch {}
+    try { if (statSync(path).isFile()) files.push([name, path]); } catch {}
   };
 
   add("hearth.db", join(DATA, "hearth.db"));
   for (const extra of [".env", "lumiverse.identity"]) add(extra, join(DATA, extra));
+  // A phone that had to rebuild a damaged database keeps the original beside
+  // it, with a report (mobile/server/db.mobile.ts). The phone's storage is
+  // out of reach without a cable, so a backup is how that file gets to a
+  // computer, where better tools can have another go at it.
+  try {
+    for (const f of readdirSync(DATA)) {
+      if (/^hearth\.db\.damaged-|^recovery-.*\.txt$/.test(f)) add(`recovery/${f}`, join(DATA, f));
+    }
+  } catch {}
 
   const walk = (dir: string, prefix: string) => {
     let entries: string[] = [];
@@ -2184,9 +3076,58 @@ api.get("/backup/export", async (c) => {
   };
   walk(UPLOADS, "uploads/");
 
-  const zipped = zipSync(files, { level: 6 });
+  // fflate hands over finished zip bytes here; pull() below passes them on.
+  const ready: Uint8Array[] = [];
+  let done = false;
+  let failed: Error | null = null;
+  const zip = new Zip((err, chunk, final) => {
+    if (err) { failed = err; return; }
+    ready.push(chunk);
+    if (final) done = true;
+  });
+
+  let next = 0;
+  let open: { entry: InstanceType<typeof ZipPassThrough>; fd: number } | null = null;
+  const buf = new Uint8Array(1 << 20);
+
+  const body = new ReadableStream<Uint8Array>({
+    // Called only when the reader wants more, so nothing piles up: each call
+    // reads until it has something to hand over, and no further.
+    pull(controller) {
+      try {
+        while (!ready.length && !done && !failed) {
+          if (!open) {
+            if (next >= files.length) { zip.end(); continue; }
+            const [name, path] = files[next++];
+            let fd: number;
+            try { fd = openSync(path, "r"); } catch { continue; }
+            const entry = new ZipPassThrough(name);
+            zip.add(entry);
+            open = { entry, fd };
+          }
+          const n = readSync(open.fd, buf, 0, buf.length, null);
+          if (n > 0) open.entry.push(buf.slice(0, n), false);
+          else {
+            closeSync(open.fd);
+            open.entry.push(new Uint8Array(0), true);
+            open = null;
+          }
+        }
+        if (failed) return controller.error(failed);
+        while (ready.length) controller.enqueue(ready.shift()!);
+        if (done) controller.close();
+      } catch (e) {
+        if (open) { try { closeSync(open.fd); } catch {} open = null; }
+        controller.error(e);
+      }
+    },
+    cancel() {
+      if (open) { try { closeSync(open.fd); } catch {} open = null; }
+    },
+  });
+
   const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-");
-  return new Response(zipped, {
+  return new Response(body, {
     headers: {
       "content-type": "application/zip",
       "content-disposition": `attachment; filename="hearth-backup-${stamp}.zip"`,
@@ -2218,9 +3159,12 @@ export type Assembled = {
   prefill?: string;
   sections: { label: string; content: string; chars: number }[];
   lore: { id: string; comment: string; keys: string[]; via: string; position: string; chars: number }[];
+  remembered: ReturnType<typeof recall> | null;
   sampling: ReturnType<typeof sampling>;
   model: string;
   provider: string;
+  /** How much of it, roughly, is the conversation itself: the part that gives way when everything is too much. */
+  historyTokens: number;
 };
 
 /**
@@ -2235,15 +3179,42 @@ export type Assembled = {
  * inspector passes the text sitting in the composer so lore fires against it
  * exactly as it will on send; generate saves the turn first and stages nothing.
  */
-export function assemble(
+/**
+ * Everything the model sees, within the context the settings give it — the card, the preset, the lorebook, Story
+ * World, the plan, the chronicle, the conversation, and room for the reply — not the conversation alone, with the
+ * rest piled on top of it: a context of 9,000 sent 13,000 and more. Built once to measure what everything but the
+ * conversation takes, and, if it is all too much, once more with the conversation given what is left. Worked out
+ * from the rest, not from what the conversation came to, so its window still holds still from turn to turn.
+ */
+export function assemble(chat: any, mode: string, guide: string, stagedUser = "", speaker?: any): Assembled {
+  // The first build only measures. Where the window starts is the build that is sent's to say: let the measuring
+  // one move it and the two would pull it back and forth every turn, and a local server would read it all again.
+  const held = windows.get(chat.id);
+  const first = assembleWith(chat, mode, guide, stagedUser, speaker);
+  const s = withPreset(getSettings());
+  const context = Number(s.context_tokens) > 0 ? Number(s.context_tokens) : 8000;
+  const reply = Number(first.sampling.maxTokens) > 0 ? Number(first.sampling.maxTokens) : 0;
+  const sent = estimateTokens(first.system) + first.messages.reduce((n, m) => n + estimateTokens(m.content) + 4, 0) + estimateTokens(first.prefill ?? "");
+  if (sent + reply <= context) return first;
+  const rest = sent - first.historyTokens;
+  // The conversation's share: what the rest and the reply leave, and never so little it is not a conversation.
+  const share = Math.max(600, context - reply - rest - 64);
+  if (held === undefined) windows.delete(chat.id); else windows.set(chat.id, held);
+  return assembleWith(chat, mode, guide, stagedUser, speaker, share);
+}
+
+function assembleWith(
   chat: any,
   mode: string,
   guide: string,
   stagedUser = "",
   speaker?: any,
+  /** The conversation's share of the context, when everything else has been measured. */
+  conversation?: number,
 ): Assembled {
   const staged = String(stagedUser ?? "").trim();
-  const s = withPreset(getSettings());
+  let s = withPreset(getSettings());
+  if (conversation) s = { ...s, context_tokens: String(conversation) };
   const cast = membersOf(chat);
   // Whose reply this is. Everyone else in the room is described, not written.
   const char = (speaker ??
@@ -2265,9 +3236,19 @@ export function assemble(
   // Continue resumes the last reply and swipe replaces it. Either way that
   // message leaves the history, or the model is asked to write it twice.
   let prefill: string | undefined;
+  let replacing: string | null = null;
   if ((mode === "continue" || mode === "swipe") && history[history.length - 1]?.role === "assistant") {
     if (mode === "continue") prefill = history[history.length - 1].content;
+    else replacing = history[history.length - 1].id ?? null;
     history = history.slice(0, -1);
+  }
+
+  // Old tracker sheets leave what is sent after the latest few messages: each was the state as it was then,
+  // and a stack of them is tokens spent on telling the model something no longer true. The chat keeps them.
+  const keepSheets = Number(s.tracker_keep);
+  if (Number.isFinite(keepSheets) && keepSheets > 0 && keepSheets <= 30) {
+    const cut = history.length - keepSheets;
+    history = history.map((h, i) => (i < cut ? { ...h, content: withoutSheets(h.content) } : h));
   }
 
   const parts = buildParts(char, me.name, me.description);
@@ -2279,18 +3260,22 @@ export function assemble(
   // In a group the model still writes one character. The rest are scenery it is
   // allowed to move — without this it either ignores them or speaks for them.
   if (others.length) {
-    const room = others
-      .map((o) => `**${o.name}** — ${(o.description || "no description").split("\n")[0].slice(0, 240)}`)
-      .join("\n");
+    const who = (o: any) => `**${o.name}** — ${(o.description || "no description").split("\n")[0].slice(0, 240)}`;
+    // Who of them is in the scene, as Story World tells it (see inScene): the rest of the cast are kept, in case
+    // the story brings them in, but not under "in the scene" — Tywin at his desk and Emeric at the Eyrie were, and
+    // in the same request Story World said they were elsewhere.
+    const isHere = s.story_world === "0" ? () => true : inScene(chat, asIfUnsaid(chronicleOf(chat.id), replacing));
+    const here = others.filter((o: any) => isHere(o.name)), away = others.filter((o: any) => !isHere(o.name));
     parts.charDescription = [
       parts.charDescription,
-      `# Also in the scene\n${room}\n\n` +
+      (here.length ? `# Also in the scene\n${here.map(who).join("\n")}\n\n` : "") +
+        (away.length ? `# Elsewhere now — not in this scene unless the story brings them\n${away.map(who).join("\n")}\n\n` : "") +
         `You are writing ${char.name} only. The others may be referred to, reacted to and ` +
         `spoken about, but never spoken *for* — do not write their dialogue or their actions.`,
     ].filter(Boolean).join("\n\n");
   }
 
-  const active = activate(loreFor(chat), history, {
+  const active = activate(loreInPlay(chat), history, {
     scanDepth: Number(s.lore_scan_depth),
     maxChars: Number(s.lore_budget),
   });
@@ -2444,7 +3429,8 @@ export function assemble(
    * every turn. Display-side scripts are the browser's business; the model
    * never sees them, and this never touches the stored rows.
    */
-  const scripts = liveScripts();
+  const scripts = liveScripts().filter((r) => r.active);
+  const names = { char: char.name, user: me.name };
   if (scripts.some((r) => r.enabled && r.prompt)) {
     const last = history.length - 1;
     history = history.map((h, i) => ({
@@ -2455,6 +3441,7 @@ export function assemble(
         "prompt",
         h.role === "user" ? PLACEMENT.userInput : PLACEMENT.aiOutput,
         last - i,
+        names,
       ),
     }));
   }
@@ -2487,7 +3474,7 @@ export function assemble(
     .get(chat.id) as any;
   let roster = "";
   if (openTable) {
-    const seats = db.query("SELECT * FROM players WHERE share_id = ? ORDER BY created_at")
+    const seats = db.query("SELECT * FROM players WHERE share_id = ? ORDER BY created_at, rowid")
       .all(openTable.id) as any[];
     if (seats.length) {
       const mine = sheetFor(me.id);
@@ -2520,8 +3507,14 @@ export function assemble(
          + " WHERE sh.chat_id = ? AND sh.open = 1")
     .get(chat.id) as any;
   const manyHands = (sharedWith?.n ?? 0) > 0;
+  // The conversation's window: steady from turn to turn, so a server that keeps what it has read reads only what is
+  // new (see windowOf). Already within the budget, so buildMessages is given no further one to apply.
+  const win = steadyWindow(s) ? windowOf(history, historyBudget(chat.id, s), windows.get(chat.id))
+    : windowOf(history, historyBudget(chat.id, s), null, 1);
+  windows.set(chat.id, win.from);
+  const historyTokens = win.kept.reduce((n, m) => n + estimateTokens(m.content) + 4, 0);
   const messages = buildMessages(
-    history, char, me.name, Number(s.context_tokens), others.length > 0, manyHands);
+    win.kept, char, me.name, Number.MAX_SAFE_INTEGER, others.length > 0, manyHands);
   if (mode === "silent" && messages[messages.length - 1]?.role === "assistant") {
     messages.push({ role: "user", content: `(${me.name} says nothing.)` });
   }
@@ -2599,6 +3592,12 @@ ${DICE_BRIEF}` : DICE_BRIEF;
    * — facts before the notation that uses them, so a sheet that does not exist
    * takes its instruction with it instead of teaching a roll against nothing.
    */
+  // The plan this chat follows, if any: only ever the scene being played.
+  const tale = taleBrief(chat.id);
+  // And the record of what is so: the date, and how everyone is.
+  const remembered: { value?: ReturnType<typeof recall> } = {};
+  const storyWorld = worldBrief(chat, s, history, remembered, replacing);
+
   if (s.mode === "tabletop") {
     const table: string[] = [];
 
@@ -2627,6 +3626,10 @@ ${DICE_BRIEF}` : DICE_BRIEF;
       ).get(chat.id) as any)?.n ?? 0;
       table.push(started ? campaignForPrompt(game) : `${campaignForPrompt(game)}\n\n${openingBrief(game)}`);
     }
+    // A plan of the player's own sits beside the campaign: what the game is,
+    // then the scene of it being played.
+    if (tale) table.push(tale);
+    if (storyWorld) table.push(storyWorld);
 
     table.push(DICE_BRIEF);
 
@@ -2685,17 +3688,63 @@ ${DICE_BRIEF}` : DICE_BRIEF;
     if (last?.role === "user") last.content += `\n\n[${block}]`;
     else messages.push({ role: "user", content: `[${block}]` });
     note("The table", block);
-  } else if (roster) {
+  } else if (roster || tale || storyWorld) {
     /*
      * A shared story chat gets the roster on its own, in the same place the
      * table's block goes: after the transcript, where an instruction is read
      * rather than skimmed past. There is no table to fold it into here, but
      * the reason for it is identical — somebody else is typing.
+     *
+     * The scene from an apocryphon goes here too, for the same reason: it is
+     * the instruction about this part of the story, and last is where an
+     * instruction holds.
      */
+    // What is so, then who is here, then where it is going.
+    const block = [storyWorld, roster, tale].filter(Boolean).join("\n\n");
     const last = messages[messages.length - 1];
-    if (last?.role === "user") last.content += `\n\n[${roster}]`;
-    else messages.push({ role: "user", content: `[${roster}]` });
-    note("Who is playing", roster);
+    if (last?.role === "user") last.content += `\n\n[${block}]`;
+    else messages.push({ role: "user", content: `[${block}]` });
+    if (storyWorld) note("Story World", storyWorld);
+    if (roster) note("Who is playing", roster);
+    if (tale) note("Where the story is headed", tale);
+  }
+
+  /*
+   * Hands off the players, said where it is obeyed.
+   *
+   * The rule was already in the prompt — in the roster, at the top of the
+   * table's block, and in a preset tail that said "the player" in the singular
+   * and only existed when the table's own preset was on. A model reads the
+   * end of a long prompt as the instruction and the rest as background, so at
+   * a table with real people in it the narrator kept writing their lines and
+   * their moves, and the only thing that stopped it was a guided swipe — which
+   * lands exactly here. So this lands here every time, naming everybody, and
+   * the steer below still has the last word.
+   *
+   * Not when impersonating: that is the player asking to be written.
+   */
+  const players = (() => {
+    const names = [me.name];
+    if (openTable) {
+      for (const p of db.query("SELECT name FROM players WHERE share_id = ? ORDER BY created_at, rowid").all(openTable.id) as any[]) {
+        if (p.name && !names.includes(p.name)) names.push(p.name);
+      }
+    }
+    return names;
+  })();
+  if (mode !== "impersonate" && (s.mode === "tabletop" || players.length > 1)) {
+    const who = players.length > 1
+      ? `${players.slice(0, -1).join(", ")} and ${players[players.length - 1]} are played by real people`
+      : `${players[0]} is played by a real person`;
+    const handsOff =
+      `[${who}. Write only the narration and the people of the world. Never write what ` +
+      `${players.length > 1 ? "any of them" : "they"} say, do, decide, think or feel — not a line, ` +
+      `not a small action, not a reaction. When it comes to one of their moments, stop there and ` +
+      `leave it to them.]`;
+    const lastMsg = messages[messages.length - 1];
+    if (lastMsg?.role === "user") lastMsg.content += `\n\n${handsOff}`;
+    else messages.push({ role: "user", content: handsOff });
+    note("Hands off the players", handsOff);
   }
 
   /*
@@ -2735,7 +3784,10 @@ ${DICE_BRIEF}` : DICE_BRIEF;
       id: a.entry.id, comment: a.entry.comment, keys: a.entry.keys,
       via: a.via, position: a.entry.position, chars: a.entry.content.length,
     })),
+    // What the narrator was reminded of from earlier, and why — so it can be checked, not assumed.
+    remembered: remembered.value ?? null,
     sampling: sampling(s), model: s.model, provider: s.provider,
+    historyTokens,
   };
 }
 
@@ -2798,7 +3850,7 @@ api.post("/chats/:id/inspect", async (c) => {
   return c.json({
     provider: a.provider, model: a.model, sampling: a.sampling,
     speaker: speaker ? { id: speaker.id, name: speaker.name } : null,
-    sections: a.sections, lore: a.lore,
+    sections: a.sections, lore: a.lore, remembered: a.remembered,
     turns: a.messages.length,
     chars,
     estTokens: Math.round(chars / 4),
@@ -2935,9 +3987,14 @@ api.post("/import/persona-files", async (c) => {
 api.get("/presets/:id/export", (c) => {
   const p = db.query("SELECT * FROM presets WHERE id = ?").get(c.req.param("id")) as any;
   if (!p) return c.json({ error: "Preset not found." }, 404);
-  let data = {};
+  let data: PresetData = {};
   try { data = JSON.parse(p.data); } catch {}
-  return download(`${p.name}.preset.json`, { hearth_preset: 1, name: p.name, ...data });
+  // SillyTavern's shape by default, so the file opens where most presets are
+  // made; ?format=hearth for Hearth's own, which is what a Hearth backup reads.
+  if (c.req.query("format") === "hearth") {
+    return download(`${p.name}.preset.json`, { hearth_preset: 1, name: p.name, ...data });
+  }
+  return download(`${p.name}.json`, toSillyTavernPreset(data, presetScripts(p.id)));
 });
 
 api.get("/lorebooks/:id/export", (c) => {
@@ -2966,6 +4023,3291 @@ api.get("/lorebooks/:id/export", (c) => {
   return download(`${b.name}.json`, { name: b.name, entries: out });
 });
 
+// ---- apocrypha --------------------------------------------------------------
+//
+// The other half of the bookshelf: plans for a story rather than facts about a
+// world. See src/apocrypha.ts for why the two are kept apart, and why a chat
+// holds its own place in a book instead of the book holding one for everyone.
+
+const apocryphonFrom = (r: any): Apocryphon & { created_at: number; updated_at: number } => {
+  let chapters: unknown = [];
+  try { chapters = JSON.parse(r.chapters || "[]"); } catch {}
+  return { id: r.id, name: r.name, premise: r.premise, chapters: normaliseChapters(chapters),
+           steering: steeringOf(r.steering), created_at: r.created_at, updated_at: r.updated_at };
+};
+
+const apocryphon = (id: string) => {
+  const r = db.query("SELECT * FROM apocrypha WHERE id = ?").get(id);
+  return r ? apocryphonFrom(r) : null;
+};
+
+/**
+ * A chat's book and its place in it, or nulls.
+ *
+ * Mended on the way out: a scene that has since been deleted from the book
+ * cannot be the one being played, so the chat moves on to the first open
+ * scene rather than sitting on a bookmark that points at nothing.
+ */
+function taleOf(chatId: string): { book: Apocryphon | null; mark: Bookmark | null } {
+  const row = db.query("SELECT apocrypha FROM chats WHERE id = ?").get(chatId) as { apocrypha?: string } | undefined;
+  const mark = readBookmark(row?.apocrypha);
+  if (!mark) return { book: null, mark: null };
+  const book = apocryphon(mark.book);
+  if (!book) return { book: null, mark: null };
+  const ids = new Set(scenesOf(book).map(({ scene }) => scene.id));
+  if (mark.scene && !ids.has(mark.scene)) {
+    const done = mark.done.filter((x) => ids.has(x));
+    const skipped = mark.skipped.filter((x) => ids.has(x));
+    const scene = [...ids].find((x) => !done.includes(x) && !skipped.includes(x)) ?? "";
+    const fixed = { book: book.id, scene, done, skipped };
+    setTale(chatId, fixed);
+    return { book, mark: fixed };
+  }
+  return { book, mark };
+}
+
+const setTale = (chatId: string, mark: Bookmark | null) =>
+  db.query("UPDATE chats SET apocrypha = ? WHERE id = ?").run(mark ? JSON.stringify(mark) : "", chatId);
+
+/** What the model is told about the plan this chat follows, if it follows one. */
+function taleBrief(chatId: string): string | null {
+  const { book, mark } = taleOf(chatId);
+  const brief = book ? briefFor(book, mark) : null;
+  if (!brief || getSettings().story_world === "0") return brief;
+  // The open threads this scene touches — its people, its place, what it is about — so the plan and
+  // what the story has left hanging know about each other. Only the story's own, public threads.
+  const scene = scenesOf(book!).find(({ scene }) => scene.id === mark!.scene)?.scene;
+  if (!scene) return brief;
+  const about = [scene.title, scene.setting, scene.cast, scene.purpose, scene.beats, scene.ending].join(" ");
+  const touching = threadsOf(chronicleOf(chatId)).filter((t) => t.open && related(`${t.title} ${t.evidence}`, about)).slice(0, 4);
+  return touching.length
+    ? `${brief}\nMatters still open in the story that this scene could pick up, if it fits: ${touching.map((t) => t.title).join("; ")}.`
+    : brief;
+}
+
+api.get("/apocrypha", (c) => {
+  const rows = db.query("SELECT * FROM apocrypha ORDER BY updated_at DESC").all();
+  return c.json(rows.map(apocryphonFrom));
+});
+
+api.post("/apocrypha", async (c) => {
+  const b = await c.req.json().catch(() => ({}));
+  const id = uid();
+  const t = now();
+  db.query("INSERT INTO apocrypha (id, name, premise, chapters, created_at, updated_at) VALUES (?,?,?,?,?,?)")
+    .run(id, String(b.name ?? "").trim().slice(0, 200) || "An untold story",
+         String(b.premise ?? "").slice(0, 20000), JSON.stringify(normaliseChapters(b.chapters)), t, t);
+  return c.json({ id });
+});
+
+api.put("/apocrypha/:id", async (c) => {
+  const b = await c.req.json().catch(() => ({}));
+  const r = db.query("UPDATE apocrypha SET name = ?, premise = ?, chapters = ?, steering = ?, updated_at = ? WHERE id = ?").run(
+    String(b.name ?? "").trim().slice(0, 200) || "An untold story",
+    String(b.premise ?? "").slice(0, 20000),
+    JSON.stringify(normaliseChapters(b.chapters)), steeringOf(b.steering), now(), c.req.param("id"));
+  if (!r.changes) return c.json({ error: "That book is not on the shelf any more." }, 404);
+  return c.json({ ok: true });
+});
+
+api.delete("/apocrypha/:id", (c) => {
+  const id = c.req.param("id");
+  db.query("DELETE FROM apocrypha WHERE id = ?").run(id);
+  // Chats that were following it are following nothing now, and should say so.
+  const following = db.query("SELECT id, apocrypha FROM chats WHERE apocrypha LIKE ?").all(`%${id}%`) as any[];
+  for (const ch of following) if (readBookmark(ch.apocrypha)?.book === id) setTale(ch.id, null);
+  return c.json({ ok: true });
+});
+
+/** Stories from a file: Hearth's own export, or the outline text (see src/apocrypha.ts). */
+api.post("/apocrypha/import", async (c) => {
+  const b = await c.req.json().catch(() => ({}));
+  const books = readImport(String(b.text ?? "").slice(0, 2_000_000));
+  if (!books.length) {
+    return c.json({ error: "Nothing in that file reads as a story. Hearth takes its own export, or an outline: \"# Name\", then \"## Chapter\" and \"### Scene\" headings." }, 400);
+  }
+  const fallback = String(b.filename ?? "").replace(/\.[a-z0-9]+$/i, "").trim();
+  const ins = db.query("INSERT INTO apocrypha (id, name, premise, chapters, steering, created_at, updated_at) VALUES (?,?,?,?,?,?,?)");
+  const made: { id: string; name: string }[] = [];
+  db.transaction(() => {
+    for (const book of books) {
+      const id = uid();
+      const t = now();
+      const name = book.name || fallback || "An untold story";
+      ins.run(id, name.slice(0, 200), book.premise, JSON.stringify(book.chapters), book.steering ?? "gentle", t, t);
+      made.push({ id, name });
+    }
+  })();
+  return c.json({ books: made });
+});
+
+/** One story, as Hearth's own JSON or as the outline text. */
+/**
+ * A file the page made, handed back as a download. The page builds some files itself — a story, a calendar, the
+ * classes and races, the face template — and saved them through a blob: link. A browser saves that; the phone does
+ * not: Android's WebView hands every download to the app (MainActivity.saveDownload), which fetches it over HTTP,
+ * and a blob: address is not something it can fetch — so each of those exports said it would not save. Given here
+ * and taken back by an ordinary address, it is saved the way every other export is. Held a few minutes, then let go.
+ */
+const handed = held_(new Map<string, { name: string; type: string; bytes: Uint8Array; at: number }>());
+const HANDED_MS = 10 * 60_000;
+api.post("/download", async (c) => {
+  const b = await c.req.json().catch(() => ({}));
+  const name = text(b.name, "hearth-export").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "_").slice(0, 120) || "hearth-export";
+  const type = /^[\w.+-]+\/[\w.+-]+$/.test(text(b.type)) ? text(b.type) : "application/octet-stream";
+  let bytes: Uint8Array;
+  if (typeof b.base64 === "string") bytes = new Uint8Array(Buffer.from(b.base64, "base64"));
+  else if (typeof b.text === "string") bytes = new TextEncoder().encode(b.text);
+  else return c.json({ error: "Nothing to save." }, 400);
+  if (bytes.length > 50 * 1024 * 1024) return c.json({ error: "That is too big to save this way." }, 413);
+  const t = now();
+  for (const [k, v] of handed) if (t - v.at > HANDED_MS) handed.delete(k);
+  const token = uid();
+  handed.set(token, { name, type, bytes, at: t });
+  return c.json({ url: `/api/download/${token}` });
+});
+
+api.get("/download/:token", (c) => {
+  const f = handed.get(c.req.param("token"));
+  if (!f || now() - f.at > HANDED_MS) return c.json({ error: "That download has expired. Export it again." }, 404);
+  return new Response(f.bytes as unknown as BodyInit, { headers: {
+    "content-type": f.type,
+    "content-disposition": `attachment; filename="${f.name.replace(/[^\x20-\x7e]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(f.name)}`,
+    "cache-control": "no-store",
+  } });
+});
+
+api.get("/apocrypha/:id/export", (c) => {
+  const book = apocryphon(c.req.param("id"));
+  if (!book) return c.json({ error: "That book is not on the shelf any more." }, 404);
+  const { created_at, updated_at, ...plain } = book;
+  return c.req.query("format") === "md"
+    ? c.json({ filename: `${book.name}.md`, text: toOutline(book) })
+    : c.json({ filename: `${book.name}.json`, text: JSON.stringify({ hearth: "apocrypha", version: 1, ...plain }, null, 2) });
+});
+
+/**
+ * A model writing part of a story's plan, when asked: the premise, the next
+ * chapters, or the blanks in one scene. It writes in the outline text and the
+ * same reader as an import takes it in, so a cheap model's untidy answer still
+ * lands as fields — and nothing is saved here. The editor puts what came back
+ * into the draft, where the person can keep it, change it, or not save it.
+ */
+api.post("/apocrypha/write", async (c) => {
+  const b = await c.req.json().catch(() => ({}));
+  const what = b.what === "premise" || b.what === "scene" ? b.what : "outline";
+  const book = {
+    name: String(b.book?.name ?? "").slice(0, 200),
+    premise: String(b.book?.premise ?? "").slice(0, 20000),
+    chapters: normaliseChapters(b.book?.chapters),
+  };
+  const s = getSettings();
+  const model = s.model;
+  // One field, from its randomize button.
+  const target = b.what === "field" ? { field: String(b.field ?? ""), chapter: Number(b.chapter), scene: Number(b.scene) } : null;
+  const fieldPrompt = target ? apocFieldPrompt(book, target as any) : null;
+  if (target && !fieldPrompt) return c.json({ error: "That is not a field Hearth can fill." }, 400);
+  const prompt = fieldPrompt ?? apocWritePrompt(what, book, { idea: b.idea, chapter: Number(b.chapter), scene: Number(b.scene), chapters: Number(b.chapters) });
+  const fold = needsFoldedSystem(model);
+  let text = "";
+  try {
+    for await (const chunk of generate({
+      ...connectionFrom(s),
+      model,
+      system: fold ? "" : WRITE_APOC_SYSTEM,
+      messages: [{ role: "user", content: fold ? `${WRITE_APOC_SYSTEM}\n\n${prompt}` : prompt }],
+      sampling: { temperature: target ? 1 : 0.9, maxTokens: target ? 500 : what === "outline" ? 3000 : what === "scene" ? 900 : 500, topP: 1, minP: 0,
+                  repetitionPenalty: 1, frequencyPenalty: 0, presencePenalty: 0,
+                  stream: false, reasoningEffort: "off" },
+    })) {
+      if (chunk.kind === "text") text += chunk.text;
+      if (text.length > 40000) break;
+    }
+  } catch (err: any) {
+    return c.json({ error: err?.message ?? "The model could not be reached." }, 502);
+  }
+  text = withoutThinking(text).replace(/^```[a-z]*\n?|```\s*$/gim, "").trim();
+
+  if (target) {
+    const value = cleanField(target.field, text);
+    if (!value) return c.json({ error: "The model did not write anything usable. Try again." }, 502);
+    return c.json({ value });
+  }
+
+  if (what === "premise") {
+    const premise = text.replace(/^#+.*$/gm, "").replace(/^\s*(?:premise|the story)\s*:\s*/i, "").trim().replace(/^["“]|["”]$/g, "");
+    if (premise.length < 20) return c.json({ error: "The model did not write a premise. Try again, or say a little more." }, 502);
+    return c.json({ premise: premise.slice(0, 4000) });
+  }
+  const read = readOutline(text);
+  const scenes = (read?.chapters ?? []).flatMap((ch) => ch.scenes);
+  if (what === "scene") {
+    const sc = scenes[0];
+    if (!sc || !(sc.setting || sc.cast || sc.purpose || sc.beats || sc.ending)) {
+      return c.json({ error: "The model did not fill in the scene. Try again." }, 502);
+    }
+    return c.json({ scene: sc });
+  }
+  const chapters = (read?.chapters ?? []).filter((ch) => ch.scenes.length);
+  if (!chapters.length) return c.json({ error: "The model did not write any chapters. Try again, or say a little more." }, 502);
+  return c.json({ chapters });
+});
+
+/** Which book this chat follows, and where it has got to. */
+api.get("/chats/:id/apocrypha", (c) => c.json(taleOf(c.req.param("id"))));
+
+// ---- the chronicle ---------------------------------------------------------
+//
+// What has happened in one chat, and when. See src/chronicle.ts for why it is
+// a list that is only ever added to, and src/calendar.ts for why a date is a
+// number. Host only for now: none of these routes is on the guests' list in
+// src/share.ts, so a seat at a shared table cannot reach them.
+
+/** The calendar a chat counts in — its own copy, or Undated. */
+function calendarOf(chatId: string): Calendar {
+  const row = db.query("SELECT calendar FROM chats WHERE id = ?").get(chatId) as any;
+  return (row?.calendar && normaliseCalendar(row.calendar)) || UNDATED;
+}
+
+function chronicleOf(chatId: string): ChronicleEntry[] {
+  return (db.query("SELECT * FROM chronicle WHERE chat_id = ? ORDER BY created_at, rowid").all(chatId) as any[])
+    .map(normaliseChronicleEntry);
+}
+
+/** Writes entries into a chat as they are — a copy keeps its times and its undone marks. */
+function copyChronicle(entries: ChronicleEntry[], chatId: string) {
+  const ins = db.query(
+    `INSERT INTO chronicle (id, chat_id, message_id, kind, day, minute, span, title, body, visibility,
+                            source, evidence, scene_id, subject, field, object, amount, data, created_at, undone_at, proposed)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+  );
+  // A copy into a branch is a copy from the same library, so its ids are taken and every entry gets a new one —
+  // and the entries that point at others by id ("this ends that goal", "this is a rumour of that clue", "this news
+  // is of that plot") are pointed at the new ones too. Without that, every branch kept the ends of its goals but
+  // not which goals they ended: everything achieved or given up was wanted again, and every rumour was of nothing.
+  const fresh = new Map<string, string>();
+  for (const e of entries) fresh.set(e.id, e.id && !db.query("SELECT 1 FROM chronicle WHERE id = ?").get(e.id) ? e.id : uid());
+  const relink = <T,>(v: T): T => {
+    if (v === null || v === undefined || v === "") return v;
+    const text = typeof v === "string" ? v : JSON.stringify(v);
+    const out = text.replace(UUID, (id) => fresh.get(id) ?? id);
+    return (typeof v === "string" ? out : JSON.parse(out)) as T;
+  };
+  db.transaction(() => {
+    for (const e of entries) {
+      ins.run(fresh.get(e.id)!,
+              chatId, e.message_id, e.kind, e.day, e.minute, e.span, e.title, e.body, e.visibility,
+              e.source, e.evidence, relink(e.scene_id), relink(e.subject), e.field, relink(e.object), e.amount,
+              typeof e.data === "string" || e.data == null ? relink(e.data) : relink(JSON.stringify(e.data)),
+              e.created_at, e.undone_at, e.proposed ? 1 : 0);
+    }
+  })();
+  if (entries.length) worldChanged(chatId);
+}
+const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+
+/**
+ * Anyone sitting at this chat's table is told the world moved on — only the
+ * small summary, so a phone on a slow tunnel is not sent the whole chronicle
+ * every time somebody's mood changes. The rest is fetched when they look.
+ */
+function worldChanged(chatId: string) {
+  const share = db.query("SELECT id FROM shares WHERE chat_id = ? AND open = 1 LIMIT 1").get(chatId) as any;
+  if (share) publish(share.id, "world", { world: worldSummary(chatId) });
+}
+
+/** The few words a guest's screen shows without opening Story World: the date, and the latest thing that happened. */
+function worldSummary(chatId: string) {
+  const cal = calendarOf(chatId);
+  const entries = chronicleOf(chatId).filter((e) => e.visibility === "table");
+  const at = clockOf(cal, entries);
+  const last = liveEntries(entries).filter((e) => e.kind === "event").pop();
+  return { today: formatDate(cal, at), latest: last?.title ?? "" };
+}
+
+/**
+ * Story World as a guest sees it. Built from what the table may read and
+ * nothing else — a hidden entry is left out before anything is worked out
+ * from it, so no date, status, bond or faction can give it away. No
+ * proposals, which are the host's to decide; no evidence, which quotes the
+ * transcript in ways a secret could ride along with. Bonds come seen from
+ * the guest's own character, theirs first.
+ */
+function tableWorld(chatId: string, seenFrom: string) {
+  const cal = calendarOf(chatId);
+  const entries = chronicleOf(chatId).filter((e) => e.visibility === "table");
+  const at = clockOf(cal, entries);
+  const bonds = bondsOf(entries).map((b) => ({ from: b.from, to: b.to, score: b.score, label: b.label }));
+  const mine = (b: { from: string; to: string }) => (b.from === seenFrom || b.to === seenFrom ? 0 : 1);
+  return {
+    calendar: cal.name,
+    now: { ...at, text: formatDate(cal, at) },
+    seenFrom,
+    events: liveEntries(entries).filter((e) => e.kind === "event")
+      .map((e) => ({ id: e.id, title: e.title, body: e.body, day: e.day, minute: e.minute,
+        when: e.day === null ? "" : formatDate(cal, { day: e.day, minute: e.minute ?? 0 }) })),
+    status: Object.fromEntries(Object.entries(statusOf(entries)).map(([who, fields]) => [who,
+      Object.fromEntries(Object.entries(fields).map(([f, e]) => [f, e!.title]))])),
+    bonds: bonds.sort((a, b) => mine(a) - mine(b)),
+    factions: factionsOf(entries).map((f) => ({ key: f.key, name: f.name, description: f.description, members: f.members, standing: f.standing })),
+    threads: threadsOf(entries).map((t) => ({ key: t.key, title: t.title, open: t.open })),
+  };
+}
+
+/**
+ * Something happened, now: stamped with the story's current moment and tied to
+ * the chat's latest message, which is the one it happened after.
+ */
+function recordEvent(chatId: string, fields: Partial<ChronicleEntry>) {
+  const at = clockOf(calendarOf(chatId), chronicleOf(chatId));
+  const last = db.query("SELECT id FROM messages WHERE chat_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1")
+    .get(chatId) as any;
+  copyChronicle([normaliseChronicleEntry({
+    ...fields, id: uid(), kind: "event", message_id: last?.id ?? null, day: at.day, minute: at.minute, created_at: now(),
+  })], chatId);
+}
+
+/**
+ * What the story model is told about the world, after the transcript where it
+ * is read: what day it is, once the story has a calendar or has let time pass
+ * — a chat that never has is not told "Day 1" for nothing — and, when Hearth
+ * keeps the tracker, how everyone in the scene is right now. When a preset
+ * keeps it, Hearth's own is left out entirely, so the model is never handed
+ * two versions of one person.
+ */
+/**
+ * What from earlier matters now — see src/recall.ts. The scene is the last few
+ * messages; what is already in the conversation being sent is not remembered
+ * twice, so the cut-off is worked out the way buildMessages makes it.
+ */
+function rememberFor(chat: any, s: Record<string, string>, entries: ChronicleEntry[], cal: Calendar, threads: string[],
+  history?: { id: string; content: string }[]) {
+  // The conversation as this reply will see it — without a reply being swiped away, with words not yet sent — and
+  // the same window of it the reply is sent (see windowOf), so what counts as out of view agrees with what is.
+  const rows = history ?? db.query("SELECT id, content FROM messages WHERE chat_id = ? ORDER BY created_at, rowid").all(chat.id) as any[];
+  const inContext = new Set<string>((steadyWindow(s) ? windowOf(rows, historyBudget(chat.id, s), windows.get(chat.id))
+    : windowOf(rows, historyBudget(chat.id, s), null, 1)).kept.map((r: any) => r.id));
+  const people = peopleOf(chat);
+  const when = (e: ChronicleEntry) => (e.day !== null ? formatDate(cal, { day: e.day, minute: e.minute ?? 0 }) : "");
+  return recall({
+    entries: liveEntries(entries),
+    bonds: bondsOf(entries),
+    // Who is there to remember with: those in the scene (see inScene), not every member of the chat.
+    present: ((here) => people.filter((p) => p.present && here(p.name)).map((p) => p.name))(inScene(chat, entries)),
+    everyone: [...new Set([...people.map((p) => p.name), ...peopleOfChat(chat.id)])],
+    // The scene now: the newest six, newest first.
+    recent: rows.slice(-6).reverse().map((r: any) => r.content).join("\n"),
+    inContext,
+    threads,
+    when,
+  });
+}
+
+function worldBrief(chat: any, s: Record<string, string>, history?: { id: string; content: string }[],
+  /** Filled with what was remembered and why, for the prompt inspector. */
+  remembered?: { value?: ReturnType<typeof recall> },
+  /** A swipe: the take it replaces, whose world is not this take's to be written from. */
+  replacing: string | null = null): string | null {
+  // Story World off: a plain story, with nothing of it in the prompt.
+  if (s.story_world === "0") return null;
+  const cal = calendarOf(chat.id);
+  const entries = asIfUnsaid(chronicleOf(chat.id), replacing);
+  // Each part with how much it matters, so that when there is not room for all of it, what goes first is what the
+  // next reply can most do without: rumours before the people in the room, never the date or a threat at the door.
+  const lines: { text: string; keep: number }[] = [];
+  const add = (keep: number, ...text: string[]) => { for (const t of text) lines.push({ text: t, keep }); };
+  const dated = cal.kind !== "undated" || liveEntries(entries).some((e) => e.kind === "time" || e.kind === "set");
+  if (dated) {
+    const at = clockOf(cal, entries);
+    add(0, `Today in the story: ${formatDate(cal, at)}${at.minute ? `, ${partOf(cal, at.minute)}` : ""}.`);
+  }
+  if (s.tracker_source !== "preset") {
+    const status = statusOf(entries);
+    const tracked = peopleOf(chat).filter((p) => p.present && status[p.name]);
+    const isHere = inScene(chat, entries);
+    const line = (name: string) => `- ${name} — ${STATUS_FIELDS.filter((f) => status[name]![f]).map((f) => `${f}: ${status[name]![f]!.title}`).join("; ")}`;
+    const here = tracked.filter((p) => isHere(p.name)), away = tracked.filter((p) => !isHere(p.name));
+    if (here.length) add(2, "How everyone here is right now — keep to this unless the story changes it:", ...here.map((p) => line(p.name)));
+    // Those of the cast somewhere else: under "here", Tywin at his desk in the Tower and Emeric at the Eyrie were told
+    // to a narrator as people in the room, and a narrator told so brings them in.
+    if (away.length) add(6, "Elsewhere, as far as the record shows — where they are and how, for reference; not in this scene unless the story has them here:", ...away.map((p) => line(p.name)));
+  }
+  // Loose ends the story has left open, so they are not forgotten — a handful,
+  // newest first; each a possibility to return to, not something to force.
+  const open = threadsOf(entries).filter((t) => t.open).slice(0, 8);
+  if (open.length) add(3, `Threads still open, to pick up when it fits: ${open.map((t) => t.title).join("; ")}.`);
+  const memory = rememberFor(chat, s, entries, cal, open.map((t) => t.title), history);
+  if (remembered) remembered.value = memory;
+  add(5, ...recallBrief(memory));
+  for (const line of offstageBrief(chat.id, entries)) {
+    add(line.startsWith("Bring this into the story now") ? 0 : line.startsWith("News reaches") ? 1
+      : line.startsWith("What drives") ? 4 : line.startsWith("What some of the people here") ? 7 : 6, line);
+  }
+  return fitWorld(lines, worldRoom());
+}
+
+/**
+ * How much of the request Story World may take: a quarter of what the context leaves once the reply has its room —
+ * the whole Context size, not the conversation's share of it, so it is the same in both of assemble's builds.
+ */
+/**
+ * Whether someone of the cast is in the scene with the player now: by the latest reading of who is here, when it is
+ * a reading of the story as it stands; otherwise by where each is tracked — somewhere that shares nothing with where
+ * the player's character is, is elsewhere. Unknown is here: nobody is sent away on no word at all.
+ */
+/** Whether the record itself places this person with the player — by where each is, not by having no word at all. */
+function placedWithAll(chat: any, entries: ChronicleEntry[], byRecord = inSceneByRecord(chat, entries)): (name: string) => boolean {
+  const status = statusOf(entries);
+  const player = whoAmI(chat.persona_id)?.name ?? "";
+  const mine = !!(status[player] as any)?.location?.title;
+  return (name: string) => mine && !!(status[name] as any)?.location?.title && byRecord(name);
+}
+
+function inScene(chat: any, entries: ChronicleEntry[]): (name: string) => boolean {
+  const player = whoAmI(chat.persona_id)?.name ?? "";
+  const status = statusOf(entries);
+  const last = (db.query("SELECT id FROM messages WHERE chat_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1").get(chat.id) as any)?.id ?? "";
+  const read = presence.get(chat.id);
+  const fresh = read && read.at === `${last}:${changedAt.get(last) ?? 0}` ? new Set(read.here) : null;
+  const byRecord = inSceneByRecord(chat, entries);
+  const placed = placedWithAll(chat, entries, byRecord);
+  return (name: string) => (name === player ? true : fresh ? fresh.has(name) || placed(name) : byRecord(name));
+}
+
+/** Who is with the player by the record alone: where each is tracked, joined through whoever they are with. */
+function inSceneByRecord(chat: any, entries: ChronicleEntry[]): (name: string) => boolean {
+  const player = whoAmI(chat.persona_id)?.name ?? "";
+  const status = statusOf(entries);
+  const mine = (status[player] as any)?.location?.title ?? "";
+  const where = (n: string) => (status[n] as any)?.location?.title ?? "";
+  // Here: the player; anyone with no place on record (nobody is sent away on no word at all); and then, until nobody
+  // more joins, anyone whose place shares something with the place of someone here, or who is "with" someone here —
+  // a feast is one hall told a dozen ways: "at the corner table", "with Davren", "beside her on the bench".
+  const here = new Set<string>([player]);
+  const everyone = Object.keys(status);
+  if (!mine) for (const n of everyone) here.add(n);
+  for (const n of everyone) if (!where(n)) here.add(n);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const n of everyone) {
+      if (here.has(n)) continue;
+      const theirs = where(n);
+      const near = [...here].some((h) => (where(h) && samePlace(theirs, where(h))) || (h && meansPerson(theirs, h)));
+      if (near) { here.add(n); grew = true; }
+    }
+  }
+  return (name: string) => name === player || !where(name) || here.has(name);
+}
+
+function worldRoom() {
+  const all = withPreset(getSettings());
+  const context = Number(all.context_tokens) > 0 ? Number(all.context_tokens) : 8000;
+  const reply = Number(all.max_tokens) > 0 ? Number(all.max_tokens) : 0;
+  return Math.max(300, Math.floor((context - reply) / 4)) * 4;
+}
+
+/**
+ * Story World within its room, in characters: everything, when it fits; otherwise the least needed lines go first —
+ * the last of the least needed kind first — and a heading left with nothing under it goes with them.
+ */
+export function fitWorld(lines: { text: string; keep: number }[], room: number): string | null {
+  const kept = [...lines];
+  const size = () => kept.reduce((n, l) => n + l.text.length + 1, 0);
+  while (kept.length && size() > room) {
+    const worst = Math.max(...kept.map((l) => l.keep));
+    if (worst === 0) break;
+    let i = -1;
+    for (let j = kept.length - 1; j >= 0; j--) if (kept[j].keep === worst) { i = j; break; }
+    kept.splice(i, 1);
+    // A heading ("…right now — keep to this…:") with its list gone says nothing.
+    for (let j = kept.length - 1; j >= 0; j--) {
+      if (kept[j].text.endsWith(":") && kept[j + 1]?.keep !== kept[j].keep) kept.splice(j, 1);
+    }
+  }
+  return kept.length ? kept.map((l) => l.text).join("\n") : null;
+}
+
+/** Whether anybody else is sitting at this chat, which is when secrets start to matter. */
+const isShared = (chatId: string) =>
+  !!db.query("SELECT 1 FROM shares WHERE chat_id = ? AND open = 1 LIMIT 1").get(chatId);
+
+function chronicleState(chatId: string) {
+  const cal = calendarOf(chatId);
+  const entries = chronicleOf(chatId);
+  const at = clockOf(cal, entries);
+  return {
+    calendar: cal,
+    now: { ...at, text: formatDate(cal, at) },
+    // Whether anyone else is sitting at this chat: when secrets, the players'
+    // view and hiding things start to mean something.
+    shared: isShared(chatId),
+    // The Offstage's ledger and what it hands the narrator are not part of
+    // these pages: the ledger has its own, sealed one (GET /chats/:id/offstage).
+    entries: chronicleView(entries.filter(onStage), { shared: isShared(chatId), host: true }),
+    // How everyone is now, by the tracker — whichever field has a word on it.
+    status: Object.fromEntries(Object.entries(statusOf(entries)).map(([who, fields]) => [who,
+      Object.fromEntries(Object.entries(fields).map(([f, e]) => [f, { value: e!.title, evidence: e!.evidence, source: e!.source, id: e!.id }]))])),
+    // How each person feels about each other one, one way round.
+    bonds: bondsOf(entries).map((b) => ({ from: b.from, to: b.to, score: b.score, label: b.label, memory: b.memory,
+      changes: b.history.length })),
+    // The groups in the story, with their arms and the party's standing with them.
+    factions: factionsOf(entries).map(({ entry, ...f }) => f),
+    // Loose ends: open first, then the settled.
+    threads: threadsOf(entries),
+    // How the Steward is doing here: on or off, whether its last reading failed, and when it reads next —
+    // so a calendar that is not moving says why instead of just not moving.
+    steward: stewardHealth(chatId),
+    // Waiting on the host. A hidden one is still hidden here: accepting it is
+    // not the same as reading it.
+    proposals: [
+      ...chronicleView(pending(entries).filter(onStage).map((e) => ({ ...e, proposed: false })), { shared: isShared(chatId), host: true }),
+      // A threat is asked about without being told: who is coming, and how, stays in the ledger.
+      // Only when the author has asked to be asked: otherwise one waiting from before simply comes in, like a new one.
+      ...(threatsAsk(getSettings()) ? pending(entries).filter((e) => e.kind === "threat") : [])
+        .map((e) => ({ id: e.id, kind: "threat", title: "", data: e.data })),
+      // So is a conflict with the plan: which scene, and nothing of what happened. A scene not yet reached
+      // in a book read blind is not named either.
+      ...pending(entries).filter((e) => e.kind === "conflict").map((e) => ({ id: e.id, kind: "conflict", scene_id: e.scene_id,
+        title: blindAhead(chatId, e.scene_id) ? "" : e.title })),
+    ],
+    // Something from offstage due to reach the scene now — asked about above the writing line, and never said:
+    // what it is, and whose doing, stay the story's and the ledger's. Unanswered, it comes in as it would have.
+    arriving: (() => {
+      const n = dueNews(entries, at.day, chatId)[0];
+      return n ? { id: n.id, mode: dataOf(n).mode === "scene" ? "scene" : "word", first: !!dataOf(n).first } : null;
+    })(),
+  };
+}
+
+/** Not the Offstage's: its ledger is private, and what it hands the narrator is the narrator's alone. */
+const OFFSTAGE_KINDS = new Set(["agenda", "offstage", "hook", "consequence", "threat", "trait", "knows", "conflict"]);
+const onStage = (e: ChronicleEntry) => e.visibility !== "private" && !OFFSTAGE_KINDS.has(e.kind);
+
+api.get("/calendars", (c) => c.json(BUILTINS));
+
+api.get("/chats/:id/chronicle", (c) => {
+  const id = c.req.param("id");
+  const chat = db.query("SELECT persona_id FROM chats WHERE id = ?").get(id) as any;
+  if (!chat) return c.json({ error: "No such chat." }, 404);
+  // The players' view: exactly what a seat at the table is shown, so the host
+  // can check what is visible before revealing anything — or after.
+  if (c.req.query("as") === "players") return c.json(tableWorld(id, whoAmI(chat.persona_id)?.name ?? ""));
+  return c.json(chronicleState(id));
+});
+
+/**
+ * Adding to it by hand: an event, time passing, or the clock set to a date.
+ *
+ * Time passing takes either a number of minutes or words ("three days",
+ * "until dawn"), read by the same function the steward's answers will go
+ * through — so the person and the model are held to one rule, and words it
+ * cannot read are refused rather than guessed at.
+ */
+api.post("/chats/:id/chronicle", async (c) => {
+  const chatId = c.req.param("id");
+  if (!db.query("SELECT 1 FROM chats WHERE id = ?").get(chatId)) return c.json({ error: "No such chat." }, 404);
+  const b = await c.req.json().catch(() => ({}));
+  const cal = calendarOf(chatId);
+  const at = clockOf(cal, chronicleOf(chatId));
+  const kind = ["event", "time", "set", "status", "bond", "faction", "standing", "thread"].includes(b.kind) ? b.kind : "event";
+  const lastMessage = () =>
+    (db.query("SELECT id FROM messages WHERE chat_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1").get(chatId) as any)?.id ?? null;
+  const add = (fields: Record<string, unknown>) => {
+    copyChronicle([normaliseChronicleEntry({ ...fields, id: uid(), kind, message_id: lastMessage(), day: at.day, minute: at.minute,
+      visibility: b.visibility, source: "user", created_at: now() })], chatId);
+    return c.json(chronicleState(chatId));
+  };
+  if (kind === "bond") {
+    const from = String(b.from ?? "").trim().slice(0, 120);
+    const to = String(b.to ?? "").trim().slice(0, 120);
+    if (!from || !to || from === to) return c.json({ error: "A bond needs two different people." }, 400);
+    // A person may set it outright: the step is whatever gets it there.
+    const current = bondsOf(chronicleOf(chatId)).find((x) => x.from === from && x.to === to)?.score ?? BOND_START;
+    const amount = Number.isFinite(Number(b.score)) && b.score !== null && b.score !== ""
+      ? Math.max(0, Math.min(100, Math.round(Number(b.score)))) - current
+      : Math.round(Number(b.amount) || 0);
+    return add({ subject: from, object: to, amount, title: b.label, body: b.memory });
+  }
+  if (kind === "faction") {
+    const set = await charges();
+    const name = String(b.name ?? "").trim().slice(0, 80);
+    const existing = b.key ? factionsOf(chronicleOf(chatId)).find((f) => f.key === b.key) : null;
+    if (b.key && !existing) return c.json({ error: "No such faction in this chat." }, 404);
+    if (b.gone) return add({ subject: existing!.key, title: existing!.name, data: { gone: true } });
+    if (!name && !existing) return c.json({ error: "A faction needs a name." }, 400);
+    let arms: Blazon | null = b.arms === undefined ? (existing?.arms as Blazon) ?? null : normaliseBlazon(b.arms, choosableCharges(set));
+    if (!arms) arms = armsFromName(name || existing!.name, set.ids);
+    if (getSettings().heraldry_contrast !== "0") arms = withContrast(arms);
+    const members = Array.isArray(b.members) ? b.members.map((m: unknown) => String(m).slice(0, 120)).slice(0, 100) : existing?.members ?? [];
+    return add({ subject: existing?.key ?? uid(), title: name || existing!.name,
+      body: b.description === undefined ? existing?.description ?? "" : b.description, data: { arms, members } });
+  }
+  if (kind === "thread") {
+    // Opened by name, or an existing one settled or reopened by its key.
+    const name = String(b.name ?? b.title ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
+    const known = b.key ? threadsOf(chronicleOf(chatId)).find((t) => t.key === b.key) : null;
+    if (b.key && !known) return c.json({ error: "No such thread in this chat." }, 404);
+    if (!known && !name) return c.json({ error: "A thread needs a name." }, 400);
+    const subject = known?.key ?? groupKey(name);
+    if (!subject) return c.json({ error: "A thread needs a name." }, 400);
+    const chat = db.query("SELECT * FROM chats WHERE id = ?").get(chatId) as any;
+    const everyone = chat ? peopleOf(chat).map((p) => p.name) : [];
+    return add({ subject, title: name || known!.title, amount: b.open === false || b.settled ? -1 : 1,
+      data: { people: Array.isArray(b.people) ? b.people.map((p: unknown) => String(p).slice(0, 120)).slice(0, 20) : namedIn(name, everyone) } });
+  }
+  if (kind === "standing") {
+    if (!factionsOf(chronicleOf(chatId)).some((f) => f.key === b.key)) return c.json({ error: "No such faction in this chat." }, 404);
+    return add({ subject: b.key, amount: Math.round(Number(b.amount) || 0), title: b.title, body: b.body });
+  }
+  if (kind === "status") {
+    const field = fieldOf(b.field);
+    const subject = String(b.subject ?? "").trim().slice(0, 120);
+    const value = String(b.value ?? "").trim().slice(0, 160);
+    if (!field || !subject || !value) return c.json({ error: "A status needs who, which part of them, and how they are." }, 400);
+    const last = db.query("SELECT id FROM messages WHERE chat_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1").get(chatId) as any;
+    copyChronicle([normaliseChronicleEntry({
+      id: uid(), kind, subject, field, title: value, message_id: last?.id ?? null, day: at.day, minute: at.minute,
+      visibility: b.visibility, source: "user", created_at: now(),
+    })], chatId);
+    return c.json(chronicleState(chatId));
+  }
+
+  let span = 0;
+  let day: number | null = at.day;
+  let minute: number | null = at.minute;
+  if (kind === "time") {
+    const read = Number.isFinite(Number(b.span)) && Number(b.span) > 0 ? Math.round(Number(b.span)) : readSpan(cal, b.text, at);
+    if (!read) return c.json({ error: "Hearth could not tell how long that is. Try \"3 days\" or \"until dawn\"." }, 400);
+    span = read;
+    day = minute = null;
+  } else if (kind === "set") {
+    const d = b.date && typeof b.date === "object"
+      ? fromParts(cal, Number(b.date.year), Number(b.date.month), Number(b.date.day))
+      : Number.isInteger(Number(b.day)) && b.day !== null && b.day !== "" ? Number(b.day) : null;
+    if (d === null) return c.json({ error: "That is not a date in this chat's calendar." }, 400);
+    day = d;
+    minute = Number.isFinite(Number(b.minute)) ? Math.round(Number(b.minute)) : 0;
+  }
+
+  const last = db.query("SELECT id FROM messages WHERE chat_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1")
+    .get(chatId) as any;
+  const e = normaliseChronicleEntry({
+    id: uid(), kind, message_id: last?.id ?? null, day, minute, span,
+    title: b.title, body: b.body, visibility: b.visibility, source: "user",
+    scene_id: b.scene_id, created_at: now(),
+  });
+  if (kind === "event" && !e.title) return c.json({ error: "An event needs a name." }, 400);
+  copyChronicle([e], chatId);
+  return c.json(chronicleState(chatId));
+});
+
+/** Taking an entry back, and changing your mind about that. Nothing is ever deleted. */
+function markUndone(c: any, undone: number | null) {
+  const chat = undoEntry(c.req.param("id"), undone);
+  if (!chat) return c.json({ error: "That entry is not in the chronicle." }, 404);
+  return c.json(chronicleState(chat));
+}
+
+/** An entry taken back (or put back, with null), and what followed from it with it. The chat it is in, if it is. */
+function undoEntry(id: string, undone: number | null): string | null {
+  const row = db.query("SELECT chat_id, kind, title, subject, proposed, evidence, message_id, undone_at FROM chronicle WHERE id = ?").get(id) as any;
+  if (!row) return null;
+  db.query("UPDATE chronicle SET undone_at = ? WHERE id = ?").run(undone, id);
+  // A death that was said yes to, taken back: what followed it goes with it — the goals it ended, and what the world
+  // came to want because of it. Put back, it follows again. A question still waiting has had nothing follow it.
+  if (row.kind === "status" && row.title === "dead" && row.subject && !row.proposed) {
+    if (undone && !row.undone_at) {
+      const who = String(row.subject);
+      for (const e of liveEntries(chronicleOf(row.chat_id))) {
+        const d = dataOf(e);
+        const follows = (e.kind === "agenda" && e.subject === who && d.status === "died")
+          || (e.kind === "agenda" && String(d.stirred ?? "").startsWith(`${who} has died`))
+          || (e.kind === "status" && e.title === "dead" && String(e.evidence ?? "").startsWith(`${who} has died`));
+        if (follows) db.query("UPDATE chronicle SET undone_at = ? WHERE id = ?").run(undone, e.id);
+      }
+      // Questions it raised, still waiting, go too.
+      for (const e of pending(chronicleOf(row.chat_id))) {
+        if (e.kind === "status" && e.title === "dead" && String(e.evidence ?? "").startsWith(`${who} has died`)) db.query("UPDATE chronicle SET undone_at = ? WHERE id = ?").run(undone, e.id);
+      }
+    } else if (!undone && row.undone_at) {
+      afterDeaths(row.chat_id, [{ who: row.subject, evidence: row.evidence || row.subject, message_id: row.message_id ?? null }]);
+    }
+  }
+  worldChanged(row.chat_id);
+  return row.chat_id;
+}
+/**
+ * A date set by hand that was a correction, not a leap: the story had been told on the wrong date, and setting the
+ * right one left everything before it on the old — a story set in 298 telling of last week as thirteen years gone,
+ * the narrator remembering it so and the people offstage knowing it so. Everything written before it is moved by
+ * as far as the clock was, so the story runs on unbroken into the date that was set. Once.
+ */
+api.post("/chronicle/:id/correct", (c) => {
+  const row = db.query("SELECT * FROM chronicle WHERE id = ?").get(c.req.param("id")) as any;
+  if (!row || row.kind !== "set" || row.undone_at) return c.json({ error: "Only a date that was set can be a correction." }, 400);
+  const d = dataOf(row);
+  // Taken back: everything before it moves back by as far as it was moved, and the date reads as a leap again.
+  if (c.req.query("undo") === "1") {
+    const by = Number(d.corrected);
+    if (!by) return c.json({ error: "It was not moved." }, 400);
+    const entries = chronicleOf(row.chat_id);
+    const at = entries.findIndex((e) => e.id === row.id);
+    const move = db.query("UPDATE chronicle SET day = ?, data = ? WHERE id = ?");
+    db.transaction(() => {
+      for (const e of entries.slice(0, Math.max(0, at))) {
+        const ed = dataOf(e);
+        for (const k of ["due", "until", "day", "since"]) if (Number.isFinite(Number(ed[k])) && ed[k] !== null && ed[k] !== "") ed[k] = Number(ed[k]) - by;
+        move.run(e.day === null ? null : e.day - by, JSON.stringify(ed), e.id);
+      }
+      const { corrected: _, ...rest } = d;
+      db.query("UPDATE chronicle SET data = ? WHERE id = ?").run(JSON.stringify(rest), row.id);
+    })();
+    worldChanged(row.chat_id);
+    return c.json(chronicleState(row.chat_id));
+  }
+  if (d.corrected) return c.json({ error: "Already moved." }, 400);
+  const cal = calendarOf(row.chat_id);
+  const entries = chronicleOf(row.chat_id);
+  // Where the clock stood just before this was set, and so how far it moved. "Before" is the ledger's own order —
+  // not the time each was written, which entries written in the same moment share.
+  const at = entries.findIndex((e) => e.id === row.id);
+  const earlier = new Set(entries.slice(0, Math.max(0, at)).map((e) => e.id));
+  const before = liveEntries(entries).filter((e) => earlier.has(e.id));
+  const was = clockOf(cal, before);
+  const shift = Number(row.day) - was.day;
+  if (!shift) return c.json({ error: "It did not move the date." }, 400);
+  // Asked first, what it would do: how many entries, and from what date to what — so the right one is chosen.
+  if (c.req.query("preview") === "1") {
+    const dated = entries.filter((e) => earlier.has(e.id) && e.day !== null);
+    return c.json({ shift, count: dated.length, from: formatDate(cal, was), to: formatDate(cal, { day: Number(row.day), minute: row.minute ?? 0 }) });
+  }
+  const move = db.query("UPDATE chronicle SET day = ?, data = ? WHERE id = ?");
+  db.transaction(() => {
+    for (const e of entries) {
+      if (!earlier.has(e.id)) continue;
+      const ed = dataOf(e);
+      for (const k of ["due", "until", "day", "since"]) if (Number.isFinite(Number(ed[k])) && ed[k] !== null && ed[k] !== "") ed[k] = Number(ed[k]) + shift;
+      // An earlier set is moved with the rest: it was on the wrong date too.
+      move.run(e.day === null ? null : e.day + shift, JSON.stringify(ed), e.id);
+    }
+    db.query("UPDATE chronicle SET data = ? WHERE id = ?").run(JSON.stringify({ ...d, corrected: shift }), row.id);
+  })();
+  worldChanged(row.chat_id);
+  return c.json(chronicleState(row.chat_id));
+});
+api.post("/chronicle/:id/undo", (c) => markUndone(c, now()));
+api.post("/chronicle/:id/restore", (c) => markUndone(c, null));
+
+/** Saying yes to something the Steward proposed: it counts from now on. Saying no is undo. */
+api.post("/chronicle/:id/accept", (c) => {
+  const row = db.query("SELECT chat_id, kind, scene_id FROM chronicle WHERE id = ?").get(c.req.param("id")) as any;
+  if (!row) return c.json({ error: "That entry is not in the chronicle." }, 404);
+  if (row.kind === "scene") {
+    // "Move on": the scene is done, exactly as the tray's button does it — if
+    // the chat is still in that scene. "Jump there": the story is already in a
+    // later one, so it catches up to it. The question itself is then closed.
+    const { book, mark } = taleOf(row.chat_id);
+    let to = "";
+    try { to = JSON.parse(String((db.query("SELECT data FROM chronicle WHERE id = ?").get(c.req.param("id")) as any)?.data || "{}")).to ?? ""; } catch {}
+    if (to && book && mark) {
+      setTale(row.chat_id, catchUpTo(book, mark, to));
+      db.query("UPDATE chronicle SET undone_at = ? WHERE chat_id = ? AND kind = 'scene' AND proposed = 1 AND undone_at IS NULL").run(now(), row.chat_id);
+    } else if (mark?.scene === row.scene_id) advanceTale(row.chat_id, "done");
+    db.query("UPDATE chronicle SET proposed = 0, undone_at = ? WHERE id = ?").run(now(), c.req.param("id"));
+    worldChanged(row.chat_id);
+    return c.json(chronicleState(row.chat_id));
+  }
+  // Yes is the person's word, and kept as theirs: the Steward reading the same words again takes back only its own
+  // guesses, so it never asks again what was already answered. Still tied to the words — swiped, edited or
+  // deleted, it goes with them, as anything the narrator marked does.
+  const full = db.query("SELECT * FROM chronicle WHERE id = ?").get(c.req.param("id")) as any;
+  db.query("UPDATE chronicle SET proposed = 0, source = CASE WHEN source = 'steward' THEN 'narrator' ELSE source END WHERE id = ?").run(c.req.param("id"));
+  // A death, accepted: their goals end with them, and the world answers it.
+  if (full?.kind === "status" && full.title === "dead" && full.subject) {
+    afterDeaths(row.chat_id, [{ who: full.subject, evidence: full.evidence || full.subject, message_id: full.message_id ?? null }]);
+  }
+  worldChanged(row.chat_id);
+  return c.json(chronicleState(row.chat_id));
+});
+
+/**
+ * A secret, told: everybody at the table may read it from now on. And the
+ * other way, for the host: something the table should not see yet.
+ */
+function setVisibility(c: any, visibility: "table" | "hidden") {
+  const row = db.query("SELECT chat_id FROM chronicle WHERE id = ?").get(c.req.param("id")) as any;
+  if (!row) return c.json({ error: "That entry is not in the chronicle." }, 404);
+  db.query("UPDATE chronicle SET visibility = ? WHERE id = ?").run(visibility, c.req.param("id"));
+  worldChanged(row.chat_id);
+  return c.json(chronicleState(row.chat_id));
+}
+api.post("/chronicle/:id/reveal", (c) => setVisibility(c, "table"));
+api.post("/chronicle/:id/hide", (c) => setVisibility(c, "hidden"));
+
+/**
+ * Choosing a chat's calendar: a built-in by id, or a whole custom calendar.
+ * Stored as a copy either way. Undated is stored as nothing at all, which is
+ * also what every chat from before calendars has.
+ */
+api.put("/chats/:id/calendar", async (c) => {
+  const chatId = c.req.param("id");
+  if (!db.query("SELECT 1 FROM chats WHERE id = ?").get(chatId)) return c.json({ error: "No such chat." }, 404);
+  const b = await c.req.json().catch(() => ({}));
+  const cal = typeof b.id === "string" && builtin(b.id) ? builtin(b.id)! : normaliseCalendar(b.calendar);
+  if (!cal) return c.json({ error: "That is not a calendar Hearth can read." }, 400);
+  db.query("UPDATE chats SET calendar = ? WHERE id = ?").run(cal.kind === "undated" ? "" : JSON.stringify(cal), chatId);
+  worldChanged(chatId);
+  return c.json(chronicleState(chatId));
+});
+
+// ---- the faction charges ---------------------------------------------------
+//
+// The emblems in public/charges, read by the server to draw arms. Read from
+// the public folder on disk, except in the installed desktop app, which has
+// no such folder: desktop.ts points this at the copies compiled into it.
+
+let readAsset: (path: string) => Promise<string | null> = async (path) => {
+  try { return readFileSync(join("public", path), "utf8"); } catch { return null; }
+};
+let chargeSet: Promise<{ ids: string[]; paths: Record<string, string> }> | null = null;
+
+/** Where the server reads public files from, for a build that keeps them somewhere else. */
+export function readAssetsWith(read: (path: string) => Promise<string | null>) {
+  readAsset = read;
+  chargeSet = null;
+  charges();
+}
+
+/** The charges if they have been read, for the places that cannot wait: an empty set until then. */
+let chargesRead: { ids: string[]; paths: Record<string, string> } = { ids: [], paths: {} };
+const chargesNow = () => chargesRead;
+
+/** Every charge: its id, and its shape. Read once. An unreadable set is an empty one, never an error. */
+function charges() {
+  return (chargeSet ??= (async () => {
+    const paths: Record<string, string> = {};
+    try {
+      const manifest = JSON.parse((await readAsset("/charges/manifest.json")) ?? "{}");
+      for (const a of manifest.assets ?? []) {
+        const d = (await readAsset(`/charges/${a.svg}`))?.match(/ d="([^"]+)"/)?.[1];
+        if (d) paths[a.id] = d;
+      }
+    } catch {}
+    chargesRead = { ids: Object.keys(paths), paths };
+    return chargesRead;
+  })());
+}
+// Read at start, so a narrator's [[faction:]] in the first reply finds them.
+charges();
+
+/*
+ * Emblems of the person's own, uploaded. Kept apart from the drawn set: they
+ * are pictures rather than paths, and they are never picked for a faction by
+ * itself — a narrator's [[faction:]] or arms from a name only ever draws from
+ * the set above. One folder, and an index of names beside the files.
+ */
+const OWN_CHARGES = join(UPLOADS, "charges");
+type OwnCharge = { id: string; name: string; file: string };
+
+function ownCharges(): OwnCharge[] {
+  try {
+    const list = JSON.parse(readFileSync(join(OWN_CHARGES, "index.json"), "utf8"));
+    return Array.isArray(list) ? list.filter((x) => /^own_[a-z]+$/.test(x?.id) && existsSync(join(OWN_CHARGES, x.file))) : [];
+  } catch { return []; }
+}
+
+/** The pictures, as data, for drawing — only those this blazon uses. */
+function ownChargeImages(b: Blazon | null): Record<string, string> {
+  const want = b?.charge?.type;
+  const own = want ? ownCharges().find((x) => x.id === want) : null;
+  if (!own) return {};
+  try { return { [own.id]: `data:image/png;base64,${readFileSync(join(OWN_CHARGES, own.file)).toString("base64")}` }; }
+  catch { return {}; }
+}
+
+/** Every id a person may choose: the drawn set and their own. */
+const choosableCharges = (set: { ids: string[] }) => [...set.ids, ...ownCharges().map((x) => x.id)];
+
+api.get("/charges/own", (c) => c.json({ guide: UPLOAD_GUIDE, charges: ownCharges().map(({ id, name, file }) => ({ id, name, url: `/uploads/charges/${file}` })) }));
+
+api.post("/charges/own", async (c) => {
+  const form = await c.req.formData().catch(() => null);
+  const file = form?.get("file");
+  if (!(file instanceof File)) return c.json({ error: "No picture received." }, 400);
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const problem = uploadProblem(bytes);
+  if (problem) return c.json({ error: problem }, 400);
+  mkdirSync(OWN_CHARGES, { recursive: true });
+  // Letters only: chargeFor reads an id as words, and digits are not words.
+  const id = "own_" + Array.from(crypto.getRandomValues(new Uint8Array(10)), (n) => String.fromCharCode(97 + (n % 26))).join("");
+  const name = String(form?.get("name") ?? file.name.replace(/\.[a-z0-9]+$/i, "")).trim().slice(0, 60) || "My emblem";
+  writeFileSync(join(OWN_CHARGES, `${id}.png`), bytes);
+  const list = [...ownCharges(), { id, name, file: `${id}.png` }];
+  writeFileSync(join(OWN_CHARGES, "index.json"), JSON.stringify(list, null, 2));
+  return c.json({ id, name, url: `/uploads/charges/${id}.png` });
+});
+
+/** A faction already wearing it keeps the choice and draws no emblem, the same as one whose charge was never found. */
+api.delete("/charges/own/:id", (c) => {
+  const id = c.req.param("id");
+  const list = ownCharges();
+  const gone = list.find((x) => x.id === id);
+  if (!gone) return c.json({ error: "No such emblem." }, 404);
+  rmSync(join(OWN_CHARGES, gone.file), { force: true });
+  writeFileSync(join(OWN_CHARGES, "index.json"), JSON.stringify(list.filter((x) => x !== gone), null, 2));
+  return c.json({ ok: true });
+});
+
+/** A faction's arms, drawn. A badge on the modern calendar unless told otherwise. */
+api.get("/chats/:id/factions/:key/arms.svg", async (c) => {
+  const chatId = c.req.param("id");
+  const f = factionsOf(chronicleOf(chatId)).find((x) => x.key === c.req.param("key"))
+    ?? pending(chronicleOf(chatId)).filter((e) => e.kind === "faction" && e.subject === c.req.param("key"))
+      .map((e) => ({ key: e.subject!, name: e.title, arms: (() => { try { return JSON.parse(e.data).arms; } catch { return null; } })() }))[0];
+  if (!f) return c.json({ error: "No such faction in this chat." }, 404);
+  const set = await charges();
+  const s = getSettings();
+  const style = s.heraldry_style === "shield" || s.heraldry_style === "badge" ? s.heraldry_style
+    : calendarOf(chatId).kind === "gregorian" ? "badge" : "shield";
+  const arms = normaliseBlazon(f.arms, choosableCharges(set)) ?? armsFromName(f.name, set.ids);
+  const svg = drawArms(s.heraldry_contrast === "0" ? arms : withContrast(arms), set.paths,
+    { style, id: `f${String(f.key).slice(0, 12)}`, label: `Arms of ${f.name}`, images: ownChargeImages(arms) });
+  return new Response(svg, { headers: { "content-type": "image/svg+xml", "cache-control": "no-cache" } });
+});
+
+// ---- the Offstage -----------------------------------------------------------
+//
+// What the people the player is not watching decide to do. See src/offstage.ts
+// for why the narrator is only ever handed what became true and what could be
+// noticed, never who did it or why.
+
+
+/** The Offstage's own connection: its own if set, then the Steward's, then the story's. */
+function offstageConnection(s: Record<string, string>) {
+  const provider = s.offstage_provider || s.steward_provider || s.provider;
+  return { ...connectionFrom(s, provider), model: s.offstage_model || s.steward_model || modelFor(s, provider) };
+}
+
+const dataOf = (e: { data: string }): any => { try { return e.data ? JSON.parse(e.data) : {}; } catch { return {}; } };
+
+/** Goals, with how each stands now: a goal is its entry, and any later entry about it (`data.of`) changes its status. */
+function agendasOf(entries: ChronicleEntry[]) {
+  const out = new Map<string, Agenda & { status: string; since: number; source: string; ended: number | null; how: string }>();
+  for (const e of liveEntries(entries)) {
+    if (e.kind !== "agenda") continue;
+    const d = dataOf(e);
+    if (d.of) {
+      const g = out.get(d.of);
+      // When it ended in the story; a change made before those were dated counts from when the goal began,
+      // so it is put away in time rather than never.
+      if (g) { g.status = String(d.status || g.status); g.ended = g.status === "active" ? null : e.day ?? g.since; g.how = String(d.how ?? ""); }
+      continue;
+    }
+    out.set(e.id, { id: e.id, who: e.subject ?? "", goal: e.title, why: e.body, status: "active", since: e.day ?? 0, source: e.source, ended: null, how: "" });
+  }
+  return [...out.values()];
+}
+
+/** How many story days a finished goal stays in the ledger before it is put away. */
+const GOAL_KEEP_DAYS = 3;
+
+/**
+ * Finished goals, put away once they are a few days old: one that came to pass becomes a lorebook entry — what
+ * they set out to do, and how it came about, now part of what the world knows — in the chat's own book; one
+ * given up, or ended by a death, is simply cleared from the ledger. Off, they stay where they are.
+ */
+function archiveGoals(chatId: string) {
+  const s = getSettings();
+  if (s.goal_archive === "0") return { archived: 0, cleared: 0 };
+  const entries = chronicleOf(chatId);
+  const cal = calendarOf(chatId);
+  const today = clockOf(cal, entries).day;
+  const due = agendasOf(entries).filter((g) => g.status !== "active" && g.ended !== null && today - g.ended >= GOAL_KEEP_DAYS);
+  if (!due.length) return { archived: 0, cleared: 0 };
+  const achieved = due.filter((g) => g.status === "achieved");
+  if (achieved.length) {
+    const book = notesBookFor(chatId);
+    if (book) {
+      const was = readEntries(book);
+      // Keyed to the person: their whole name, and the first part of it that is theirs — not "Ser", "Lord" or
+      // "Bronze", which would bring the entry up for every knight and lord in the story.
+      const TITLES = new Set(["ser", "lord", "lady", "king", "queen", "prince", "princess", "maester", "septa", "septon", "bronze", "the", "old", "young", "little", "grand", "high", "sir", "dame"]);
+      const add = achieved.map((g) => {
+        const first = g.who.split(/\s+/).find((w) => w.length > 2 && !TITLES.has(w.toLowerCase())) ?? "";
+        return normaliseEntry({
+          keys: [...new Set([g.who, first].filter((k) => k && k.length > 2))],
+          comment: `${g.who}: ${g.goal}`.slice(0, 120),
+          content: `${g.who} set out to ${g.goal.replace(/^to\s+/i, "")}${g.ended !== null ? `, and by ${formatDate(cal, { day: g.ended, minute: 0 })} it had come to pass` : ", and it came to pass"}${g.how ? `: ${g.how}` : ""}.`,
+          order: 200, position: "after_char",
+        });
+      });
+      db.query("UPDATE lorebooks SET entries = ? WHERE id = ?").run(JSON.stringify(stampEntries(was, [...was, ...add], now())), book.id);
+    }
+  }
+  // Out of the ledger: the goal and every change to it.
+  const ids = new Set(due.map((g) => g.id));
+  const gone = liveEntries(entries).filter((e) => e.kind === "agenda" && (ids.has(e.id) || ids.has(String(dataOf(e).of ?? ""))));
+  const t = now();
+  const undo = db.query("UPDATE chronicle SET undone_at = ? WHERE id = ?");
+  db.transaction(() => { for (const e of gone) undo.run(t, e.id); })();
+  return { archived: achieved.length, cleared: due.length - achieved.length };
+}
+
+/**
+ * The lorebook a chat keeps its own notes in: the one its notes already go to, or one of its own linked to
+ * it, made the first time it is needed and named for the chat.
+ */
+function notesBookFor(chatId: string): any | null {
+  const chat = db.query("SELECT id, title, auto_lore_book_id FROM chats WHERE id = ?").get(chatId) as any;
+  if (!chat) return null;
+  const own = chat.auto_lore_book_id
+    ? db.query("SELECT * FROM lorebooks WHERE id = ? AND deleted_at IS NULL").get(chat.auto_lore_book_id) as any : null;
+  if (own) return own;
+  // The one made for this below, found again — never just any book linked to the chat. That was the first one linked,
+  // which could be the author's own world book, shared with other stories: what came to pass in this one was written
+  // into it, and every other chat reading that book was told it.
+  const linked = db.query(`SELECT lorebooks.* FROM lorebooks JOIN lorebook_links ON lorebook_links.book_id = lorebooks.id
+    WHERE lorebook_links.scope = 'chat' AND lorebook_links.target_id = ? AND lorebooks.deleted_at IS NULL
+      AND lorebooks.name LIKE '% — what came to pass%' ORDER BY lorebooks.created_at LIMIT 1`).get(chatId) as any;
+  if (linked) return linked;
+  const id = uid();
+  db.query("INSERT INTO lorebooks (id, name, entries, created_at, world) VALUES (?,?,?,?,?)")
+    .run(id, `${chat.title || "This chat"} — what came to pass`, "[]", now(), currentWorld());
+  db.query("INSERT INTO lorebook_links (id, book_id, scope, target_id) VALUES (?,?,?,?)").run(uid(), id, "chat", chatId);
+  return db.query("SELECT * FROM lorebooks WHERE id = ?").get(id);
+}
+
+/** Someone the tracker says is dead. */
+const isDead = (fields: Record<string, { title: string } | undefined> | undefined) =>
+  /\b(dead|died|slain|killed|executed|deceased|murdered)\b/i.test(fields?.physical?.title ?? "") && !/\b(not|nearly|almost|half|feared|playing)\s+dead\b/i.test(fields?.physical?.title ?? "");
+
+/**
+ * Everyone the records say has died, and who has not been brought back: death sticks. A later note on how a
+ * body lies ("lying in state") does not make anyone alive again; only the story saying so does.
+ */
+function deadIn(entries: ChronicleEntry[]): Set<string> {
+  const out = new Set<string>();
+  const physical = liveEntries(entries).filter((e) => e.kind === "status" && e.field === "physical" && e.subject)
+    .sort((a, b) => a.created_at - b.created_at);
+  for (const e of physical) {
+    if (isDead({ physical: { title: e.title } })) out.add(e.subject!);
+    else if (/^\s*alive\b|\b(alive again|revived|resurrected|raised from the dead|returned from the dead|brought back to life|not dead after all)\b/i.test(e.title)) out.delete(e.subject!);
+  }
+  return out;
+}
+
+/** Someone who cannot act today: dead, or held. Read from the tracker; anything unclear may act. */
+const cannotAct = (fields: Record<string, { title: string } | undefined> | undefined) =>
+  /\b(dead|died|slain|killed|executed|imprisoned|in chains|in a cell|dungeon|captive|unconscious)\b/i
+    .test(`${fields?.physical?.title ?? ""} ${fields?.location?.title ?? ""}`);
+
+/**
+ * What one person may know when they decide, and nothing more: what they were
+ * there for, what they did themselves and how it went, how they are, how they
+ * feel. Never the ledger's other entries, never anything hidden they had no
+ * part in. A secret they could not have does not reach the prompt.
+ */
+/** How careful each person is, as the author last set it. */
+function discretions(entries: ChronicleEntry[]): Record<string, Discretion> {
+  const out: Record<string, Discretion> = {};
+  for (const e of liveEntries(entries)) if (e.kind === "trait" && e.subject && e.object !== NOT_A_PERSON && e.object !== A_PERSON) out[e.subject] = discretionOf(e.title);
+  return out;
+}
+
+/** Words too common to say two things are about the same matter. */
+const NOT_TELLING = new Set(["about", "their", "there", "which", "would", "could", "other", "where", "while", "after", "before", "again"]);
+
+function viewFor(chat: any, who: string, entries: ChronicleEntry[], cal: Calendar, goals: Agenda[]): View & { lately: string[] } {
+  const live = liveEntries(entries);
+  const at = clockOf(cal, entries);
+  const status = statusOf(entries)[who] ?? {};
+  const card = db.query("SELECT description, personality FROM characters WHERE name = ? LIMIT 1").get(who) as any;
+  const mine = live.filter((e) => e.kind === "offstage" && e.subject === who);
+  // Events they were at. Where the Steward wrote down who was there, that is who knows it: "Yvenna plans her escape
+  // from Locke" names Locke, and he was not in the room. Without a list, being named in it is the best there is.
+  const wasThere = (e: ChronicleEntry) => {
+    const there = /^With (.+)\.$/.exec(e.body ?? "");
+    // By their own name, never their house: "Jaime Lannister" in the room does not put Cersei Lannister there.
+    return there ? there[1].split(/,\s*/).some((p) => p.trim().toLowerCase() === who.toLowerCase() || meansPerson(p, who))
+      : meansPerson(`${e.title} ${e.body}`, who);
+  };
+  const known = live.filter((e) => e.kind === "event" && e.visibility !== "private" && wasThere(e))
+    .slice(-12).map((e) => `${e.day !== null ? `${formatDate(cal, { day: e.day, minute: e.minute ?? 0 })}: ` : ""}${e.title}${e.body ? ` (${e.body})` : ""}`);
+  // What they have seen, found or been told — their version, garbled or not.
+  known.push(...knowingsOf(entries).filter((k) => k.holder === who).slice(-6).map((k) => knowingTold(k, "self")));
+  const lately = mine.slice(-5).map((e) => {
+    const d = dataOf(e);
+    return `${e.title}${d.outcome === "failed" ? " — it failed" : d.outcome === "succeeded" ? " — it worked" : ""}`;
+  });
+  const oldest = Math.min(...goals.map((g) => (g as any).since ?? at.day), at.day);
+  // The unresolved matters they are caught up in: open threads the story has that name them or touch what
+  // they want, and those they have had a hand in — their own secret ones included, which nobody else is shown.
+  const wanting = new Set(goals.flatMap((g) => groupKey(g.goal).split(" ")).filter((w) => w.length > 4 && !NOT_TELLING.has(w)));
+  const all = threadsOf(entries, { hidden: true });
+  const theirs = all.filter((t) => t.open && (t.by.includes(who) || (!t.hidden
+    && (t.people.includes(who) || namesIn(`${t.title} ${t.evidence}`, who) || t.key.split(" ").some((w) => wanting.has(w))))));
+  // And the public threads tied to theirs: Cersei's secret matter is bound up with the wedding, whatever either is called.
+  const tied = all.filter((t) => t.open && !t.hidden && !theirs.includes(t) && theirs.some((m) => m.related.includes(t.key) || t.related.includes(m.key)));
+  const threads = [...theirs, ...tied]
+    .slice(0, 6).map((t) => {
+      const mine = t.notes.filter((n) => n.by === who).at(-1);
+      return `${t.title}${t.hidden ? " (nobody else knows of it yet)" : ""}${mine ? ` — last: ${mine.text}` : ""}`;
+    });
+  return {
+    who,
+    card: card ? `${card.description ?? ""}\n${card.personality ?? ""}`.trim().slice(0, 1500) : "",
+    player: whoAmI(chat.persona_id)?.name ?? "",
+    today: formatDate(cal, at),
+    state: STATUS_FIELDS.filter((f) => status[f]).map((f) => `${f}: ${status[f]!.title}`),
+    feelings: bondsOf(entries).filter((b) => b.from === who).map((b) => `${b.to}: ${b.label || "no particular word for it"} (${b.score}/100)`),
+    goals,
+    known,
+    lately,
+    threads,
+    discretion: discretions(entries)[who],
+    pressure: pressureOf(mine.slice(-3).map((e) => { const o = dataOf(e).outcome; return { succeeded: o === "succeeded" ? true : o === "failed" ? false : null }; }), at.day - oldest),
+  };
+}
+
+/**
+ * What someone did to the story's threads, checked against the threads there
+ * are. Everything the Offstage does to one is private — a new matter moving
+ * out of sight, a step on an old one — so a plot never names itself on a page
+ * the story or its author can see. A thread comes into the open only when the
+ * story shows it, and the Steward, reading the story, says so.
+ *
+ * The one exception is settling a thread the story already has: when it
+ * worked and left something true in the world, the thread is settled where
+ * everyone sees, in the words of what became true — which have already been
+ * checked for pointing at anyone.
+ */
+function threadMoves(r: ReturnType<typeof ruleOn>, outcome: "succeeded" | "failed", who: string, entries: ChronicleEntry[],
+  base: Record<string, unknown>, next: () => number, everyone: string[] = []) {
+  const known = threadsOf(entries, { hidden: true });
+  // Threads moved by one decision are one matter seen from two sides — the wedding, and the plot against it.
+  const together = r.threads.map((m) => {
+    const key = groupKey(m.name);
+    return (known.find((t) => t.key === key) ?? known.find((t) => Math.min(t.key.length, key.length) >= 6 && (t.key.includes(key) || key.includes(t.key))))?.key ?? key;
+  }).filter(Boolean);
+  const out: ChronicleEntry[] = [];
+  const kept: { move: string; name: string; note: string }[] = [];
+  let secretOpen = known.filter((t) => t.hidden && t.open).length;
+  for (const m of r.threads) {
+    const key = groupKey(m.name);
+    if (!key) continue;
+    // The same matter under a slightly different name is the same matter.
+    const same = known.find((t) => t.key === key)
+      ?? known.find((t) => Math.min(t.key.length, key.length) >= 6 && (t.key.includes(key) || key.includes(t.key)));
+    let move = m.move;
+    if (move === "open" && same?.open) move = "advance";
+    if (move !== "open" && !same) { r.notes.push(`moved a thread there is none of: ${m.name}`); continue; }
+    if (move !== "open" && !same!.open) { r.notes.push(`moved a thread already settled: ${same!.title}`); continue; }
+    if (move === "advance" && outcome === "failed") { r.notes.push(`it failed, so ${same!.title} did not move on`); continue; }
+    if (move === "settle" && outcome === "failed") { r.notes.push(`it failed, so ${same!.title} is not settled`); continue; }
+    if (move === "open" && secretOpen >= 12) { r.notes.push("too many matters already moving out of sight"); continue; }
+    if (kept.some((k) => groupKey(k.name) === (same?.key ?? key))) continue;
+    const note = m.note || r.act;
+    const data = { by: who, move, people: [...new Set([who, ...namedIn(`${m.name} ${note}`, everyone)])],
+      related: together.filter((k) => k !== (same?.key ?? key)) };
+    if (move === "open") {
+      out.push(normaliseChronicleEntry({ ...base, id: uid(), kind: "thread", subject: same?.key ?? key, title: m.name, amount: 1, body: note, data, created_at: next() }));
+      secretOpen++;
+    } else if (move === "settle") {
+      out.push(normaliseChronicleEntry({ ...base, id: uid(), kind: "thread", subject: same!.key, title: same!.title, amount: -1, body: note, data, created_at: next() }));
+      if (!same!.hidden && r.fact) {
+        out.push(normaliseChronicleEntry({ ...base, visibility: "table", id: uid(), kind: "thread", subject: same!.key, title: same!.title, amount: -1,
+          body: r.fact, created_at: next() }));
+      }
+    } else {
+      out.push(normaliseChronicleEntry({ ...base, id: uid(), kind: "thread", subject: same!.key, title: "", amount: 0, body: note, data, created_at: next() }));
+    }
+    kept.push({ move, name: same?.title ?? m.name, note });
+  }
+  return { entries: out, kept };
+}
+
+/**
+ * One run: a few people, each deciding from inside their own head, checked in
+ * code, rolled where the outcome is in doubt, and written to the ledger. The
+ * narrator gets only what became true and what could be noticed; a threat to
+ * the player's character becomes a question, then a scene — never an outcome.
+ */
+/** Chats whose world is moving right now: one turn at a time, or two replies close together give two people the same day's turn. */
+/** Runs under way, by chat, and when each began. */
+const offstageBusy = held_(new Map<string, number>());
+/** Longer than any run could honestly take, every request in it timed out: a run claiming more is gone, not going. */
+const OFFSTAGE_STALE_MS = 30 * 60_000;
+
+/**
+ * One question to the Offstage's model, answered without streaming — and asked once more if nothing usable came
+ * back. Thinking models (GLM above all) do not all obey "don't think": one that thinks anyway can spend all of its
+ * room on thinking and never write the answer. So the second asking lets it think, with twice the room, rather
+ * than forbidding it again. What it stopped on comes back too, so an empty answer can say why it was empty.
+ */
+async function askOffstage(conn: any, fold: boolean, system: string, prompt: string, usable: (said: string, thought: string) => boolean) {
+  let said = "", thought = "", stop = "";
+  for (const [maxTokens, reasoningEffort] of [[BACKGROUND_TOKENS, "off"], [BACKGROUND_TOKENS * 2, ""]] as const) {
+    said = ""; thought = ""; stop = "";
+    for await (const chunk of generate({
+      ...conn, system: fold ? "" : system,
+      messages: [{ role: "user", content: fold ? `${system}\n\n---\n\n${prompt}` : prompt }],
+      sampling: { temperature: 0.8, maxTokens: answerRoom(maxTokens, system + prompt), topP: 1, minP: 0, repetitionPenalty: 1, frequencyPenalty: 0, presencePenalty: 0, stream: false, reasoningEffort },
+    })) {
+      if (chunk.kind === "text") said += chunk.text;
+      else if (chunk.kind === "reasoning") thought += chunk.text;
+      else if (chunk.kind === "stop") stop = chunk.reason;
+      if (said.length > 6000) break;
+    }
+    // Something it said, or a refusal it will only repeat: not asked again.
+    if (said.trim() || usable(said, thought) || /refus|filter|safety|block/i.test(stop)) break;
+  }
+  return { said, thought, stop };
+}
+
+/** An answer with nothing usable in it, said as what happened. */
+function emptyAnswer(said: string, stop: string): string {
+  if (said.trim()) return "Its model answered, but not in the lines it was asked for.";
+  if (/length|max_tokens|max_output/i.test(stop)) return "Its model ran out of room — it spent it all thinking and never wrote an answer, even given twice as much. A model that thinks less, or one without thinking, would do better here.";
+  if (/refus|filter|safety|block/i.test(stop)) return `Its model's provider would not answer (${stop}).`;
+  return `Its model sent back an empty answer${stop && stop !== "stop" ? ` (it stopped on: ${stop})` : ""}, twice.`;
+}
+
+async function offstageRun(chatId: string, o: { manual?: boolean; midday?: boolean } = {}) {
+  const began = offstageBusy.get(chatId);
+  if (began && Date.now() - began < OFFSTAGE_STALE_MS) {
+    const mins = Math.round((Date.now() - began) / 60_000);
+    return { acted: 0, quiet: 0, threats: 0, busy: true, note: `The world offstage is already taking its turn — it began ${mins < 1 ? "moments" : `${mins} minute${mins === 1 ? "" : "s"}`} ago. Its result will be under Its last runs.` };
+  }
+  const mine = Date.now();
+  offstageBusy.set(chatId, mine);
+  try {
+    const r: { acted?: number; quiet?: number; threats?: number; goals?: number; note?: string; error?: string; yielded?: boolean; setAside?: boolean } =
+      await offstageTurnOf(chatId, o).catch((e: any) => ({ error: e?.message || "The Offstage stopped partway." }));
+    // What was done, traced to where the player's character is: the plots whose effects would reach her, queued to
+    // play out in the story.
+    if (!r.yielded && !r.setAside && r.acted) {
+      const w: { landed: number; looked: number; again?: number; off?: boolean; error?: string } =
+        await rippleOf(chatId, mine).catch((e: any) => ({ landed: 0, looked: 0, error: e?.message || "" }));
+      // Always said, so it can be seen to have run: what reached her scene, that nothing would yet, or why it failed.
+      const said = w.error ? `The ripple could not be read: ${w.error}`
+        : w.landed ? (w.landed === 1 ? "1 thing done offstage is on its way to your scene" : `${w.landed} things done offstage are on their way to your scene`)
+        : w.again ? `Traced ${w.looked} ${w.looked === 1 ? "plot" : "plots"} to your scene — what would reach you is already on its way, or was just felt`
+        : w.looked ? `Traced ${w.looked} ${w.looked === 1 ? "plot" : "plots"} to your scene — none would reach you yet`
+        : w.off ? "The ripple is off: How much news reaches you is at nothing" : "";
+      if (said) r.note = [r.note, said].filter(Boolean).join(" · ");
+    }
+    // Once a day, and when run by hand: what the chat's own cast want, in the scene or away.
+    if (!o.midday && !r.yielded && !r.setAside) {
+      const w = await castWantsOf(chatId).catch((e: any) => ({ goals: 0, ended: 0, error: e?.message || "" }));
+      if (w.goals || w.ended) {
+        r.goals = (r.goals ?? 0) + w.goals;
+        const said = [w.goals && `${w.goals} of the cast came to want something`, w.ended && `${w.ended} of their aims ended`].filter(Boolean).join("; ");
+        r.note = [r.note, said].filter(Boolean).join(" · ");
+      } else if (w.error && !r.error && !/Set aside for a story reply/.test(w.error)) r.note = [r.note, `The cast's wants could not be read: ${w.error}`].filter(Boolean).join(" · ");
+    }
+    logOffstage(chatId, o.manual ? "manual" : o.midday ? "midday" : "day", r);
+    return r;
+  } finally { if (offstageBusy.get(chatId) === mine) offstageBusy.delete(chatId); }
+}
+
+/** One run, kept: what came of it, or why nothing did — so a still world always says why, even after a restart. */
+function logOffstage(chatId: string, kind: string, r: { acted?: number; quiet?: number; goals?: number; note?: string; error?: string }) {
+  try {
+    db.query("INSERT INTO offstage_runs (id, chat_id, kind, note, acted, goals, problem, created_at) VALUES (?,?,?,?,?,?,?,?)")
+      .run(uid(), chatId, kind, r.note ?? (r.acted || r.quiet ? "" : "Nobody moved."), (r.acted ?? 0) + (r.quiet ?? 0), r.goals ?? 0, r.error ?? "", now());
+    db.query("DELETE FROM offstage_runs WHERE chat_id = ? AND id NOT IN (SELECT id FROM offstage_runs WHERE chat_id = ? ORDER BY created_at DESC LIMIT 40)").run(chatId, chatId);
+  } catch { /* the log is for reading; a run that cannot be logged has still run */ }
+}
+
+/**
+ * What everyone at the table wants: the chat's own cast, read once a day. The Offstage moves only those away from
+ * the player — the story plays the rest — so the people in the scene never came to want anything of their own, and
+ * the cast who were away but had no aim waited behind everyone who had one. One reading of the whole cast: for each,
+ * whether what they wanted has come to pass or is lost, and, for anyone with nothing to want now, what they do.
+ */
+async function castWantsOf(chatId: string): Promise<{ goals: number; ended: number; note?: string; error?: string }> {
+  const s = getSettings();
+  const chat = db.query("SELECT * FROM chats WHERE id = ?").get(chatId) as any;
+  if (!chat) return { goals: 0, ended: 0, error: "No such chat." };
+  const entries = chronicleOf(chatId);
+  const at = clockOf(calendarOf(chatId), entries);
+  const player = whoAmI(chat.persona_id)?.name ?? "";
+  const dead = deadIn(entries);
+  const status = statusOf(entries);
+  const isHere = inScene(chat, entries);
+  const outside = outsideTheWorld(chat, s);
+  const members = (membersOf(chat) as any[]).filter((m) => m.name && m.name !== player && !dead.has(m.name) && !outside.has(m.name));
+  if (!members.length) return { goals: 0, ended: 0 };
+  const active = agendasOf(entries).filter((g) => g.status === "active" && g.who);
+  const conn = offstageConnection(s);
+  const fold = needsFoldedSystem(conn.model);
+  const asOf = storyMark();
+  const recent = (db.query("SELECT id, name, content FROM messages WHERE chat_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 10").all(chatId) as any[]).reverse();
+  // What it reads is the scene as it stands: what it makes of it — a goal come to pass, a new one taken up — is that
+  // scene's, and goes with it when it is swiped. A goal "achieved" in a take nobody kept was never achieved.
+  const from = recent.at(-1)?.id ?? null;
+  const recap = latestRecap(chat);
+  const lineFor = (m: any) => {
+    const theirs = active.filter((g) => g.who === m.name);
+    const where = (status[m.name] as any)?.location?.title;
+    const card = String(m.description ?? "").replace(/\s+/g, " ").slice(0, 240);
+    // In the scene as Story World tells it (see inScene): "in the scene with her" for Emeric at the Eyrie shaped
+    // what he was given to want around a room he was not in.
+    return `- ${m.name} — ${m.muted || !isHere(m.name) ? "away from the scene" : `in the scene with ${player || "the player"}`}${where ? `, at ${where}` : ""}${card ? `. ${card}` : ""}\n  Wants now: ${theirs.length ? theirs.map((g) => g.goal).join("; ") : "nothing yet"}`;
+  };
+  const system = "You read a story and say what each of its people wants: the aims they are working toward over days, from who they are and where they stand. You never continue the story and never explain yourself.";
+  const prompt = [
+    recap ? `How things stood, from the story's latest recap:\n${recap.content.replace(/\s+/g, " ").slice(0, 1500)}` : "",
+    `Where the story is now:\n\n${recent.map((r) => `${r.name ? `${r.name}: ` : ""}${trimmed(storyOnly(r.content), 600)}`).join("\n\n")}`,
+    `The player's character: ${player || "the player"} — never someone you choose for.`,
+    `The people:\n${members.map(lineFor).join("\n")}`,
+    "For each person, as the story now stands:",
+    "- If what they want has come to pass in the story: DONE | their name | what they wanted, as listed | how it came about",
+    "- If it can no longer happen, or they have plainly given it up: DROPPED | their name | what they wanted, as listed | why",
+    "- If they want nothing now, or what they wanted is over: GOAL | their name | what they want now, in a few words | why, from where they stand",
+    "A goal is something they would work toward over days — not a feeling, not one act — and their own: a captor has a purpose for his captives, a guard an oath, a prisoner a way out, a schemer a next move. Everyone wants something. Never a goal for the player's character. Nothing else.",
+  ].filter(Boolean).join("\n\n");
+  let said = "", thought = "", stop = "";
+  try {
+    ({ said, thought, stop } = await askOffstage(conn, fold, system, prompt, (_s, th) => /^\W*(GOAL|DONE|DROPPED)\W*\|/im.test(fielded(th))));
+  } catch (e: any) { return { goals: 0, ended: 0, error: e?.message || "The Offstage could not be reached." }; }
+  const answer = fielded(withoutThinking(said).trim() || thought);
+  const same = (a: string, b: string) => a.toLowerCase().trim() === b.toLowerCase().trim();
+  // A name as the model gives it, to the member it means: whole, or by the part of it that is theirs.
+  const member = (name: string) => members.find((m) => same(m.name, name)) ?? members.find((m) => firstMention(name, m.name) >= 0);
+  let t = now();
+  const add: ChronicleEntry[] = [];
+  const ending = new Set<string>();
+  for (const line of answer.split(/\r?\n/)) {
+    const m = /^\W*(DONE|DROPPED|ACHIEVED|ABANDONED)\W*\|\s*([^|]+)\|\s*([^|]+)(?:\|\s*(.+))?$/i.exec(line.trim());
+    if (!m) continue;
+    const who = member(m[2].replace(/[*_"]/g, ""));
+    if (!who) continue;
+    const theirs = active.filter((g) => g.who === who.name && !ending.has(g.id));
+    // The goal it names — or their only one, if what it says shares a word with it. Not just because they have one:
+    // "DONE | Jaime | <a paragraph of the story>", from a small model writing prose where a line should be, ended
+    // the only aim he had.
+    const said = new Set(m[3].toLowerCase().split(/[^a-z0-9']+/).filter((w) => w.length > 3));
+    const shares = (goal: string) => goal.toLowerCase().split(/[^a-z0-9']+/).some((w) => w.length > 3 && said.has(w));
+    const g = theirs.find((x) => same(x.goal, m[3]) || x.goal.toLowerCase().includes(m[3].toLowerCase().trim().slice(0, 24)))
+      ?? (theirs.length === 1 && shares(theirs[0].goal) && m[3].split(/\s+/).length <= 40 ? theirs[0] : undefined);
+    if (!g) continue;
+    ending.add(g.id);
+    add.push(normaliseChronicleEntry({ id: uid(), kind: "agenda", subject: g.who, title: "", source: "offstage", visibility: "private",
+      message_id: from, day: at.day, minute: at.minute, created_at: t++,
+      data: { of: g.id, status: /DONE|ACHIEVED/i.test(m[1]) ? "achieved" : "abandoned", how: (m[4] ?? "").trim().slice(0, 300) } }));
+  }
+  const still = active.filter((g) => !ending.has(g.id));
+  const wanting = stirGoals(answer, { player, dead, active: still })
+    .map((g) => ({ ...g, who: member(g.who)?.name ?? "" }))
+    .filter((g) => g.who && !still.some((x) => x.who === g.who));
+  const once = new Set<string>();
+  for (const g of wanting) {
+    if (once.has(g.who)) continue;
+    once.add(g.who);
+    add.push(normaliseChronicleEntry({ id: uid(), kind: "agenda", subject: g.who, title: g.goal, body: g.why, source: "offstage",
+      visibility: "private", message_id: from, day: at.day, minute: at.minute, created_at: t++, data: { cast: true } }));
+  }
+  if (movedOn(recent.map((r) => r.id), asOf)) return { goals: 0, ended: 0, note: "The story changed while the cast was being read; nothing was kept." };
+  if (add.length) copyChronicle(add, chatId);
+  if (!add.length && !answer.trim()) return { goals: 0, ended: 0, error: emptyAnswer(said, stop) };
+  return { goals: once.size, ended: ending.size };
+}
+
+/** How many of a day's plots may be sent on to the scene, by the author's dial: none, a few, or most. */
+const ripplesFor = (s: Record<string, string>) => {
+  const dial = Math.max(0, Math.min(100, Number(s.news_reach ?? 50)));
+  return dial <= 0 ? 0 : dial < 34 ? 1 : dial < 67 ? 2 : 3;
+};
+
+/**
+ * The ripple: what the world did, felt where the player's character is.
+ *
+ * The people offstage decide from their own heads — Cersei does not know where Yvenna is, or who is with her — so
+ * they almost never said that what they did would reach her, and nearly all of it stayed in the ledger: a world
+ * busy behind the scenes and a story that never felt it. This reads both sides at once — what was done, and the
+ * scene the player's character is in — and traces each plot through the people, places, orders, money and supplies
+ * that join it to her. Where it would be felt there, it says how it is first felt and when, and that is queued to
+ * play out in the story (see offstageBrief), as an effect: never who was behind it, which stays the player's to
+ * find. Each plot is looked at once.
+ */
+async function rippleOf(chatId: string, since: number): Promise<{ landed: number; looked: number; again?: number; off?: boolean; error?: string }> {
+  const s = getSettings();
+  const most = ripplesFor(s);
+  if (!most) return { landed: 0, looked: 0, off: true };
+  const chat = db.query("SELECT * FROM chats WHERE id = ?").get(chatId) as any;
+  if (!chat) return { landed: 0, looked: 0 };
+  const entries = chronicleOf(chatId);
+  const live = liveEntries(entries);
+  const at = clockOf(calendarOf(chatId), entries);
+  const player = whoAmI(chat.persona_id)?.name ?? "";
+  // Plots that already sent word of themselves on to her are not traced again: they are on their way. Matched to the
+  // plot itself — its own news is written with it, a moment after it, or names it — not to whoever did it that day:
+  // one plot's news is not every plot of that person's that day.
+  const news = live.filter((e) => e.kind === "news");
+  const alreadySent = (p: ChronicleEntry) => news.some((n) => dataOf(n).of === p.id
+    || (n.subject === p.subject && n.created_at > p.created_at && n.created_at - p.created_at < 50));
+  // This run's plots, and any from the last few days never looked at: what worked, or failed in a way that shows.
+  const plots = live.filter((e) => e.kind === "offstage" && !dataOf(e).rippled && (dataOf(e).outcome === "succeeded" || dataOf(e).outcome === "failed")
+    && !alreadySent(e) && (e.created_at >= since || (e.day !== null && e.day >= at.day - 3)))
+    .sort((a, b) => b.created_at - a.created_at).slice(0, 10).reverse();
+  if (!plots.length) return { landed: 0, looked: 0 };
+  const status = statusOf(entries);
+  // Who is with her: those in the scene (see inScene), not every member of the chat — told that Emeric at the Eyrie
+  // was with her, a model had him cross the hall to her the same morning.
+  const isHere = inScene(chat, entries);
+  const here = (membersOf(chat) as any[]).filter((m) => !m.muted && m.name !== player && isHere(m.name)).map((m) => m.name);
+  const where = (status[player] as any)?.location?.title ?? "";
+  const whereOf = (who: string) => (status[who] as any)?.location?.title ?? "";
+  const asOf = storyMark();
+  const recent = (db.query("SELECT id, name, content FROM messages WHERE chat_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 6").all(chatId) as any[]).reverse();
+  const recap = latestRecap(chat);
+  const system = "You trace what people did out of sight to where the player's character is: how its effects would reach her scene, through whom or what, and when. You never continue the story and never explain yourself.";
+  const prompt = [
+    recap ? `How things stood, from the story's latest recap:\n${recap.content.replace(/\s+/g, " ").slice(0, 1500)}` : "",
+    `The player's character: ${player || "the player"}${where ? `, at ${where}` : ""}${here.length ? `, with ${here.join(", ")}` : ""}.`,
+    `Where the story is now:\n\n${recent.map((r) => `${r.name ? `${r.name}: ` : ""}${trimmed(storyOnly(r.content), 500)}`).join("\n\n")}`,
+    `What was done out of sight:\n${plots.map((e, i) => `${i + 1}. ${e.subject}${e.subject && whereOf(e.subject) && !here.includes(e.subject) ? ` (at ${whereOf(e.subject)})` : ""}: ${e.title}${dataOf(e).outcome === "failed" ? " (it failed)" : ""}${dataOf(e).fact ? ` — so now: ${dataOf(e).fact}` : ""}`).join("\n")}`,
+    `For each of these whose effects would truly reach ${player || "the player's character"} where she is — an order that changes how she is kept, a visitor, a letter, money or men that arrive or stop, someone near her who now acts differently because of it, a decree read out, a debt called in — one line:`,
+    "LANDS | its number | how it is first felt where she is, as it would begin in a scene: what happens, who does it, what changes — never who was secretly behind it | in how many days",
+    `Only what is still to come: nothing the story above already shows happening. Follow real routes: who carries it, how far, how long. Someone far from her does not appear at her side: what they did reaches her by a rider, a letter, a rumour, or someone already near her — and only as fast as that could travel. Leave out what could not reach her, or would not yet. At most ${most + 2}. Nothing else.`,
+  ].filter(Boolean).join("\n\n");
+  const conn = offstageConnection(s);
+  const fold = needsFoldedSystem(conn.model);
+  let said = "", thought = "", stop = "";
+  try {
+    ({ said, thought, stop } = await askOffstage(conn, fold, system, prompt, (_s, th) => /^\W*LANDS?\W*\|/im.test(fielded(th))));
+  } catch (e: any) {
+    if (e instanceof YieldedToReply) return { landed: 0, looked: 0 };
+    return { landed: 0, looked: plots.length, error: e?.message || "The Offstage could not be reached." };
+  }
+  const answer = fielded(withoutThinking(said).trim() || thought);
+  let t = now();
+  const add: ChronicleEntry[] = [];
+  const used = new Set<number>();
+  let again = 0;
+  for (const line of answer.split(/\r?\n/)) {
+    if (add.length >= most) break;
+    const m = /^\W*LANDS?\W*\|\s*#?(\d+)\W*\|\s*([^|]+?)\s*(?:\|\s*(.+))?$/i.exec(line.trim());
+    if (!m) continue;
+    const n = Number(m[1]) - 1;
+    const plot = plots[n];
+    const felt = m[2].trim();
+    if (!plot || used.has(n) || saysNothing(felt) || felt.length < 12) continue;
+    // Not the same scene twice: someone keeping at one scheme day after day is not felt twice over, the same way.
+    // Not felt twice: on its way already, or felt in the last week.
+    if ([...news, ...add].some((e) => (dataOf(e).state !== "arrived" || (e.day ?? 0) >= at.day - 7) && sameNews(felt, e.title))) { again++; continue; }
+    // Already in the story: the scene it was read against shows it happening. Jaime at the forge, his left-handed grip
+    // on the anvil, was queued to come after the reply that played it — and was offered again, turn after turn.
+    if (shownIn(felt, recent.map((r) => r.content).join("\n"))) { again++; continue; }
+    used.add(n);
+    const days = Math.max(0, Math.min(30, daysIn(m[3] ?? "") ?? 1));
+    // Played out as a scene, with no name behind it: the effect is the story's; whose doing it was is the player's to find.
+    add.push(normaliseChronicleEntry({ id: uid(), kind: "news", subject: plot.subject, title: felt, body: "",
+      message_id: plot.message_id, day: at.day, minute: at.minute, source: "offstage", visibility: "private", created_at: t++,
+      data: { due: at.day + days, state: "travelling", tries: 0, touches: true, mode: "scene", ripple: true, of: plot.id, ...(where ? { at: where } : {}) } }));
+  }
+  // A plot undone, or a scene swiped, while it was being traced: nothing of this tracing stands. Looked at again next run.
+  if (movedOn([...plots.map((e) => e.message_id), ...recent.map((r) => r.id)], asOf)) return { landed: 0, looked: 0, again: plots.length };
+  if (add.length) copyChronicle(add, chatId);
+  // Each plot looked at once, whether or not it reached her: not asked about again every run.
+  const mark = db.query("UPDATE chronicle SET data = ? WHERE id = ?");
+  for (const e of plots) mark.run(JSON.stringify({ ...dataOf(e), rippled: true }), e.id);
+  if (!add.length && !answer.trim()) return { landed: 0, looked: plots.length, error: emptyAnswer(said, stop) };
+  return { landed: add.length, looked: plots.length, again };
+}
+
+/**
+ * Someone has died. Their goals end with them; and the world hears of it: a death changes what people want,
+ * so the Offstage reads the story once more and gives the people it touches something new to want. Not
+ * awaited: the reply that told of it is already done.
+ */
+/**
+ * What follows from a death — the dead's goals ended, the living stirred by it — belongs to the words it was read
+ * from, as the death does: a take swiped away takes the death back, and with it everything that came of it. Before,
+ * only the death went; the revenge it stirred and the goals it ended stayed, from a scene that never happened.
+ */
+function afterDeaths(chatId: string, deaths: { who: string; evidence: string; message_id?: string | null }[]) {
+  const from = deaths.map((d) => d.message_id).filter(Boolean).at(-1) ?? null;
+  endGoalsOf(chatId, deaths.map((d) => d.who), from);
+  const s = getSettings();
+  if (levelOf(s.offstage_level) === "off" || s.story_world === "0") return;
+  offstageStir(chatId, deaths.map((d) => `${d.who} has died: "${d.evidence}"`), "death", from).catch(() => {});
+}
+
+/** The goals of the dead end with them, marked as such. */
+function endGoalsOf(chatId: string, who: string[], from: string | null = null) {
+  const entries = chronicleOf(chatId);
+  const at = clockOf(calendarOf(chatId), entries);
+  let t = now();
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  const ended = agendasOf(entries).filter((g) => g.status === "active" && who.some((w) => same(w, g.who)))
+    .map((g) => normaliseChronicleEntry({ id: uid(), kind: "agenda", subject: g.who, title: "", source: "offstage", visibility: "private",
+      message_id: from, day: at.day, minute: at.minute, created_at: t++, data: { of: g.id, status: "died" } }));
+  if (ended.length) copyChronicle(ended, chatId);
+}
+
+/**
+ * The world stirred by something that has just happened: one reading of the story, naming the people whose
+ * wants it changes — at court, in the city, wherever the news reaches — and what each wants now. They are
+ * given those goals, and with them a place in the world offstage, whether or not they had one before.
+ */
+async function offstageStir(chatId: string, news: string[], kind = "stir", from: string | null = null) {
+  const r: { goals: number; note?: string; error?: string } = await stirOf(chatId, news, from).catch((e: any) => ({ goals: 0, error: e?.message || "The Offstage could not be reached." }));
+  logOffstage(chatId, kind, { goals: r.goals, note: r.goals ? `Stirred by: ${news.join("; ").slice(0, 200)}` : r.note, error: r.error });
+  return r;
+}
+
+async function stirOf(chatId: string, news: string[], from: string | null = null): Promise<{ goals: number; note?: string; error?: string }> {
+  const s = getSettings();
+  const asOf = storyMark();
+  const chat = db.query("SELECT * FROM chats WHERE id = ?").get(chatId) as any;
+  if (!chat) return { goals: 0, error: "No such chat." };
+  const entries = chronicleOf(chatId);
+  const at = clockOf(calendarOf(chatId), entries);
+  const player = whoAmI(chat.persona_id)?.name ?? "";
+  const dead = deadIn(entries);
+  const active = agendasOf(entries).filter((g) => g.status === "active");
+  const conn = offstageConnection(s);
+  const fold = needsFoldedSystem(conn.model);
+  const all = db.query("SELECT name, content FROM messages WHERE chat_id = ? ORDER BY created_at, rowid").all(chatId) as any[];
+  // Where the story tells of it — found by its words, wherever in the chat that was — and, apart, only a glimpse
+  // of where the story is now: the latest scene is for knowing when this is, not something to answer.
+  const now3 = all.slice(-3);
+  const told = aboutNews(all.slice(0, -3), news);
+  const rows = [...told, ...now3];
+  const recap = latestRecap(chat);
+  const system = "You read a story and say how the people in it would answer one thing that has happened: what each of them now wants because of it. You never continue the story and never explain yourself.";
+  const prompt = [
+    `What has just happened:\n${news.map((n) => `- ${n}`).join("\n")}`,
+    `People already in the story: ${[...new Set([...peopleOfChat(chatId), ...active.map((g) => g.who)])].filter((p) => p && !dead.has(p)).join("; ") || "(none listed)"}`,
+    `The player's character: ${player || "the player"} — never someone you choose for.`,
+    dead.size ? `Dead, and wanting nothing: ${[...dead].join("; ")}` : "",
+    active.length ? `What some already want:\n${active.slice(0, 12).map((g) => `- ${g.who}: ${g.goal}`).join("\n")}` : "",
+    recap ? `How things stood, from the story's latest recap:\n${recap.content.replace(/\s+/g, " ").slice(0, 1500)}` : "",
+    told.length ? `Where the story tells of it:\n\n${told.map((r) => `${r.name ? `${r.name}: ` : ""}${trimmed(storyOnly(r.content))}`).join("\n\n")}` : "",
+    `Where the story is now — only so you know when this is; it is not what you are answering:\n\n${now3.map((r) => `${r.name ? `${r.name}: ` : ""}${trimmed(storyOnly(r.content), 500)}`).join("\n\n")}`,
+    `Answer only what has happened, as listed at the top: ${news.join("; ").slice(0, 400)}`,
+    "Name up to six people who would know of it by now and whose wants it changes — those at court, in the household, in the city, the rivals and the heirs; anyone the story or its people would name, not only those listed. For each, one line:",
+    "GOAL | their name | what they now want, in a few words | why, from where they stand",
+    "Each goal must come from what has happened above — not from anything else going on in the story. Something they can work toward over days: not a feeling, not a single act. Never the player's character, never the dead.",
+    "And if what happened, or the story, shows that someone has died who is not listed as dead, one line for each: DEAD | their name. Nothing else.",
+  ].filter(Boolean).join("\n\n");
+  let said = "", thought = "", stop = "";
+  try {
+    ({ said, thought, stop } = await askOffstage(conn, fold, system, prompt, (_s, th) => /^\W*(GOAL|DEAD)\W*\|/im.test(fielded(th))));
+  } catch (e: any) { return { goals: 0, error: e?.message || "The Offstage could not be reached." }; }
+  const answer = fielded(withoutThinking(said).trim() || thought);
+  // The death it was stirred by swiped away while it read: nothing of it stands.
+  if (movedOn([from], asOf)) return { goals: 0, note: "The story changed while the world was answering it; nothing was kept." };
+  // Deaths it read, recorded only for a name the story or the news itself uses: a reading cannot kill anyone.
+  const given = `${news.join(" ")} ${rows.map((r) => r.content).join(" ")}`.toLowerCase();
+  let t0 = now();
+  const died = [...answer.matchAll(/^\W*DEAD\W*\|\s*([^|\n]+)/gim)].map((m) => m[1].replace(/[*_"]/g, "").trim().slice(0, 60))
+    .filter((n) => n && !saysNothing(n) && n.toLowerCase() !== player.toLowerCase() && !dead.has(n) && !outsideTheWorld(chat, getSettings()).has(n) && given.includes(n.toLowerCase())).slice(0, 4);
+  if (died.length) {
+    // Asked about, as every death is: a reading of the news is no surer than a reading of the story.
+    const asked = new Set(pending(chronicleOf(chatId)).filter((e) => e.kind === "status" && e.title === "dead").map((e) => e.subject));
+    copyChronicle(died.filter((n) => !asked.has(n)).map((n) => normaliseChronicleEntry({ id: uid(), kind: "status", subject: n, field: "physical", title: "dead",
+      source: "offstage", message_id: from, day: at.day, minute: at.minute, created_at: t0++, proposed: true, evidence: news[0]?.slice(0, 300) ?? "",
+      data: { death: true } })), chatId);
+    for (const n of died) dead.add(n);
+  }
+  const goals = stirGoals(answer, { player, dead, active });
+  if (!goals.length) return died.length ? { goals: 0, note: `Asked whether they are dead: ${died.join(", ")}.` }
+    : { goals: 0, error: emptyAnswer(said, stop) };
+  let t = t0;
+  copyChronicle(goals.map((g) => normaliseChronicleEntry({ id: uid(), kind: "agenda", subject: g.who, title: g.goal, body: g.why,
+    source: "offstage", visibility: "private", message_id: from, day: at.day, minute: at.minute, created_at: t++, data: { stirred: news[0]?.slice(0, 200) ?? "" } })), chatId);
+  return { goals: goals.length };
+}
+
+/**
+ * The messages that tell of the news, wherever they are in the chat: scored by how many of its own words they
+ * carry (a name counting double), the best few, back in the story's order. A king's death read about where it
+ * happened, not guessed at from whatever scene the story has since moved on to.
+ */
+export function aboutNews<T extends { content: string }>(rows: T[], news: string[], n = 6): T[] {
+  const STOP = new Set(["that", "this", "with", "from", "into", "have", "been", "were", "they", "their", "there", "what", "when",
+    "where", "which", "while", "would", "could", "should", "about", "after", "before", "just", "then", "than", "them", "some",
+    "courtesy", "nothing", "particular", "story", "read", "said"]);
+  const texts = rows.map((r) => ` ${storyOnly(r.content).toLowerCase().replace(/[^a-z\s'-]/g, " ").replace(/\s+/g, " ")} `);
+  const has = (i: number, k: string) => texts[i].includes(` ${k}`);
+  // A word in nearly every message says nothing about which one this is: weighted by how rare it is.
+  const weight = new Map<string, number>();
+  const rarity = (k: string) => {
+    if (!weight.has(k)) { let df = 0; for (let i = 0; i < texts.length; i++) if (has(i, k)) df++; weight.set(k, df ? Math.log((texts.length + 1) / df) : 0); }
+    return weight.get(k)!;
+  };
+  // Each thing that happened, apart: a note that lists three finds the best scenes for each.
+  const parts = news.flatMap((x) => x.split(/[;,.]|\band\b/i)).map((x) => x.trim()).filter(Boolean);
+  const picked = new Map<number, number>();
+  for (const part of parts) {
+    const keys = [...new Set(part.toLowerCase().replace(/[^a-z\s'-]/g, " ").split(/\s+/).filter((w) => w.length > 3 && !STOP.has(w)))];
+    if (!keys.length) continue;
+    const scored = rows.map((_, i) => {
+      const hits = keys.filter((k) => has(i, k));
+      return { i, score: hits.reduce((x, k) => x + rarity(k), 0), distinct: hits.length };
+    }).filter((x) => x.score > 0 && (x.distinct >= 2 || keys.length === 1)).sort((a, b) => b.score - a.score || b.i - a.i);
+    for (const x of scored.slice(0, Math.max(2, Math.ceil(n / parts.length)))) picked.set(x.i, Math.max(picked.get(x.i) ?? 0, x.score));
+  }
+  return [...picked.entries()].sort((a, b) => b[1] - a[1] || b[0] - a[0]).slice(0, n).sort((a, b) => a[0] - b[0]).map(([i]) => rows[i]);
+}
+
+/** A message, cut to fit beside others: its opening and the most of its end, where it has got to. */
+function trimmed(text: string, n = 1400) {
+  return text.length <= n ? text : `${text.slice(0, Math.round(n * 0.3))} … ${text.slice(-Math.round(n * 0.7))}`;
+}
+
+/** The goals a stirring named, checked: one each, never the player or the dead, never "none", never one they hold. */
+export function stirGoals(text: string, o: { player: string; dead: Set<string>; active: { who: string; goal: string }[] }) {
+  const out: { who: string; goal: string; why: string }[] = [];
+  for (const line of fielded(text).split(/\r?\n/)) {
+    const m = /^\W*GOAL\W*\|\s*([^|]+)\|\s*([^|]+)(?:\|\s*(.+))?$/i.exec(line.trim());
+    if (!m) continue;
+    const who = m[1].replace(/[*_"]/g, "").trim().slice(0, 60), goal = m[2].trim().slice(0, 200), why = (m[3] ?? "").trim().slice(0, 300);
+    if (!who || !goal || saysNothing(goal) || saysNothing(who)) continue;
+    const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+    if (same(who, o.player) || [...o.dead].some((d) => same(d, who)) || out.some((g) => same(g.who, who))) continue;
+    if (o.active.some((g) => same(g.who, who) && same(g.goal, goal))) continue;
+    out.push({ who, goal, why });
+    if (out.length >= 6) break;
+  }
+  return out;
+}
+
+async function offstageTurnOf(chatId: string, o: { manual?: boolean; midday?: boolean } = {}) {
+  const s = getSettings();
+  const level = levelOf(s.offstage_level);
+  const chat = db.query("SELECT * FROM chats WHERE id = ?").get(chatId) as any;
+  if (!chat) return { error: "No such chat." };
+  const cal = calendarOf(chatId);
+  let entries = chronicleOf(chatId);
+  const at = clockOf(cal, entries);
+  const goals = agendasOf(entries).filter((g) => g.status === "active" && g.who);
+  const player = whoAmI(chat.persona_id)?.name ?? "";
+  // Who is in the scene right now — named in the last few messages, or speaking in them — is with the
+  // player, not offstage. Everyone else in the story may act: those with goals first, then the cast.
+  const recentRows = db.query("SELECT name, content FROM messages WHERE chat_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 8").all(chatId) as any[];
+  const status = statusOf(entries);
+  // The dead are not cast: they want nothing now, and nobody asks where they are.
+  const dead = deadIn(entries);
+  // And everyone who has ever wanted something or done something offstage, whatever has become of it: a plan
+  // finished, given up or put away does not take its person out of the world. Without them, every court
+  // intrigue that ended took its schemer with it, until there was nobody left offstage to move.
+  const notInWorld = outsideTheWorld(chat, s);
+  // Nor what is no one: an unborn child, a beast, a dragon's bones (src/persons.ts).
+  const nobodies = nonPeople(entries, status);
+  const pastAims = agendasOf(entries.map((e) => (e.kind === "agenda" ? { ...e, undone_at: null } : e)))
+    .filter((g) => g.who && g.status !== "active").sort((a, b) => (a.ended ?? a.since) - (b.ended ?? b.since));
+  const lastAim = new Map(pastAims.map((g) => [g.who, g]));
+  const once = [...pastAims.map((g) => g.who), ...liveEntries(entries).filter((e) => e.kind === "offstage" && e.subject).map((e) => e.subject!)];
+  const cast = [...new Set([...goals.map((g) => g.who), ...peopleOfChat(chatId), ...once])].filter((p) => p && p !== player && !dead.has(p) && !notInWorld.has(p) && !nobodies.has(p));
+
+  // News that travels: who has died lately. A death is the world's business, not a secret of the story's.
+  const news = liveEntries(entries).filter((e) => e.kind === "status" && e.field === "physical" && isDead({ physical: { title: e.title } })
+    && e.day !== null && e.day >= at.day - 10).map((e) => `Word has reached them: ${e.subject} is dead.`);
+  const lastActed = new Map<string, number>();
+  for (const e of liveEntries(entries)) if (e.kind === "offstage" && e.subject) lastActed.set(e.subject, e.created_at);
+  const perDay = Math.max(1, Number(s.offstage_per_day) || 2);
+  const today = liveEntries(entries).filter((e) => e.kind === "offstage" && dataOf(e).day === at.day && dataOf(e).outcome !== "dropped").length;
+  // A long day still gives the world a turn every so often: those turns are never refused for the day's count.
+  const room = Math.max(o.midday || o.manual ? 1 : 0, perDay - today);
+  if (!room) return { acted: 0, quiet: 0, threats: 0, note: "Everyone who could act today already has." };
+  const conn = offstageConnection(s);
+  const fold = needsFoldedSystem(conn.model);
+  // What the world's own notes say right now: the lorebook entries the latest part of the story calls up.
+  const lore = loreNow(chat, s, [...recentRows].reverse());
+  // Who is in the scene: read from the story and the lorebook, as a person would — Tyrion is a captive on
+  // the road whatever the cast bar says, and Davren is at the table whether or not he has spoken lately.
+  // If that reading cannot be had, a rule stands in: named or speaking lately, or one of the party who is
+  // not muted and not tracked somewhere else.
+  const read = cast.length ? await whoIsHere(chatId, conn, fold, cast, player, recentRows, lore) : null;
+  // Only the reading says who is here. Who has spoken lately is not where they are: in a story told from several
+  // places, the people writing scenes at court are exactly the ones away from the player.
+  const onstage = new Set<string>();
+  if (read) {
+    for (const n of read) onstage.add(n);
+    // A reading that sends away someone the record has with the player — at the same table, beside her — is not
+    // taken over the record: a small model's "AWAY | Jaime" had the man beside her deciding his day offstage, in a
+    // scene he was sitting in. Only where the record has them placed with her; where it has nothing, it stands.
+    const placed = placedWithAll(chat, entries);
+    for (const n of cast) if (!onstage.has(n) && placed(n)) onstage.add(n);
+  } else {
+    for (const n of recentRows.map((r) => r.name).filter(Boolean)) onstage.add(n);
+    for (const n of namedIn(recentRows.map((r) => r.content).join("\n"), cast)) onstage.add(n);
+    const whereIs = (who: string) => (status[who] as any)?.location?.title ?? "";
+    const here = whereIs(player);
+    for (const m of membersOf(chat) as any[]) {
+      if (!m.name || m.name === player || m.muted) continue;
+      const there = whereIs(m.name);
+      if (!there || !here || samePlace(there, here)) onstage.add(m.name);
+    }
+  }
+  const offstage = cast.filter((p) => !onstage.has(p));
+  if (!offstage.length) return { acted: 0, quiet: 0, threats: 0, note: cast.length ? "Everyone is in the scene with you right now: there is nobody offstage to act." : "There is nobody in this story yet but you." };
+  // Who goes: those with a goal before those without, longest idle first, and able to act at all.
+  const hasGoal = new Set(goals.map((g) => g.who));
+  const members = new Set(membersOf(chat).map((m: any) => m.name));
+  // Whose plans touch the player's character, or the people with them, go first: those are the ones the story
+  // can feel. A conjurer's market schemes still happen — after.
+  const near = [player, ...onstage].filter(Boolean);
+  const touching = new Set(goals.filter((g) => near.some((n) => meansPerson(`${g.goal} ${g.why}`, n))).map((g) => g.who));
+  // Someone whose last plan is over is as ready to move as someone with one under way: it is their next want
+  // that keeps the world turning.
+  const rank = (w: string) => (touching.has(w) ? -1 : hasGoal.has(w) || lastAim.has(w) ? 0 : members.has(w) ? 1 : 2);
+  const who = offstage
+    .filter((w) => !cannotAct(status[w] as any))
+    .sort((a, b) => rank(a) - rank(b) || (lastActed.get(a) ?? 0) - (lastActed.get(b) ?? 0))
+    .slice(0, Math.min(room, Math.max(1, ACTORS_PER_RUN[level] || (o.manual ? 1 : 0))));
+  const trigger = (db.query("SELECT id FROM messages WHERE chat_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1").get(chatId) as any)?.id ?? null;
+  const asOf = storyMark();
+  const setAside = () => ({ acted, quiet, threats, setAside: true, note: "The story changed while the world was deciding — a reply swiped, edited or deleted — so this day was set aside. It goes again after your next reply." });
+  const protection = worldProtection(s);
+  let acted = 0, quiet = 0, threats = 0, unread = 0, took = 0;
+  let t = now();
+  // The author's plan, the scene now and the two after: for the referee, never for the person deciding.
+  const { book: taleBook, mark: taleMark } = taleOf(chatId);
+  const planned = taleBook && taleMark?.scene ? (() => {
+    const now_ = scenesOf(taleBook).find(({ scene }) => scene.id === taleMark.scene)?.scene;
+    const ahead = scenesAhead(taleBook, taleMark).slice(0, 2).map((a) => scenesOf(taleBook).find(({ scene }) => scene.id === a.id)!.scene);
+    return [now_, ...ahead].filter(Boolean).map((sc, i) => ({ n: i + 1, id: sc!.id, title: sc!.title.trim() || "untitled",
+      about: [sc!.cast.trim() && `with ${sc!.cast.trim()}`, sc!.purpose.trim() || sc!.ending.trim()].filter(Boolean).join("; ").slice(0, 240) }));
+  })() : [];
+  for (const person of who) {
+    const theirs = goals.filter((g) => g.who === person);
+    const base0 = viewFor(chat, person, entries, cal, theirs);
+    // What the lorebook says about them: the world's knowledge, which they have as much as anyone.
+    // Not the recap: that is the whole story, the player's private scenes with it, and nobody offstage
+    // knows all of it.
+    const theirLore = lore.filter((e) => !e.recap && namedIn(e.content, [person]).length).slice(0, 3);
+    base0.known.push(...theirLore.map((e) => `What the world knows: ${e.content.replace(/\s+/g, " ").slice(0, 400)}`));
+    base0.known.push(...news.filter((n) => !n.includes(`${person} is dead`)));
+    // Word of what they do may travel badly — a rumour's way — when the author lets news be wrong.
+    const newsWrong = s.news_wrong !== "0" && newsChance() < 0.3;
+    const ended = theirs.length ? undefined : lastAim.get(person);
+    const view = { ...base0, plan: planned.map(({ n, title, about }) => ({ n, title, about })),
+      lastAim: ended ? { goal: ended.goal, status: ended.status, how: ended.how } : undefined,
+      playerAt: (status[player] as any)?.location?.title ?? "", newsWrong };
+    const prompt = offstagePrompt(view);
+    let said = "", thought = "", stop = "";
+    try {
+      ({ said, thought, stop } = await askOffstage(conn, fold, OFFSTAGE_SYSTEM, prompt,
+        (_s, th) => !!th.trim() && readable(readDecision(th.slice(-6000)))));
+    } catch (e: any) {
+      // Set aside for a story reply: not a failure, and the day is not spent — it goes again later.
+      if (e instanceof YieldedToReply) return { acted, quiet, threats, note: "Set aside for your reply; the world offstage goes again later.", yielded: true };
+      const error = e?.message || "The Offstage could not be reached.";
+      offstageProblems.set(chatId, error);
+      return { acted, quiet, threats, error };
+    }
+    let d = readDecision(withoutThinking(said));
+    if (!readable(d) && thought.trim()) d = readDecision(thought.slice(-6000));
+    // An answer with nothing in it is not somebody having an ordinary day: it is the Offstage failing, and said so.
+    if (!readable(d)) {
+      unread++;
+      offstageProblems.set(chatId, emptyAnswer(said, stop));
+      continue;
+    }
+    const card = db.query("SELECT description, personality FROM characters WHERE name = ? LIMIT 1").get(person) as any;
+    const theirFactions = factionsOf(entries).filter((f) => f.members.includes(person)).map((f) => f.name);
+    const identity = identityOf(person, `${card?.description ?? ""} ${card?.personality ?? ""}`, theirFactions);
+    const r = ruleOn(d, { who: person, player, protection, goals: theirs, identity, others: [...new Set([...cast, ...peopleOfChat(chatId)])] });
+    const out = r.kind === "act" && !r.threat ? resolveAttempt(r.difficulty) : { succeeded: r.kind !== "dropped", roll: null, dc: 0 };
+    const outcome = r.kind === "dropped" ? "dropped" : r.threat ? "threat" : r.kind !== "act" ? "routine"
+      : out.roll === null ? "succeeded" : out.succeeded ? "succeeded" : "failed";
+    // Whether it worked and whether it was seen are two questions, rolled apart.
+    const trace = r.clue && (outcome === "succeeded" || outcome === "failed") ? traceOf(r.difficulty, outcome === "succeeded", Math.random, discretions(entries)[person]) : { left: false, roll: null, dc: 0 };
+    const add: ChronicleEntry[] = [];
+    const base = { message_id: trigger, day: at.day, minute: at.minute, source: "offstage", visibility: "private" };
+    // How it bore on the plan, matched to the scenes that were listed. A failure bears on nothing.
+    const planMarks = outcome === "succeeded" || outcome === "failed"
+      ? r.plan.filter((m) => outcome === "succeeded" || m.relation !== "supports").map((m) => {
+        const sc = planned.find((p) => p.n === m.n);
+        return sc ? { scene: sc.id, title: sc.title, relation: m.relation, how: m.how } : null;
+      }).filter((m): m is NonNullable<typeof m> => !!m) : [];
+    const moved = outcome === "succeeded" || outcome === "failed" ? threadMoves(r, outcome, person, entries, base, () => t++, [...peopleOfChat(chatId), player]) : { entries: [], kept: [] };
+    add.push(normaliseChronicleEntry({ ...base, id: uid(), kind: "offstage", subject: person,
+      title: r.act || (r.kind === "abandon" ? "Gave something up" : "An ordinary day"), body: r.why, created_at: t++,
+      data: { day: at.day, want: d.want, fear: d.fear, considered: d.considered.slice(0, 4), choice: d.choice, kind: r.kind,
+              difficulty: r.difficulty, harm: r.harm, roll: out.roll, dc: out.dc, outcome, notes: r.notes,
+              seen: r.seen, fact: r.fact, clue: r.clue, traced: trace.left, trace_roll: trace.roll, trace_dc: trace.dc, threads: moved.kept, plan: planMarks, lore: theirLore.map((e) => e.name) } }));
+    add.push(...moved.entries);
+    // A conflict with the plan is the author's to know about — not to have solved for them. Asked once per scene,
+    // above the writing line, like a threat: which scene, never who or how; that stays in the ledger.
+    if (outcome === "succeeded" || outcome === "failed") {
+      const flagged = new Set(pending(entries).filter((e) => e.kind === "conflict" && e.scene_id).map((e) => e.scene_id));
+      for (const m of planMarks) {
+        if (m.relation !== "conflicts" || flagged.has(m.scene)) continue;
+        flagged.add(m.scene);
+        add.push(normaliseChronicleEntry({ ...base, id: uid(), kind: "conflict", scene_id: m.scene, title: m.title, body: m.how,
+          created_at: t++, proposed: true, data: { relation: m.relation } }));
+      }
+    }
+    // What the narrator may have: what could be seen — even of a failure — and what is now true, only on success.
+    if (r.seen && outcome !== "dropped" && !r.threat) {
+      add.push(normaliseChronicleEntry({ ...base, visibility: "hidden", id: uid(), kind: "hook", title: r.seen, created_at: t++, data: { until: at.day + 3 } }));
+    }
+    // The one deliberate clue, which may point to them — left when their discretion failed, whether or not the thing worked.
+    if (r.clue && trace.left) {
+      const hook = uid();
+      add.push(normaliseChronicleEntry({ ...base, visibility: "hidden", id: hook, kind: "hook", title: r.clue, created_at: t++, data: { until: at.day + 5, clue: true, by: [person] } }));
+      // Someone saw: their own knowledge, apart from the trace — what they took in, which may not be who.
+      if (r.witness) {
+        const g = gossipOf(s.gossip_level);
+        add.push(knowingEntry({ holder: r.witness.who, version: r.witness.saw, of: hook, source: "saw", from: "", distortion: 0, blames: "",
+          spreads: willSpread(r.witness.who, [person], g, { rng: Math.random, closeness: (f, to) => bondsOf(entries).find((b) => b.from === f && b.to === to)?.score ?? 50 }),
+          day: at.day, by: [person] }, base, t++));
+      }
+    }
+    if (r.fact && outcome === "succeeded") {
+      add.push(normaliseChronicleEntry({ ...base, visibility: "hidden", id: uid(), kind: "consequence", title: r.fact, created_at: t++ }));
+    }
+    if (r.threat) {
+      // What the narrator is handed, with no name behind it: "Someone sends a hired knife…". Who sent it is the
+      // ledger's, and the player's to find — a narrator told it is a hired knife that says whose regards it brings.
+      add.push(normaliseChronicleEntry({ ...base, id: uid(), kind: "threat", subject: person, title: unnamed(r.act, person, `${card?.description ?? ""} ${card?.personality ?? ""}`), body: r.why,
+        // Asked about first only if the author wants to be asked; otherwise it simply comes, in the next reply.
+        created_at: t++, proposed: threatsAsk(s), data: { player, harm: r.harm } }));
+      threats++;
+    }
+    if (r.abandons) add.push(normaliseChronicleEntry({ ...base, id: uid(), kind: "agenda", subject: person, title: "", created_at: t++, data: { of: r.abandons, status: "abandoned" } }));
+    // Word of it, on its way: always when it touches the player's character or their people; otherwise as far as
+    // the author's dial says. It arrives when the days it takes have passed — see offstageBrief and settleNews.
+    const word = r.news;
+    if (word && outcome === "succeeded") {
+      // Whether it lands on her or the people with her is a matter of what was done and what is heard — not of what
+      // the one doing it happens to want: Varys wanting to know Jaime's plans does not make word of his spies a
+      // scene played out in front of her.
+      const touches = near.some((n) => meansPerson(`${r.act} ${word.told}`, n));
+      const dial = Math.max(0, Math.min(100, Number(s.news_reach ?? 50)));
+      const already = liveEntries(entries).some((e) => e.kind === "news" && (dataOf(e).state === "travelling" || (dataOf(e).state === "arrived" && (e.day ?? 0) >= at.day - 7))
+        && sameNews(e.title, word.told));
+      if (!already && (touches || newsChance() * 100 < dial)) {
+        add.push(normaliseChronicleEntry({ ...base, id: uid(), kind: "news", subject: person, title: word.told, body: word.how, created_at: t++,
+          // What touches the player's character or their people does not arrive as talk: it happens to them, a
+          // scene in the story. The rest is word of it, heard.
+          data: { due: at.day + word.days, state: "travelling", tries: 0, touches, mode: touches ? "scene" : "word", garbled: newsWrong && !touches,
+            ...(touches && playerPlace(chatId, entries) ? { at: playerPlace(chatId, entries) } : {}) } }));
+      }
+    }
+    // Finished: only if it worked. A goal is not achieved by trying.
+    if (r.achieves && outcome === "succeeded") add.push(normaliseChronicleEntry({ ...base, id: uid(), kind: "agenda", subject: person, title: "", created_at: t++, data: { of: r.achieves, status: "achieved", how: r.how } }));
+    if (r.goal && outcome !== "dropped") took++;
+    if (r.goal && outcome !== "dropped") add.push(normaliseChronicleEntry({ ...base, id: uid(), kind: "agenda", subject: person, title: r.goal.goal, body: r.goal.why, created_at: t++ }));
+    if (movedOn([trigger], asOf)) return setAside();
+    copyChronicle(add, chatId);
+    entries = chronicleOf(chatId);
+    if (outcome === "routine") quiet++; else if (outcome !== "dropped") acted++;
+  }
+  // And then the day's whispering: traces found, things told on. See src/whispers.ts.
+  const g = gossipOf(s.gossip_level);
+  if (g !== "off") {
+    const live = liveEntries(entries);
+    const knowings = knowingsOf(entries);
+    const traces = live.filter((e) => e.kind === "hook" && dataOf(e).clue)
+      .map((e) => ({ id: e.id, text: e.title, by: Array.isArray(dataOf(e).by) ? dataOf(e).by : [], day: e.day ?? at.day }));
+    const fresh = gossipDay({ level: g, distortion: Number(s.gossip_distortion) || 0, misinformation: s.gossip_misinfo !== "0",
+      decayDays: Number(s.gossip_decay) > 0 ? Number(s.gossip_decay) : 10, day: at.day, knowings, traces,
+      people: (() => { const dead = deadIn(entries); return peopleOfChat(chatId).filter((p) => !dead.has(p)); })(), player, rng: Math.random,
+      // Along the story's own ties: how each feels about the other, and who stands together.
+      closeness: (() => { const b = new Map(bondsOf(entries).map((x) => [`${x.from}\u0000${x.to}`, x.score])); return (f: string, t: string) => b.get(`${f}\u0000${t}`) ?? 50; })(),
+      together: (() => { const fs = factionsOf(entries).map((f) => f.members); return (x: string, y: string) => fs.some((m) => m.includes(x) && m.includes(y)); })() });
+    const base = { message_id: trigger, day: at.day, minute: at.minute, source: "offstage", visibility: "private" };
+    if (fresh.length) copyChronicle(fresh.map((k) => knowingEntry(k, base, t++)), chatId);
+  }
+  if (unread && !acted && !quiet && !threats) return { acted, quiet, threats, goals: took, error: `The Offstage could not be read: ${offstageProblems.get(chatId)}` };
+  if (!unread) offstageProblems.delete(chatId);
+  return { acted, quiet, threats, goals: took };
+}
+
+/** The Offstage's last failure in each chat, until a run goes through: shown in the ledger, so a still world says why. */
+const offstageProblems = held_(new Map<string, string>());
+
+/** Whether a decision says anything at all: a want, a choice or an act. An empty answer reads as none of them. */
+const readable = (d: ReturnType<typeof readDecision>) => !!(d.choice || d.act || d.want);
+
+/** Someone knowing something, as a record: private, never the thing itself, pointing back at it. */
+function knowingEntry(k: Knowing, base: Record<string, unknown>, at: number) {
+  return normaliseChronicleEntry({ ...base, id: uid(), kind: "knows", subject: k.holder, title: k.version, created_at: at,
+    data: { of: k.of, source: k.source, from: k.from, distortion: k.distortion, blames: k.blames, spreads: k.spreads, day: k.day, by: k.by } });
+}
+
+function knowingsOf(entries: ChronicleEntry[]): Knowing[] {
+  // Nothing is known by, or blamed on, what is no one — an unborn child, a dragon's bones (src/persons.ts) — or the
+  // dead: Robert hears no gossip, and did nothing last week for a rumour to lay at his door.
+  const nobody = new Set([...nonPeople(entries, statusOf(entries)), ...deadIn(entries)]);
+  return liveEntries(entries).filter((e) => e.kind === "knows" && e.subject && !nobody.has(e.subject)).map((e) => {
+    const d = dataOf(e);
+    const blames = String(d.blames ?? "");
+    return { holder: e.subject!, version: e.title, of: String(d.of ?? ""), source: d.source === "saw" || d.source === "found" ? d.source : "told",
+      from: String(d.from ?? ""), distortion: Number(d.distortion) || 0, blames: nobody.has(blames) ? "" : blames, spreads: !!d.spreads,
+      day: Number.isFinite(Number(d.day)) ? Number(d.day) : e.day ?? 0, by: Array.isArray(d.by) ? d.by.map(String) : [] };
+  });
+}
+
+/** After a reply: when the story's day has turned, the Offstage takes its turn — once per day, never per message. */
+/** Whether two tracked locations are the same place: "the Wicker Inn" and "The Wicker Inn common room" are. */
+/**
+ * Words in a "where" that say how someone is, or which side of something, not where: "seated at his desk in the
+ * Tower" and "seated beside Brienne on the bench" share "seated", and that put the Hand at a feast across the city.
+ */
+const NOT_PLACES = new Set(["room", "common", "outside", "inside", "near", "with", "their", "hall",
+  "seated", "sitting", "sits", "standing", "stands", "lying", "lies", "kneeling", "leaning", "resting", "waiting", "watching",
+  "beside", "behind", "before", "against", "across", "among", "along", "alone", "back", "front", "side", "toward", "towards",
+  "under", "above", "below", "upon", "onto", "into", "from", "within", "still", "just", "there", "here", "again", "later",
+  "while", "where", "under", "close", "next", "over", "away", "left", "right", "other", "same", "end", "edge"]);
+function samePlace(a: string, b: string): boolean {
+  const words = (x: string) => new Set(groupKey(x).split(" ").filter((w) => w.length > 3 && !NOT_PLACES.has(w)));
+  const wa = words(a);
+  return [...words(b)].some((w) => wa.has(w));
+}
+
+/**
+ * The latest recap in play for this chat: where the story stands now. Newest by when it was saved or changed,
+ * or made, which its id records; among recaps with no date at all (imported), the last in its book. Older
+ * recaps are where the story stood once, and are not read.
+ */
+export function latestRecap(chat: any, all: LoreEntry[] = loreFor(chat)): LoreEntry | null {
+  const recaps = all.filter((e) => e.recap && e.enabled && e.content.trim());
+  if (!recaps.length) return null;
+  const dated = recaps.filter((e) => recencyOf(e)).sort((a, b) => recencyOf(b) - recencyOf(a));
+  return dated[0] ?? recaps[recaps.length - 1];
+}
+
+/** Every entry in play for this chat, less the recaps that are not the latest: those are where it stood once. */
+function loreInPlay(chat: any): LoreEntry[] {
+  const all = loreFor(chat);
+  const recap = latestRecap(chat, all);
+  return all.filter((e) => !e.recap || e.id === recap?.id);
+}
+
+/**
+ * What the world's notes say right now: the latest recap, as how things stand; and the entries the latest part
+ * of the story calls up by their keywords — facts about people and places, read whatever their age. Never an
+ * older recap.
+ */
+function loreNow(chat: any, s: Record<string, string>, rows: { name?: string; content: string; role?: string }[]) {
+  const named = (e: LoreEntry) => e.comment || e.keys[0] || "an entry";
+  try {
+    const recap = latestRecap(chat);
+    const called = activate(loreFor(chat).filter((e) => !e.recap), rows.map((r) => ({ role: r.role ?? "assistant", content: r.content })), {
+      scanDepth: Number(s.lore_scan_depth) || 4, maxChars: 4000,
+    }).map((a) => a.entry);
+    return [
+      ...(recap ? [{ name: named(recap), content: recap.content, recap: true }] : []),
+      ...called.map((e) => ({ name: named(e), content: e.content, recap: false })),
+    ];
+  } catch { return []; }
+}
+
+/** The notes as the reading of who is here takes them: the recap as how things stand, then what the scene calls up. */
+function notesFor(lore: { content: string; recap: boolean }[], cap: number) {
+  const line = (e: { content: string }, n: number) => `- ${e.content.replace(/\s+/g, " ").slice(0, n)}`;
+  const recap = lore.find((e) => e.recap), called = lore.filter((e) => !e.recap).slice(0, 6);
+  return [
+    recap ? `The latest recap — how things stand now:\n${line(recap, cap * 3)}` : "",
+    called.length ? `Notes the scene calls up — facts about the people and places in it; where they disagree with the recap or the story, those are newer:\n${called.map((e) => line(e, cap)).join("\n")}` : "",
+  ].filter(Boolean).join("\n\n");
+}
+
+/** Who was read as in the scene, for the message it was read at: asked once per turn of the story, not per run. */
+const presence = held_(new Map<string, { at: string; here: string[]; away?: string[] }>());
+/** For tests, whose chats reuse the same ids from one to the next. */
+export const forgetPresence = () => presence.clear();
+
+/**
+ * Who is physically in the scene with the player — read by the Offstage's model from the latest part of the
+ * story and the lorebook entries it calls up, because being in a scene is a matter of the story, not of who
+ * was named lately. Null when it cannot be read, so the caller falls back to a rule.
+ */
+async function whoIsHere(chatId: string, conn: ReturnType<typeof offstageConnection>, fold: boolean, cast: string[], player: string,
+  recent: { name?: string; content: string }[], lore: { name: string; content: string; recap: boolean }[]): Promise<string[] | null> {
+  const last = (db.query("SELECT id FROM messages WHERE chat_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1").get(chatId) as any)?.id ?? "";
+  // The message, and which take of it: a swipe or an edit keeps the id, and may have walked someone out of the room.
+  const at = `${last}:${changedAt.get(last) ?? 0}`;
+  const known = presence.get(chatId);
+  if (known && known.at === at) return known.here;
+  const system = "You read where a story is right now and say who is physically there. You never continue the story and never explain yourself.";
+  const prompt = [
+    `People: ${cast.join("; ")}`,
+    `The player's character: ${player || "the player"}`,
+    notesFor(lore, 500),
+    // Every one of the latest messages, each cut to fit, rather than the tail of the last two.
+    `The story, latest part:\n\n${[...recent].reverse().map((r) => `${r.name ? `${r.name}: ` : ""}${trimmed(storyOnly(r.content))}`).join("\n\n")}`,
+    `For each person in the list write one line: HERE | name — if they are physically in the scene with ${player || "the player"} right now — or AWAY | name | where they are, as far as the story or the notes say. The story itself is the surest word, then the latest recap. Nothing else.`,
+  ].filter(Boolean).join("\n\n");
+  let said = "", thought = "";
+  try {
+    for await (const chunk of generate({
+      ...conn, system: fold ? "" : system,
+      messages: [{ role: "user", content: fold ? `${system}\n\n---\n\n${prompt}` : prompt }],
+      sampling: { temperature: 0, maxTokens: answerRoom(BACKGROUND_TOKENS, system + prompt), topP: 1, minP: 0, repetitionPenalty: 1, frequencyPenalty: 0, presencePenalty: 0, stream: false, reasoningEffort: "off" },
+    })) {
+      if (chunk.kind === "text") said += chunk.text;
+      else if (chunk.kind === "reasoning") thought += chunk.text;
+      if (said.length > 6000) break;
+    }
+  } catch { return null; }
+  const text = fielded(withoutThinking(said).trim() || thought);
+  const here: string[] = [];
+  const away: string[] = [];
+  let lines = 0;
+  for (const line of text.split(/\r?\n/)) {
+    const m = /^\W*(HERE|AWAY)\W*\|\s*([^|]+)/i.exec(line.trim());
+    if (!m) continue;
+    lines++;
+    const name = m[2].trim().toLowerCase();
+    const who = cast.find((c) => c.toLowerCase() === name) ?? namedIn(m[2], cast)[0];
+    if (who) (m[1].toUpperCase() === "HERE" ? here : away).push(who);
+  }
+  if (!lines) return null;
+  // Someone it left out is not "away" for that: a small model answered for two of eighteen, and the other sixteen
+  // were sent offstage by saying nothing. Those it did not name are left to the record (see inScene).
+  const byRecord = inSceneByRecord(db.query("SELECT * FROM chats WHERE id = ?").get(chatId), chronicleOf(chatId));
+  for (const n of cast) if (!here.includes(n) && !away.includes(n) && byRecord(n)) here.push(n);
+  presence.set(chatId, { at, here, away });
+  return here;
+}
+
+/** Messages in one long day before the world offstage moves again. */
+const OFFSTAGE_EVERY = 20;
+
+export async function offstageTurn(chatId: string) {
+  const s = getSettings();
+  if (levelOf(s.offstage_level) === "off" || s.story_world === "0") return;
+  try { archiveGoals(chatId); } catch (e) { console.error("[offstage] putting goals away:", e); }
+  const chat = db.query("SELECT offstage_day, offstage_since FROM chats WHERE id = ?").get(chatId) as any;
+  if (!chat) return;
+  const day = clockOf(calendarOf(chatId), chronicleOf(chatId)).day;
+  // The first time, the day is only noted: turning this on does not set the world moving behind a scene already under way.
+  if (chat.offstage_day < 0) { db.query("UPDATE chats SET offstage_day = ?, offstage_since = ? WHERE id = ?").run(day, now(), chatId); return; }
+  // The clock gone back — a misread "a year later" taken back by hand — and the world's day with it. Left ahead, the
+  // world would stand still until the story caught up with a day that never came; and what it had sent on its way,
+  // timed from that day, would keep it waiting as long. Both are brought back by as much as the clock was.
+  if (day < chat.offstage_day) {
+    const back = chat.offstage_day - day;
+    db.query("UPDATE chats SET offstage_day = ? WHERE id = ?").run(day, chatId);
+    const shift = db.query("UPDATE chronicle SET data = ? WHERE id = ?");
+    for (const e of liveEntries(chronicleOf(chatId))) {
+      const d = dataOf(e);
+      // Only what was sent from the days that did not happen: news sent before them is on its true way already.
+      if (e.day === null || e.day <= day) continue;
+      if (e.kind === "news" && d.state === "travelling") shift.run(JSON.stringify({ ...d, due: Math.max(day, Number(d.due) - back) }), e.id);
+      else if (e.kind === "hook" && Number.isFinite(Number(d.until))) shift.run(JSON.stringify({ ...d, until: Math.max(day, Number(d.until) - back) }), e.id);
+    }
+    return;
+  }
+  if (day > chat.offstage_day) {
+    db.query("UPDATE chats SET offstage_day = ? WHERE id = ?").run(day, chatId);
+    const r: any = await offstageRun(chatId);
+    // Set aside for a reply before it could move anyone: the new day is still to come, after the next one.
+    // So is a day set aside because the story changed under it: the swipe undid what it had written, and it is owed.
+    // And a day that found the world still busy with the last one: it has not had its turn, and gets it next reply.
+    if ((r?.yielded && !r.acted) || r?.setAside || r?.busy) db.query("UPDATE chats SET offstage_day = ? WHERE id = ? AND offstage_day = ?").run(chat.offstage_day, chatId, day);
+    return;
+  }
+  // A long stretch of one day — a feast, a siege, a slow evening — still gives the world its turn: once enough has
+  // been said since anyone offstage last moved, or since the world began watching this chat. Before, it waited for
+  // the world to have moved once, and a story that never left its first day never moved at all, however long it ran.
+  if (messagesUntilMidday(chatId, chat.offstage_since) === 0) await offstageRun(chatId, { midday: true });
+}
+
+/**
+ * How many more messages before a long day gives the world its turn: counted from whichever is latest of someone
+ * offstage moving, the world trying (a run that failed, or found nobody to move, is not tried again after every
+ * single reply — each try is a call to its model, paid for), and the world beginning to watch this chat.
+ */
+function messagesUntilMidday(chatId: string, since?: number): number {
+  const watched = since ?? (db.query("SELECT offstage_since FROM chats WHERE id = ?").get(chatId) as any)?.offstage_since ?? 0;
+  const last = (db.query("SELECT MAX(created_at) t FROM chronicle WHERE chat_id = ? AND kind = 'offstage' AND undone_at IS NULL").get(chatId) as any)?.t ?? 0;
+  const tried = (db.query("SELECT MAX(created_at) t FROM offstage_runs WHERE chat_id = ?").get(chatId) as any)?.t ?? 0;
+  const said = (db.query("SELECT COUNT(*) n FROM messages WHERE chat_id = ? AND created_at > ?").get(chatId, Math.max(last, tried, watched)) as any)?.n ?? 0;
+  return Math.max(0, OFFSTAGE_EVERY - said);
+}
+
+/**
+ * What the narrator is told of it all: what has become true, what could be
+ * noticed, and a threat let in as a scene. Never a name with a secret, never
+ * a plan — those are in the ledger, and the ledger is not in the prompt.
+ */
+function offstageBrief(chatId: string, entries: ChronicleEntry[]): string[] {
+  const live = liveEntries(entries);
+  const day = clockOf(calendarOf(chatId), entries).day;
+  // A "fact" of a word or two ("Word") is a model's answer broken off, not something true in the world.
+  const facts = live.filter((e) => e.kind === "consequence" && e.title.trim().split(/\s+/).length >= 3).slice(-6).map((e) => e.title);
+  const hooks = live.filter((e) => e.kind === "hook" && (dataOf(e).until ?? day) >= day).slice(-4).map((e) => e.title);
+  const threat = threatToPlay(entries);
+  const out: string[] = [];
+  // Rumours held by people in the scene: theirs to bring up, believe or keep — never the truth of it.
+  const s = getSettings();
+  if (gossipOf(s.gossip_level) !== "off") {
+    const chat = db.query("SELECT * FROM chats WHERE id = ?").get(chatId) as any;
+    // The people in the scene, as Story World tells it (see inScene) — not every member of the chat.
+    const isHereNow = chat ? inScene(chat, entries) : () => false;
+    const here = new Set(chat ? peopleOf(chat).filter((p) => p.present && p.note !== "the player" && isHereNow(p.name)).map((p) => p.name) : []);
+    const decay = Number(s.gossip_decay) > 0 ? Number(s.gossip_decay) : 10;
+    const rumours = knowingsOf(entries).filter((k) => here.has(k.holder) && !k.by.includes(k.holder) && stillGoing(k, day, decay * 2)).slice(-4);
+    if (rumours.length) {
+      out.push(`What some of the people here have seen or heard — each knows only their own, may be wrong, and may or may not choose to share it. It is not the truth, and the player's character does not know it unless told in the story: ${rumours.map((k) => knowingTold(k, "narrator")).join("; ")}.`);
+    }
+  }
+  // What the people in the scene want: the story plays them, so their aims are its to play — as motive, never told.
+  // Not those away: their plans stay in the ledger, and the story learns only what becomes true.
+  {
+    const chat = db.query("SELECT * FROM chats WHERE id = ?").get(chatId) as any;
+    const isHere = chat ? inScene(chat, entries) : () => false;
+    const here = new Set(chat ? (membersOf(chat) as any[]).filter((m) => !m.muted && isHere(m.name)).map((m) => m.name) : []);
+    const drives = agendasOf(entries).filter((g) => g.status === "active" && here.has(g.who)).slice(0, 8);
+    if (drives.length) {
+      out.push(`What drives the people in the scene — their own aims, which the player's character does not know. Let each shape what they do, say and hold back, as people with a purpose would; never state it in the telling, and never have them confess it unless the moment truly draws it out: ${drives.map((g) => `${g.who} wants ${g.goal}${g.why ? ` (${g.why})` : ""}`).join("; ")}.`);
+    }
+  }
+  if (facts.length) {
+    out.push(`True in the world now, whether or not the player's character knows it — let it show only through what they could actually see or hear: ${facts.join("; ")}.`);
+  }
+  if (hooks.length) {
+    out.push(`Things that could be noticed, if the player's character is somewhere to notice them. Never decide that they noticed, or what they make of it — that is the player's: ${hooks.join("; ")}.`);
+  }
+  // What is due to reach the player's character: one thing at a time, so the story is not handed a stack of them.
+  const news = dueNews(entries, day, chatId)[0];
+  // Pressed once it has waited: told plainly that this reply is the one.
+  const pressed = news ? Number(dataOf(news).tries ?? 0) >= NEWS_PRESS[dataOf(news).mode === "scene" ? "scene" : "word"] : false;
+  if (news && dataOf(news).mode === "scene") {
+    out.push(`${pressed ? "This has waited long enough: open this reply with it. " : ""}Play this out now, as something happening where the player's character is (${news.body || "it comes to them"}): ${news.title}. Begin it in the scene and let it unfold; never decide what the player's character does, says or feels.`);
+  } else if (news) {
+    out.push(pressed
+      ? `News reaches the player's character, and it has waited long enough — bring it in during this reply, the way it would arrive (${news.body || "word of it"}): ${news.title}. This is what they hear, which may not be the whole truth; never decide what they make of it, or what they do.`
+      : `News reaches the player's character — bring it into the story within the next few replies, the way it would arrive (${news.body || "word of it"}), at a natural moment, never in the middle of a conversation: ${news.title}. This is what they hear, which may not be the whole truth; never decide what they make of it, or what they do.`);
+  }
+  if (threat) {
+    out.push(getSettings().mode === "tabletop"
+      ? `Bring this into the story now, as something happening in the scene: ${threat.title}. At the table the dice decide it, not you: if it comes to blows, start a fight with [[fight: the attackers]] and let the rolls and the sheets say who is hurt; otherwise call for a check. Never decide what the players do, say or feel.`
+      : `Bring this into the story now, as something happening in the scene: ${threat.title}. Play out the attempt, but do not decide whether it succeeds — the player's character may resist, escape or be helped. Never decide what they do, say or feel.`);
+  }
+  return out;
+}
+
+/**
+ * The threat the next reply plays: one let in — or, when nobody is to be asked, one still waiting from when they
+ * were — the oldest first, so one sent days ago is not put off for ever by each new one. One at a time: the others
+ * wait for the replies after.
+ */
+function threatToPlay(entries: ChronicleEntry[], before = Infinity) {
+  const mine = (e: ChronicleEntry) => e.kind === "threat" && e.created_at < before;
+  const live = liveEntries(entries).filter(mine);
+  return (threatsAsk(getSettings()) ? live : [...live, ...pending(entries).filter(mine)])
+    .sort((a, b) => a.created_at - b.created_at)[0];
+}
+
+/** A line with the one who did it taken out of it: their name, and the part of it that is theirs, become "someone". */
+export function unnamed(text: string, who: string, card = ""): string {
+  const TITLES = new Set(["ser", "lord", "lady", "king", "queen", "prince", "princess", "maester", "septa", "septon", "the", "old", "young", "little", "of"]);
+  const TITLE = "(?:(?:Queen|King|Lord|Lady|Ser|Prince|Princess|Maester|Septa|Septon)\\s+)?";
+  // Capitalised only because a sentence starts there: "When Baelish…" is still Baelish.
+  const OPENERS = new Set(["when", "then", "after", "before", "while", "at", "in", "on", "if", "as", "once", "tonight", "today",
+    "meanwhile", "but", "and", "so", "now", "that", "with", "by", "from", "for", "to", "where", "until", "though"]);
+  const HOLDINGS = "men|man|guards?|soldiers?|gold|coin|silver|banners?|household|knights?|riders?|swords?|host|army|retainers?|servants?|agents?|spies|spy|ships?|letters?|seal";
+  const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const someone = (_m: string, poss?: string) => (poss ? "someone's" : "someone");
+  let out = String(text);
+  // What they are called besides their name, as their own card says it: "known as the Kingslayer", "\"Littlefinger\"".
+  const bynames = new Set<string>();
+  for (const m of card.matchAll(/\b(?:known as|called|nicknamed|byname|styled)\s+["“']?((?:the\s+)?[A-Z][\w'-]+(?:\s+[A-Z][\w'-]+)?)/gi)) bynames.add(m[1]);
+  for (const m of card.matchAll(/["“]((?:[Tt]he\s+)?[A-Z][\w'-]+)["”]/g)) if (!/\s/.test(m[1]) || /^the\s/i.test(m[1])) bynames.add(m[1]);
+  // The whole name, and anything they are called by, wherever it stands.
+  for (const name of [who, ...bynames]) {
+    const bare = name.replace(/^the\s+/i, "");
+    out = out.replace(new RegExp(`${TITLE}(?:\\b[Tt]he\\s+)?\\b${esc(bare)}\\b('s)?`, "g"), someone);
+  }
+  // Each part of the name on its own — "Petyr", "Lord Baelish", "Baelish's men" — unless it is plainly somebody
+  // else's: "Sansa Stark" stays Sansa's when it is Arya who acts, and "a Lannister man" is a house, not a person.
+  for (const part of who.split(/\s+/).filter((w) => w.length > 2 && !TITLES.has(w.toLowerCase()))) {
+    out = out.replace(new RegExp(`(?<!\\b(?:[Aa]n?|[Tt]he)\\s)${TITLE}\\b${esc(part)}\\b('s)?(?=(\\s+(?:${HOLDINGS})\\b)?)`, "g"),
+      (m, poss, held, at, all: string) => {
+        const before = all.slice(0, at).match(/([A-Z][\w'-]*)\s$/)?.[1];
+        if (before && !TITLES.has(before.toLowerCase()) && !OPENERS.has(before.toLowerCase())) return m;
+        // "Lannister guards", "Baelish gold": theirs, so someone's.
+        return held && !poss ? "someone's" : someone(m, poss);
+      });
+  }
+  // A line that opens on "She" has no one for it to mean, and the narrator would find someone in the scene to fill it.
+  out = out.replace(/^(?:She|He|They)\b/, "Someone");
+  return out.replace(/^someone/, "Someone").replace(/([.!?]\s+)someone/g, "$1Someone");
+}
+
+/**
+ * Whether a line is about this person: by their own name — "Yvenna", "Jaime" — not their house. "A Lannister
+ * man" is not about Jaime, and in a story full of Lannisters, taking a surname for the person made everything
+ * at court land on whoever was travelling with one.
+ */
+function meansPerson(text: string, person: string): boolean {
+  const TITLES = new Set(["ser", "lord", "lady", "king", "queen", "prince", "princess", "maester", "septa", "septon", "bronze", "the", "old", "young", "little", "grand", "high", "sir", "dame"]);
+  const own = person.split(/\s+/).find((w) => (w.length > 2 || /[^\x00-\x7f]/.test(w)) && !TITLES.has(w.toLowerCase()));
+  if (!own) return false;
+  // In any alphabet (see hasName): "ジェイミー" stripped to nothing was found in every line, and "Zoë" in none.
+  return hasName(text, bareName(own));
+}
+
+/**
+ * Chance for how news travels, apart from the dice: whether a plan works and whether a trace is left are the
+ * rolls the game turns on, and drawing from the same source for the news would shift every one of them.
+ */
+const newsChance = () => crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32;
+
+/** What is on its way to the player's character whose days are up: what happens to them first, then word; oldest first. */
+function dueNews(entries: ChronicleEntry[], day: number, chatId?: string) {
+  // A scene is where it was meant to happen: queued while she was at the castle, it goes to the back while she seems
+  // to be somewhere else — not first in line, offered reply after reply where it cannot happen, holding back
+  // everything behind it. Only to the back, never out: the tracker words the same hall a dozen ways, and a scene
+  // hidden for a change of words would never come. Word finds her anywhere.
+  const now = chatId ? playerPlace(chatId, entries) : "";
+  const away = (e: ChronicleEntry) => dataOf(e).mode === "scene" && !!dataOf(e).at && !!now && !samePlace(String(dataOf(e).at), now);
+  return liveEntries(entries).filter((e) => e.kind === "news" && dataOf(e).state === "travelling" && Number(dataOf(e).due ?? 0) <= day)
+    .sort((a, b) => Number(!!dataOf(b).first) - Number(!!dataOf(a).first)
+      || Number(away(a)) - Number(away(b))
+      || Number(dataOf(b).mode === "scene") - Number(dataOf(a).mode === "scene") || a.created_at - b.created_at);
+}
+
+/** Replies a piece of news is offered for before it is let go; after NEWS_PRESS of them, the narrator is pressed. */
+const NEWS_PATIENCE = 8;
+const NEWS_PRESS = { word: 3, scene: 2 };
+/** Words that say nothing about which news it is. */
+const NEWS_FILLER = new Set(["which", "their", "there", "would", "about", "after", "before", "where", "while", "these", "those",
+  "being", "every", "other", "still", "words", "within", "through", "against", "already", "people"]);
+/** The first five letters of each longer word: enough that "healing" meets "healed", "Kingslayer's" meets "Kingslayer". */
+const stems = (text: string) => new Set(String(text).toLowerCase().replace(/[^a-z\s]/g, " ").split(/\s+/)
+  .filter((w) => w.length >= 5 && !NEWS_FILLER.has(w)).map((w) => w.slice(0, 5)));
+
+/** The same event, told twice: most of the rarer words of the shorter telling are in the other. */
+function sameNews(a: string, b: string) {
+  const x = stems(a), y = stems(b);
+  const shared = [...x].filter((w) => y.has(w)).length;
+  return shared >= Math.max(3, Math.ceil(Math.min(x.size, y.size) * 0.6));
+}
+
+/**
+ * After a reply: the news that was due — did the story bring it in? Told by the reply carrying enough of its words,
+ * by their stems, so a narrator who tells it in its own words is counted. If so it has arrived, by this reply — and
+ * should the reply be swiped away, it is back on the road (see forgetSteward). If not, it is offered again, pressed
+ * after a few replies, and let go only after NEWS_PATIENCE: word is told to wait for a natural moment, and was let go
+ * after four replies of waiting for one.
+ */
+/** Where the player's character is, as the tracker last had it: "" when it has no word. */
+function playerPlace(chatId: string, entries: ChronicleEntry[]): string {
+  const chat = db.query("SELECT persona_id FROM chats WHERE id = ?").get(chatId) as any;
+  const player = chat ? whoAmI(chat.persona_id)?.name ?? "" : "";
+  return String((statusOf(entries)[player] as any)?.location?.title ?? "");
+}
+
+/**
+ * Whether the story text already shows this happening: most of its rarer words are in the scene. Most, not half: read
+ * against the author's own chat, half had one offstage line in eighteen "already shown" in scenes from forty messages
+ * before it happened — a surgeon dressing Jaime's stump, every morning in those words — and was dropped unseen; at
+ * three in five, one in fifty, and as many of the lines the scene really did show are still caught.
+ */
+function shownIn(told: string, story: string): boolean {
+  const said = stems(storyOnly(story));
+  const keys = [...stems(told)];
+  const hits = keys.filter((k) => said.has(k)).length;
+  return keys.length > 0 && hits >= Math.max(3, Math.ceil(keys.length * 0.6));
+}
+
+/** Whether a reply brought this news in: enough of its rarer words, in the reply's story, not its asides. */
+function broughtIn(told: string, reply: string): boolean {
+  const said = stems(storyOnly(reply));
+  const keys = [...stems(told)];
+  const hits = keys.filter((k) => said.has(k)).length;
+  return keys.length > 0 && hits >= Math.min(3, Math.max(2, Math.ceil(keys.length / 4)));
+}
+
+/**
+ * News a reply settled — brought in, or let go by — read again from its words as edited (see editedNews): written
+ * out, it is on the road again; written in, it has arrived. Before, any edit sent arrived news back out, and a typo
+ * fixed in the reply that brought the riders in had them brought in a second time. Only the news it settled, not
+ * whatever is due now: an old reply edited is not a new chance for word it was never offered.
+ */
+function newsSettledBy(messageId: string): { id: string; brought: boolean }[] {
+  return (db.query("SELECT id, data FROM chronicle WHERE kind = 'news' AND undone_at IS NULL AND data LIKE ?").all(`%${messageId}%`) as any[])
+    .map((n) => ({ id: n.id, d: dataOf(n) }))
+    .filter(({ d }) => (d.by === messageId && d.state === "arrived") || (Array.isArray(d.tried) && d.tried.map(String).includes(messageId)))
+    .map(({ id, d }) => ({ id, brought: d.by === messageId && d.state === "arrived" }));
+}
+
+function editedNews(messageId: string, settled: { id: string; brought: boolean }[], reply: string) {
+  for (const { id, brought } of settled) {
+    const n = db.query("SELECT id, title, data FROM chronicle WHERE id = ?").get(id) as any;
+    if (!n) continue;
+    const d = dataOf(n);
+    const now_ = broughtIn(n.title, reply);
+    // Brought in by the new words, whatever the old did.
+    if (now_ && !brought) db.query("UPDATE chronicle SET data = ? WHERE id = ?").run(JSON.stringify({ ...d, state: "arrived", by: messageId }), id);
+    // Written out: it has not arrived after all, and is on the road again with its patience whole.
+    else if (!now_ && brought) db.query("UPDATE chronicle SET data = ? WHERE id = ?").run(JSON.stringify({ ...d, state: "travelling", tries: 0, tried: [], by: "" }), id);
+  }
+}
+
+function settleNews(chatId: string, reply: string, by = "") {
+  const entries = chronicleOf(chatId);
+  const news = dueNews(entries, clockOf(calendarOf(chatId), entries).day, chatId)[0];
+  if (!news) return;
+  const d = dataOf(news);
+  const arrived = broughtIn(news.title, reply);
+  // A try is a turn of the story that let it go by — counted once for each message, however many times that
+  // message is swiped: ten takes of one reply are one chance missed, not ten, and a take swiped away gives its
+  // chance back (see forgetSteward). Before, eight swipes of a single reply could lose news nobody had seen.
+  // News from before this was kept has only its count: carried over, so nothing already pressing is let off.
+  const tried: string[] = Array.isArray(d.tried) ? d.tried.map(String) : Array.from({ length: Number(d.tries) || 0 }, (_, i) => `earlier-${i}`);
+  const turn = by || uid();
+  const nowTried = arrived || tried.includes(turn) ? tried : [...tried, turn].slice(-NEWS_PATIENCE * 2);
+  const tries = Math.max(nowTried.length, arrived ? Number(d.tries ?? 0) : 0);
+  const state = arrived ? "arrived" : tries >= NEWS_PATIENCE ? "lost" : "travelling";
+  db.query("UPDATE chronicle SET data = ? WHERE id = ?").run(JSON.stringify({ ...d, tries, tried: nowTried, state, ...(arrived ? { by } : {}) }), news.id);
+  // Brought in, it is brought in once: the same event queued again — a plotter keeping at one scheme day after
+  // day — has been played too, and is not played over.
+  if (arrived) {
+    for (const twin of liveEntries(entries).filter((e) => e.kind === "news" && e.id !== news.id && dataOf(e).state === "travelling" && sameNews(e.title, news.title))) {
+      db.query("UPDATE chronicle SET data = ? WHERE id = ?").run(JSON.stringify({ ...dataOf(twin), state: "arrived", by, twin: news.id }), twin.id);
+    }
+  }
+}
+
+/** The ledger: goals, what people did, what reached the narrator. For the author, who sees it only when they unseal it. */
+api.get("/chats/:id/offstage", (c) => {
+  const chatId = c.req.param("id");
+  try { archiveGoals(chatId); } catch {}
+  const entries = chronicleOf(chatId);
+  const live = liveEntries(entries);
+  const cal = calendarOf(chatId);
+  const when = (e: ChronicleEntry) => (e.day !== null ? formatDate(cal, { day: e.day, minute: e.minute ?? 0 }) : "");
+  return c.json({
+    goals: agendasOf(entries).map(({ id, who, goal, why, status, source, ended, how }) => ({ id, who, goal, why, status, source, how,
+      // Days left before a finished goal is put away, so the ledger can say so.
+      leaves: ended !== null && getSettings().goal_archive !== "0" ? Math.max(0, GOAL_KEEP_DAYS - (clockOf(cal, entries).day - ended)) : null })),
+    actions: live.filter((e) => e.kind === "offstage").reverse().slice(0, 60)
+      .map((e) => ({ id: e.id, who: e.subject, what: e.title, why: e.body, when: when(e), ...dataOf(e) })),
+    told: {
+      facts: live.filter((e) => e.kind === "consequence").reverse().slice(0, 20).map((e) => ({ id: e.id, text: e.title, when: when(e) })),
+      hooks: live.filter((e) => e.kind === "hook").reverse().slice(0, 20).map((e) => ({ id: e.id, text: e.title, when: when(e) })),
+    },
+    discretion: discretions(entries),
+    // Why the world may be standing still: the Offstage's last failure here, if the last run had one.
+    problem: offstageProblems.get(chatId) ?? (() => {
+      const last = db.query("SELECT problem FROM offstage_runs WHERE chat_id = ? ORDER BY created_at DESC LIMIT 1").get(chatId) as any;
+      return last?.problem ?? "";
+    })(),
+    // Word on its way to the player's character, and what became of it.
+    news: live.filter((e) => e.kind === "news").reverse().slice(0, 20).map((e) => ({ id: e.id, from: e.subject, told: e.title, how: e.body,
+      state: dataOf(e).state, garbled: !!dataOf(e).garbled, touches: !!dataOf(e).touches, mode: dataOf(e).mode === "scene" ? "scene" : "word",
+      of: dataOf(e).of ?? null, ripple: !!dataOf(e).ripple,
+      in: Math.max(0, Number(dataOf(e).due ?? 0) - clockOf(cal, entries).day), when: when(e) })),
+    // Its last runs, kept across restarts: what came of each, or why nothing did.
+    runs: (db.query("SELECT kind, note, acted, goals, problem, created_at FROM offstage_runs WHERE chat_id = ? ORDER BY created_at DESC LIMIT 8").all(chatId) as any[]),
+    // When it will next move by itself: a new day in the story, or this many more messages in this one.
+    waiting: (() => {
+      const ch = db.query("SELECT offstage_day FROM chats WHERE id = ?").get(chatId) as any;
+      return { watching: (ch?.offstage_day ?? -1) >= 0, messages: messagesUntilMidday(chatId) };
+    })(),
+    // Who knows what: every version, where it came from, and whether it is still going around.
+    whispers: knowingsOf(entries).reverse().slice(0, 60),
+    // Names the world treats as no one (src/persons.ts), and whether that was the author's word or Hearth's reading.
+    notPeople: [...nonPeople(entries, statusOf(entries))].map((who) => ({ who,
+      byYou: liveEntries(entries).some((e) => e.kind === "trait" && e.subject === who && e.object === NOT_A_PERSON) })),
+    // Matters moving out of sight, and what was done offstage to the ones the story has.
+    threads: threadsOf(entries, { hidden: true }).filter((t) => t.hidden || t.notes.some((n) => n.private))
+      .map((t) => ({ key: t.key, title: t.title, open: t.open, hidden: t.hidden, notes: t.notes.filter((n) => n.private).map((n) => ({ ...n, when: n.day === null ? "" : formatDate(cal, { day: n.day, minute: 0 }) })) })),
+    people: [...new Set([...peopleOfChat(chatId), ...agendasOf(entries).map((g) => g.who)])].filter(Boolean),
+    // The recap it reads as how things stand now.
+    recap: (() => {
+      const chat = db.query("SELECT * FROM chats WHERE id = ?").get(chatId) as any;
+      const r = chat ? latestRecap(chat) : null;
+      return r ? { name: r.comment || "Recap", at: recencyOf(r), text: r.content.replace(/\s+/g, " ").slice(0, 400) } : null;
+    })(),
+  });
+});
+
+/** People who could be given a goal: the chat's own cast first, then everyone the story's records name. */
+function peopleOfChat(chatId: string): string[] {
+  const chat = db.query("SELECT * FROM chats WHERE id = ?").get(chatId) as any;
+  if (!chat) return [];
+  const player = whoAmI(chat.persona_id)?.name ?? "";
+  const entries = chronicleOf(chatId);
+  const named = [...Object.keys(statusOf(entries)), ...bondsOf(entries).flatMap((b) => [b.from, b.to])];
+  const outside = outsideTheWorld(chat, getSettings());
+  const nobody = nonPeople(entries, statusOf(entries));
+  return [...new Set([...peopleOf(chat).map((p: any) => p.name), ...named])].filter((n) => n && n !== player && !outside.has(n) && !nobody.has(n));
+}
+
+api.post("/chats/:id/offstage/goal", async (c) => {
+  const chatId = c.req.param("id");
+  const b = await c.req.json().catch(() => ({}));
+  const who = String(b.who ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
+  const goal = String(b.goal ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
+  if (!who || !goal) return c.json({ error: "A goal needs someone, and what they want." }, 400);
+  const at = clockOf(calendarOf(chatId), chronicleOf(chatId));
+  copyChronicle([normaliseChronicleEntry({ id: uid(), kind: "agenda", subject: who, title: goal, body: String(b.why ?? "").slice(0, 300),
+    visibility: "private", source: "user", day: at.day, minute: at.minute, created_at: now() })], chatId);
+  return c.json({ ok: true });
+});
+
+/** How careful someone is: the author's to say. Not a secret, and not tied to any message — it is not something the story did. */
+api.post("/chats/:id/offstage/trait", async (c) => {
+  const chatId = c.req.param("id");
+  const b = await c.req.json().catch(() => ({}));
+  const who = String(b.who ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
+  if (!who) return c.json({ error: "Who?" }, 400);
+  copyChronicle([normaliseChronicleEntry({ id: uid(), kind: "trait", subject: who, title: discretionOf(b.discretion),
+    visibility: "private", source: "user", created_at: now() })], chatId);
+  return c.json({ ok: true, discretion: discretions(chronicleOf(chatId)) });
+});
+
+/**
+ * The author's word on whether a name is someone: "not a person" sets it aside — it hears nothing, tells nothing, is
+ * blamed for nothing and wants nothing — and "a person" takes that back, or overrules Hearth's own reading.
+ */
+api.post("/chats/:id/offstage/person", async (c) => {
+  const chatId = c.req.param("id");
+  if (!db.query("SELECT 1 FROM chats WHERE id = ?").get(chatId)) return c.json({ error: "No such chat." }, 404);
+  const b = await c.req.json().catch(() => ({}));
+  const who = String(b.who ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
+  if (!who) return c.json({ error: "Who?" }, 400);
+  copyChronicle([normaliseChronicleEntry({ id: uid(), kind: "trait", subject: who, object: b.person ? A_PERSON : NOT_A_PERSON, title: "",
+    visibility: "private", source: "user", created_at: now() })], chatId);
+  const entries = chronicleOf(chatId);
+  return c.json({ ok: true, notPeople: [...nonPeople(entries, statusOf(entries))] });
+});
+
+/**
+ * Someone the author knows is dead, though the record never said: died before the story began, or off the page. Set
+ * down as a death — and so out of the world, the way every death is: no goals, no turns, no rumours, no blame.
+ */
+api.post("/chats/:id/offstage/dead", async (c) => {
+  const chatId = c.req.param("id");
+  if (!db.query("SELECT 1 FROM chats WHERE id = ?").get(chatId)) return c.json({ error: "No such chat." }, 404);
+  const b = await c.req.json().catch(() => ({}));
+  const who = String(b.who ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
+  if (!who) return c.json({ error: "Who?" }, 400);
+  const at = clockOf(calendarOf(chatId), chronicleOf(chatId));
+  copyChronicle([normaliseChronicleEntry({ id: uid(), kind: "status", subject: who, field: "physical", title: "dead", source: "user",
+    evidence: "Set down by the author: dead.", day: at.day, minute: at.minute, created_at: now(), data: { death: true } })], chatId);
+  endGoalsOf(chatId, [who]);
+  return c.json({ ok: true });
+});
+
+api.post("/chats/:id/offstage/goal/:goal", async (c) => {
+  const chatId = c.req.param("id");
+  const b = await c.req.json().catch(() => ({}));
+  const status = ["active", "abandoned", "achieved"].includes(b.status) ? b.status : "abandoned";
+  const entries = chronicleOf(chatId);
+  if (!agendasOf(entries).some((g) => g.id === c.req.param("goal"))) return c.json({ error: "No such goal." }, 404);
+  // Dated in the story, so a finished goal is put away when it is a few days old, not never.
+  const at = clockOf(calendarOf(chatId), entries);
+  copyChronicle([normaliseChronicleEntry({ id: uid(), kind: "agenda", title: "", visibility: "private", source: "user",
+    day: at.day, minute: at.minute, created_at: now(), data: { of: c.req.param("goal"), status, how: String(b.how ?? "").slice(0, 240) } })], chatId);
+  return c.json({ ok: true });
+});
+
+/**
+ * What has come to pass offstage since a moment: goals achieved by what someone did — not those the author
+ * marked done, which they know of already. For the little notices under the cast bar. The author's only, like
+ * the ledger: a guest cannot reach it.
+ */
+api.get("/chats/:id/offstage/news", (c) => {
+  const chatId = c.req.param("id");
+  const since = Number(c.req.query("since")) || 0;
+  const entries = chronicleOf(chatId);
+  const goals = new Map(agendasOf(entries).map((g) => [g.id, g]));
+  const news = liveEntries(entries).filter((e) => e.kind === "agenda" && e.created_at > since && e.source !== "user" && dataOf(e).status === "achieved")
+    .map((e) => { const g = goals.get(String(dataOf(e).of)); return g ? { id: e.id, at: e.created_at, who: g.who, goal: g.goal, how: String(dataOf(e).how ?? "") } : null; })
+    .filter(Boolean).slice(-5);
+  return c.json({ news, now: now() });
+});
+
+/** The author's hand on what is coming: bring it in on the next reply, or let it go. */
+api.post("/chats/:id/offstage/news/:news", async (c) => {
+  const chatId = c.req.param("id");
+  const b = await c.req.json().catch(() => ({}));
+  const entries = chronicleOf(chatId);
+  const e = liveEntries(entries).find((x) => x.id === c.req.param("news") && x.kind === "news");
+  if (!e) return c.json({ error: "No such thing on its way." }, 404);
+  const d = dataOf(e);
+  const day = clockOf(calendarOf(chatId), entries).day;
+  const next = b.action === "now" ? { ...d, state: "travelling", due: day, tries: 0, tried: [], first: true }
+    : b.action === "skip" ? { ...d, state: "skipped" }
+    // Not yet: a day of the story's time, then it is asked about again, its patience whole.
+    : b.action === "later" ? { ...d, state: "travelling", due: day + 1, tries: 0, tried: [], first: false }
+    : null;
+  if (!next) return c.json({ error: "Now, later or skip?" }, 400);
+  db.query("UPDATE chronicle SET data = ? WHERE id = ?").run(JSON.stringify(next), e.id);
+  return c.json({ ok: true });
+});
+
+/** A goal gone: never wanted, or no longer wanted on the page. It and every change to it, out of the ledger. */
+api.delete("/chats/:id/offstage/goal/:goal", (c) => {
+  const chatId = c.req.param("id"), goal = c.req.param("goal");
+  const hit = db.query("UPDATE chronicle SET undone_at = ? WHERE chat_id = ? AND kind = 'agenda' AND undone_at IS NULL AND (id = ? OR json_extract(CASE WHEN json_valid(data) THEN data ELSE '{}' END, '$.of') = ?)")
+    .run(now(), chatId, goal, goal);
+  return hit.changes ? c.json({ ok: true }) : c.json({ error: "No such goal." }, 404);
+});
+
+/** Every goal that has ended — achieved, given up, ended by a death — out of the ledger at once. */
+api.post("/chats/:id/offstage/goals/clear", (c) => {
+  const chatId = c.req.param("id");
+  const entries = chronicleOf(chatId);
+  const ended = new Set(agendasOf(entries).filter((g) => g.status !== "active").map((g) => g.id));
+  const gone = liveEntries(entries).filter((e) => e.kind === "agenda" && (ended.has(e.id) || ended.has(String(dataOf(e).of ?? ""))));
+  const t = now();
+  const undo = db.query("UPDATE chronicle SET undone_at = ? WHERE id = ?");
+  db.transaction(() => { for (const e of gone) undo.run(t, e.id); })();
+  return c.json({ cleared: ended.size });
+});
+
+/** A day offstage, now: for trying it, and for when the story wants the world to move. */
+api.post("/chats/:id/offstage/run", async (c) => c.json(await offstageRun(c.req.param("id"), { manual: true })));
+
+/** Stir the world by hand: what just happened, in the player's words or the Steward's latest, gives people new wants. */
+api.post("/chats/:id/offstage/stir", async (c) => {
+  const chatId = c.req.param("id");
+  const b = await c.req.json().catch(() => ({}));
+  const said = String(b?.what ?? "").trim().slice(0, 600);
+  const lately = liveEntries(chronicleOf(chatId)).filter((e) => e.kind === "event").slice(-6).map((e) => e.title);
+  const news = said ? [said] : lately.length ? lately : ["Nothing in particular: read where the story is now."];
+  return c.json(await offstageStir(chatId, news, "manual stir"));
+});
+
+// ---- the Steward -----------------------------------------------------------
+//
+// The background model that keeps the chronicle. See src/steward.ts for why
+// nothing it says is believed until it has been checked against the story.
+
+/** The Steward's own connection, falling back to the story's for anything left empty. */
+function stewardConnection(s: Record<string, string>) {
+  const provider = s.steward_provider || s.provider;
+  return { ...connectionFrom(s, provider), model: s.steward_model || modelFor(s, provider) };
+}
+
+/**
+ * The Living World at the table works as it does in a story, with three differences. How hard the world is on
+ * the players is the table's difficulty, not a second dial. A threat is never held back to ask about: at the
+ * table the dice and the sheet decide, and a threat is a fight waiting to happen. And the narrator (the
+ * Gamekeeper, or whoever founds a table chat) and the people at the table are not the world's to move: one
+ * tells the story, the others play it.
+ */
+export function worldProtection(s: any): ReturnType<typeof protectionOf> {
+  if (s.mode !== "tabletop") return protectionOf(s.offstage_protection);
+  return ({ hearthlight: "sheltered", faircount: "fair", hardwinter: "grim" } as Record<string, ReturnType<typeof protectionOf>>)[s.tabletop_difficulty] ?? "fair";
+}
+export function threatsAsk(s: any): boolean {
+  return s.mode !== "tabletop" && s.offstage_threat_ask === "1";
+}
+/** At the table: the narrator and every player, the host's guests included. Elsewhere, nobody. */
+function outsideTheWorld(chat: any, s: any): Set<string> {
+  const out = new Set<string>();
+  if (!chat || s.mode !== "tabletop") return out;
+  const founder = db.query("SELECT name FROM characters WHERE id = ?").get(chat.character_id) as any;
+  if (founder?.name) out.add(founder.name);
+  out.add(STARTER.name);
+  for (const p of db.query("SELECT p.name, p.persona_id FROM players p JOIN shares sh ON sh.id = p.share_id WHERE sh.chat_id = ?").all(chat.id) as any[]) {
+    if (p.name) out.add(p.name);
+    const per = p.persona_id ? db.query("SELECT name FROM personas WHERE id = ?").get(p.persona_id) as any : null;
+    if (per?.name) out.add(per.name);
+  }
+  return out;
+}
+
+/** Who the Steward may refer to, by number: the room, the people met on the way, and the player. */
+function peopleOf(chat: any): Person[] {
+  // A muted member is away from the scene: named, so events can mention them,
+  // but not tracked, since nothing about them is being shown.
+  const out: Person[] = membersOf(chat).map((m: any) => ({ name: m.name, present: !m.muted }));
+  if (!out.length) {
+    const founder = db.query("SELECT name FROM characters WHERE id = ?").get(chat.character_id) as any;
+    if (founder?.name) out.push({ name: founder.name, present: true });
+  }
+  for (const n of db.query("SELECT name FROM npcs WHERE chat_id = ? AND deleted_at IS NULL ORDER BY created_at").all(chat.id) as any[]) {
+    out.push({ name: n.name, note: "met in the story", present: true });
+  }
+  const me = whoAmI(chat.persona_id);
+  if (me?.name) out.push({ name: me.name, note: "the player", present: true });
+  const seen = new Set<string>();
+  return out.filter((p) => p.name && !seen.has(p.name.toLowerCase()) && seen.add(p.name.toLowerCase()));
+}
+
+/**
+ * Branches made before a branch kept its Steward's place: theirs was 0, so every message copied from the
+ * parent read as unread — a whole chat "since the Steward last read", to be read and paid for again. Put back
+ * to where the parent's Steward had got to, never past the fork (the last message older than the branch).
+ * Run at every start, where the library is surely open; once a branch has a place, it is left alone.
+ */
+/**
+ * Branches made before their ledgers were copied with their links kept: an entry that points at another by id —
+ * the end of a goal, a rumour of a clue, news of a plot — still points at the one in the chat it was copied from,
+ * which this chat does not have. So the goal's end is there and the goal is wanted all over again. The copy kept
+ * everything else about the entry it pointed at, so it is found again by that — what it is, its title, whose, and
+ * when — and pointed at. Only a link that leads nowhere in its own chat is touched; one that cannot be matched is
+ * left as it was. Safe to run every start: once mended there is nothing left for it to do.
+ */
+export function repairBranchLinks() {
+  try {
+    const rows = db.query(`SELECT id, chat_id, data FROM chronicle WHERE data LIKE '%"of":"%'`).all() as any[];
+    const here = db.query("SELECT 1 FROM chronicle WHERE id = ? AND chat_id = ?");
+    const source = db.query("SELECT kind, title, subject, created_at FROM chronicle WHERE id = ?");
+    const twin = db.query("SELECT id FROM chronicle WHERE chat_id = ? AND kind = ? AND title IS ? AND subject IS ? AND created_at = ? LIMIT 1");
+    const mend = db.query("UPDATE chronicle SET data = ? WHERE id = ?");
+    let mended = 0;
+    db.transaction(() => {
+      for (const r of rows) {
+        let d: any;
+        try { d = JSON.parse(r.data); } catch { continue; }
+        if (!d || typeof d.of !== "string" || here.get(d.of, r.chat_id)) continue;
+        const was = source.get(d.of) as any;
+        if (!was) continue;
+        const now_ = twin.get(r.chat_id, was.kind, was.title, was.subject, was.created_at) as any;
+        if (!now_) continue;
+        mend.run(JSON.stringify({ ...d, of: now_.id }), r.id);
+        mended++;
+      }
+    })();
+    if (mended) console.log(`[startup] mended ${mended} links in branched chats' ledgers`);
+  } catch (e) { console.error("[startup] could not mend branches' ledger links:", e); }
+}
+
+function repairBranchReading() {
+  try {
+    const stale = db.query(`SELECT c.id, c.created_at, p.steward_at AS parent_at FROM chats c JOIN chats p ON p.id = c.parent_chat_id
+      WHERE c.steward_at = 0 AND c.branch_note != 'Summed up and carried on' AND p.steward_at > 0`).all() as any[];
+    for (const c of stale) {
+      const fork = (db.query("SELECT MAX(created_at) t FROM messages WHERE chat_id = ? AND created_at <= ?").get(c.id, c.created_at) as any)?.t ?? 0;
+      if (fork) db.query("UPDATE chats SET steward_at = ? WHERE id = ? AND steward_at = 0").run(Math.min(c.parent_at, fork), c.id);
+    }
+  } catch (e) { console.error("[startup] could not repair branches' reading place:", e); }
+}
+
+/**
+ * The Steward has read something that has since changed. What it recorded
+ * from those words is taken back, and its place is wound back to before
+ * them, so the new words are read in their turn. Taken back, not deleted:
+ * the record of what it once thought stays, counting for nothing.
+ */
+/**
+ * Each time words already in the story are changed or taken away — a swipe, an edit, a delete — the count moves
+ * on, and the message is marked with where it stood. A reading that waits on a model (the Steward, a day offstage,
+ * the ripple) notes the count before it asks and, before it writes, whether any message it read has moved on
+ * since. If one has, what it made of them belongs to words that are no longer there: written after the swipe
+ * had already undone everything from the old take, it was the one thing the swipe could never take back.
+ */
+let storyChanges = 0;
+const changedAt = held_(new Map<string, number>());
+const storyMark = () => storyChanges;
+function movedOn(ids: (string | null | undefined)[], mark: number): boolean {
+  return ids.some((id) => !!id && ((changedAt.get(id) ?? 0) > mark || !db.query("SELECT 1 FROM messages WHERE id = ?").get(id)));
+}
+
+/**
+ * The world as it would be had these words never been said: what forgetSteward does when a take is swiped away,
+ * done to a copy for the take that is to replace it. A swipe is the same turn again, so it is written from the
+ * world before the take it replaces — not after it: not from where that take left everyone, not three days on
+ * because it opened "Three days later", and still handed the threat and the news that take had played.
+ */
+function asIfUnsaid(entries: ChronicleEntry[], id: string | null): ChronicleEntry[] {
+  if (!id) return entries;
+  const t = now();
+  return entries.map((e) => {
+    if (e.message_id === id && !e.undone_at && (e.source === "steward" || e.source === "narrator" || e.source === "offstage")) return { ...e, undone_at: t };
+    if (e.kind === "threat" && e.undone_at && e.message_id !== id && dataOf(e).played_by === id) return { ...e, undone_at: null };
+    if (e.kind === "news" && !e.undone_at && dataOf(e).by === id && dataOf(e).state === "arrived") {
+      return { ...e, data: JSON.stringify({ ...dataOf(e), state: "travelling", tries: 0, tried: [], by: "" }) };
+    }
+    return e;
+  });
+}
+
+function forgetSteward(messageIds: string[], reread = true, narrator = true) {
+  const t = now();
+  // The Steward reading the same words again replaces its own; only a change to the words moves the story on.
+  if (narrator) for (const id of messageIds) changedAt.set(String(id), ++storyChanges);
+  // The narrator's own marks go with the words they were written in, as the Steward's readings do —
+  // when the words change. The Steward reading the same words again replaces only its own.
+  const undo = db.query(`UPDATE chronicle SET undone_at = ? WHERE message_id = ? AND source IN (${narrator ? "'steward', 'narrator', 'offstage'" : "'steward'"}) AND undone_at IS NULL`);
+  const rewind = db.query("UPDATE chats SET steward_at = MIN(steward_at, ?) WHERE id = ?");
+  // A day the Offstage acted on because of these words is a day it has not acted on any more:
+  // its marker goes back with them, so the day gets its turn again from whatever replaces them.
+  const offstageDays = db.query("SELECT data FROM chronicle WHERE message_id = ? AND kind = 'offstage' AND undone_at IS NULL");
+  const unturn = db.query("UPDATE chats SET offstage_day = MIN(offstage_day, ?) WHERE id = ? AND offstage_day >= 0");
+  const chats = new Set<string>();
+  db.transaction(() => {
+    for (const id of messageIds) {
+      const m = db.query("SELECT chat_id, created_at FROM messages WHERE id = ?").get(id) as any;
+      if (!m) continue;
+      if (narrator) {
+        const days = (offstageDays.all(id) as any[]).map((r) => { try { return Number(JSON.parse(r.data || "{}").day); } catch { return NaN; } })
+          .filter(Number.isFinite);
+        if (days.length) unturn.run(Math.min(...days) - 1, m.chat_id);
+      }
+      undo.run(t, id);
+      // News these words brought in has not arrived after all: back on the road, with its patience whole again. Only
+      // when the words themselves changed — swiped, edited, removed — never when the Steward reads them again: that
+      // is the same reply, and what it brought in is still brought in.
+      if (narrator) for (const n of db.query("SELECT id, data FROM chronicle WHERE chat_id = ? AND kind = 'news' AND undone_at IS NULL").all(m.chat_id) as any[]) {
+        const d = (() => { try { return JSON.parse(n.data || "{}"); } catch { return {}; } })();
+        if (d.by === id && d.state === "arrived") db.query("UPDATE chronicle SET data = ? WHERE id = ?").run(JSON.stringify({ ...d, state: "travelling", tries: 0, tried: [], by: "" }), n.id);
+        // And a chance these words let go by is given back — and news they let go for good is on the road again.
+        else if (Array.isArray(d.tried) && d.tried.includes(id) && (d.state === "travelling" || d.state === "lost")) {
+          const tried = d.tried.filter((x: string) => x !== id);
+          db.query("UPDATE chronicle SET data = ? WHERE id = ?").run(JSON.stringify({ ...d, tried, tries: tried.length, state: "travelling" }), n.id);
+        }
+      }
+      // So is a threat these words played: it has not come after all, and the next take is handed it again.
+      if (narrator) for (const n of db.query("SELECT id, data FROM chronicle WHERE chat_id = ? AND kind = 'threat' AND undone_at IS NOT NULL AND (message_id IS NULL OR message_id != ?)").all(m.chat_id, id) as any[]) {
+        const d = (() => { try { return JSON.parse(n.data || "{}"); } catch { return {}; } })();
+        if (d.played_by === id) { const { played_by: _, ...rest } = d; db.query("UPDATE chronicle SET undone_at = NULL, data = ? WHERE id = ?").run(JSON.stringify(rest), n.id); }
+      }
+      // One these same words both sent and played goes with them, for good: nothing is left to give back.
+      if (narrator) for (const n of db.query("SELECT id, data FROM chronicle WHERE kind = 'threat' AND message_id = ? AND undone_at IS NOT NULL").all(id) as any[]) {
+        const d = (() => { try { return JSON.parse(n.data || "{}"); } catch { return {}; } })();
+        if (d.played_by) { const { played_by: _, ...rest } = d; db.query("UPDATE chronicle SET data = ? WHERE id = ?").run(JSON.stringify(rest), n.id); }
+      }
+      if (reread) rewind.run(m.created_at - 1, m.chat_id);
+      chats.add(m.chat_id);
+    }
+  })();
+  for (const id of chats) worldChanged(id);
+}
+
+/**
+ * One reading: the Steward is shown these messages, and whatever survives
+ * the checks goes into the chronicle.
+ *
+ * Its place moves on before it is asked, as the note-taker's does, so that a
+ * Steward that keeps failing is not asked again on every turn forever. What
+ * it recorded earlier from these same messages is taken back only once a new
+ * answer has actually arrived — a failed call never costs a good record.
+ */
+/**
+ * What the background models — the Steward, the Offstage, the scene finder — may spend on an answer.
+ * It was 700, which a model that thinks before it answers (and on most services there is no telling
+ * it not to) spends on thinking alone: the answer came back empty, every time, and was read as
+ * "nothing happened". Room to think, and then to answer.
+ */
+const BACKGROUND_TOKENS = 4000;
+
+/**
+ * The room a background asking may give its answer: what it wants, but never more than the Context size leaves
+ * once what it sends is counted — so it fits a small model without the server having to refuse it first. Never less
+ * than a short answer needs.
+ */
+function answerRoom(want: number, sent: string): number {
+  const context = Number(getSettings().context_tokens) > 0 ? Number(getSettings().context_tokens) : 0;
+  if (!context) return want;
+  return Math.max(512, Math.min(want, context - estimateTokens(sent) - 64));
+}
+
+/**
+ * As many of these messages, oldest first, as a reading can hold within the Context size, with the room its answer
+ * needs and the rest of what it is sent (its rules, the people, what is known of them). Always at least one.
+ */
+function thatFit<M extends { content?: string }>(rows: M[], s: Record<string, string>): M[] {
+  const context = Number(s.context_tokens) > 0 ? Number(s.context_tokens) : 8000;
+  const room = Math.max(1500, context - BACKGROUND_TOKENS - 2500);
+  const out: M[] = [];
+  let used = 0;
+  for (const m of rows) {
+    const cost = estimateTokens(String(m.content ?? "")) + 12;
+    if (out.length && used + cost > room) break;
+    out.push(m);
+    used += cost;
+  }
+  return out;
+}
+
+async function stewardRun(chat: any, rows: any[], s: Record<string, string>) {
+  const asOf = storyMark();
+  if (!rows.length) return { kept: 0, proposed: 0, dropped: 0, problem: "" };
+  const readFrom = Number((db.query("SELECT steward_at FROM chats WHERE id = ?").get(chat.id) as any)?.steward_at ?? 0);
+  const upTo = rows[rows.length - 1].created_at;
+  db.query("UPDATE chats SET steward_at = MAX(steward_at, ?) WHERE id = ?").run(upTo, chat.id);
+
+  const me = whoAmI(chat.persona_id);
+  const passages: Passage[] = rows.map((m) => ({
+    id: m.id,
+    who: m.role === "user" ? me?.name || "The player" : m.name || "The narrator",
+    text: m.content ?? "",
+  }));
+  const cal = calendarOf(chat.id);
+  const tracking = s.tracker_source !== "preset";
+  /*
+   * The world as it stood before these messages: without whatever the Steward
+   * made of them last time it read them. Otherwise a second reading would find
+   * its own earlier answer already "known", skip it as no change, and then
+   * take the original back — and the date would count the same days twice.
+   */
+  const reading = new Set(rows.map((m) => m.id));
+  const before = chronicleOf(chat.id).filter((e) => !(e.source === "steward" && e.message_id && reading.has(e.message_id)));
+  const known = statusOf(before);
+  // Who is in the scene, as the narrator is told it (see inScene): anyone of the cast last known somewhere else is
+  // marked so, still trackable — they may walk in — but no longer all "here", which laid the scene at their door.
+  const isHere = inScene(chat, before);
+  const people = peopleOf(chat).map((p) => ({
+    ...p,
+    elsewhere: p.present && !isHere(p.name) ? String((known[p.name] as any)?.location?.title ?? "").slice(0, 80) || undefined : undefined,
+    known: Object.fromEntries(Object.entries(known[p.name] ?? {}).map(([f, e]) => [f, e!.title])),
+  }));
+  // Factions it should not propose again: those that exist, and those already waiting on a person.
+  const groups = [...factionsOf(before).map((f) => f.name),
+    ...pending(before).filter((e) => e.kind === "faction").map((e) => e.title)];
+  // Threads already open, by name, so it settles them rather than opening them again.
+  const threads = threadsOf(before).filter((t) => t.open).map((t) => t.title);
+  // Matters moving out of sight that the story may have brought into the open: named so that, if the
+  // passage plainly shows one, it comes out under the same name — and is the same thread.
+  const surfacing = threadsOf(before, { hidden: true }).filter((t) => t.hidden && t.open).slice(0, 8).map((t) => t.title);
+  // The planned scene, if the chat follows a story and nobody has been asked about this one yet.
+  const { book: taleBook, mark: taleMark } = taleOf(chat.id);
+  const planned = taleBook && taleMark?.scene ? scenesOf(taleBook).find(({ scene }) => scene.id === taleMark.scene)?.scene : undefined;
+  const askedAlready = planned && pending(before).some((e) => e.kind === "scene" && e.scene_id === planned.id);
+  const scene = planned && !askedAlready
+    ? { title: planned.title, ending: planned.ending.trim() || planned.purpose.trim() || "its purpose is fulfilled",
+        ahead: scenesAhead(taleBook!, taleMark!).slice(0, 8) }
+    : undefined;
+  const conn = stewardConnection(s);
+  const start = clockOf(cal, before);
+  const req = stewardRequest(conn.model, people, formatDate(cal, start), passages, { tracking, factions: groups, threads, surfacing, scene });
+
+  let said = "";
+  let thought = "";
+  let problem = "";
+  try {
+    for await (const chunk of generate({
+      ...conn,
+      ...req,
+      // Low and short: it reports, it does not write. No reasoning asked for;
+      // what a model thinks anyway arrives as reasoning, or is cut out of the
+      // text by steward.ts.
+      sampling: { temperature: 0.1, maxTokens: answerRoom(BACKGROUND_TOKENS, JSON.stringify((req as any).messages ?? "") + String((req as any).system ?? "")), topP: 1, minP: 0,
+                  repetitionPenalty: 1, frequencyPenalty: 0, presencePenalty: 0,
+                  stream: false, reasoningEffort: "off" },
+    })) {
+      if (chunk.kind === "text") said += chunk.text;
+      else if (chunk.kind === "reasoning") thought += chunk.text;
+      if (said.length > 8000) break;
+    }
+  } catch (e: any) {
+    // Set aside for a story reply: not a failed reading. Its place is put back, so these messages are read next
+    // time, and nothing is recorded that would make it wait before trying again.
+    if (e instanceof YieldedToReply) {
+      db.query("UPDATE chats SET steward_at = ? WHERE id = ? AND steward_at = ?").run(readFrom, chat.id, upTo);
+      return { kept: 0, proposed: 0, dropped: 0, problem: "", yielded: true };
+    }
+    problem = e?.message || "The Steward could not be reached.";
+  }
+  // Some services hand back a thinking model's lines as its thinking and leave the answer empty.
+  // Nothing in them is believed until it has been checked against the story, so they are read too.
+  if (!problem && !said.trim() && thought.trim()) said = thought.slice(-8000);
+  if (!problem && !said.trim()) problem = "Its model sent back an empty answer.";
+
+  const askDays = Number(s.steward_ask_days);
+  const limits = {
+    askAboveMinutes: s.steward_ask_days !== "" && Number.isFinite(askDays) && askDays >= 0 ? askDays * minutesPerDay(cal) : -1,
+    maxEvents: 5,
+    maxStatus: 12,
+    maxBonds: 6,
+    maxFactions: 3,
+    maxThreads: 3,
+  };
+  const checked = problem
+    ? { claims: [] as Claim[], dropped: [], none: false, noise: 0 }
+    : checkAnswer(said, passages, people, cal, start, limits, { tracking, factions: groups, threads, surfacing, scene });
+  if (!problem && !checked.claims.length && !checked.none) problem = "Nothing in the answer could be used.";
+  // A reading that failed has not read these messages: they are read again next time, not skipped for good.
+  if (problem) db.query("UPDATE chats SET steward_at = ? WHERE id = ? AND steward_at = ?").run(readFrom, chat.id, upTo);
+
+  // The words changed under the reading — a swipe, an edit, a delete while it was asked: none of it is kept, and
+  // nothing it read before is taken back either. Checked before the old reading goes, not after: taken back first
+  // and then found stale, the messages before the changed one lost what was known of them, and were never read
+  // again (the swipe sends the Steward back only to the message it changed).
+  const set = await charges();
+  const stale = movedOn(rows.map((m) => m.id), asOf);
+  // The whole stretch is read again next time — the messages before the changed one too, which may never have been
+  // read at all: the swipe sends the Steward back only as far as the message it changed.
+  if (stale) db.query("UPDATE chats SET steward_at = MIN(steward_at, ?) WHERE id = ?").run(readFrom, chat.id);
+  if (!problem && !stale) {
+    // Read again, so whatever it made of these messages before is replaced. From here to the writing nothing waits,
+    // so nobody can see the world between the old reading taken back and the new one written.
+    forgetSteward(rows.map((m) => m.id), false, false);
+    const order = new Map(passages.map((p, i) => [p.id, i]));
+    // Time a message already moved the clock by — its opening line, the
+    // narrator's mark, a person — is not counted a second time.
+    const timed = new Set(liveEntries(chronicleOf(chat.id))
+      .filter((e) => e.kind === "time" && e.source !== "steward" && e.message_id).map((e) => e.message_id));
+    // In story order, and within one message: time first, then what happened, then how everyone is after it.
+    const rank = { time: 0, event: 1, status: 2, death: 2, bond: 3, faction: 4, thread: 5, scene: 6 } as const;
+    const story = [...checked.claims].filter((c) => !(c.kind === "time" && timed.has(c.message_id))).sort((a, b) =>
+      order.get(a.message_id)! - order.get(b.message_id)! || rank[a.kind] - rank[b.kind]);
+    let at = start;
+    let t = now();
+    const entries: ChronicleEntry[] = [];
+    for (const claim of story) {
+      if (claim.kind === "time") {
+        entries.push(normaliseChronicleEntry({
+          id: uid(), kind: "time", message_id: claim.message_id, span: claim.span, title: claim.said,
+          evidence: claim.evidence, source: "steward", created_at: t++, proposed: claim.proposed,
+        }));
+        if (!claim.proposed) at = later(cal, at, claim.span);
+      } else if (claim.kind === "event") {
+        entries.push(normaliseChronicleEntry({
+          id: uid(), kind: "event", message_id: claim.message_id, day: at.day, minute: at.minute, title: claim.title,
+          body: claim.people.length ? `With ${claim.people.join(", ")}.` : "",
+          evidence: claim.evidence, source: "steward", created_at: t++,
+        }));
+      } else if (claim.kind === "bond") {
+        entries.push(normaliseChronicleEntry({
+          id: uid(), kind: "bond", message_id: claim.message_id, day: at.day, minute: at.minute,
+          subject: claim.from, object: claim.to, amount: claim.amount, title: claim.label,
+          evidence: claim.evidence, source: "steward", created_at: t++,
+        }));
+      } else if (claim.kind === "faction") {
+        // Proposed, never made: a person says yes. Its arms are derived from its
+        // name, with the emblem the story gave it if that is one Hearth has.
+        const arms = armsFromName(claim.name, set.ids);
+        const emblem = chargeFor(claim.symbol, set.ids);
+        if (emblem && arms.charge) arms.charge = { ...arms.charge, type: emblem };
+        entries.push(normaliseChronicleEntry({
+          id: uid(), kind: "faction", message_id: claim.message_id, day: at.day, minute: at.minute,
+          subject: uid(), title: claim.name, body: claim.description, data: { arms: withContrast(arms), members: [] },
+          evidence: claim.evidence, source: "steward", created_at: t++, proposed: true,
+        }));
+      } else if (claim.kind === "scene") {
+        // Proposed, never done here: moving on is the person's, with one tap.
+        entries.push(sceneProposal(taleBook!, taleMark!, claim.to, claim.message_id, claim.evidence, at, t++));
+      } else if (claim.kind === "thread") {
+        entries.push(normaliseChronicleEntry({
+          id: uid(), kind: "thread", message_id: claim.message_id, day: at.day, minute: at.minute,
+          subject: groupKey(claim.name), title: claim.name, amount: claim.open ? 1 : -1,
+          evidence: claim.evidence, source: "steward", created_at: t++,
+          data: { people: namedIn(`${claim.name} ${claim.evidence}`, people.map((p) => p.name)) },
+        }));
+      } else if (claim.kind === "death") {
+        // A death is asked about, never simply taken: read wrong — "I'll see you dead", a dream, a lie told to a
+        // guard — it would end everything that person wanted and set the world after revenge. Accepted, it is
+        // dead, and what follows a death follows then (see the accept route). Not asked twice: not of the dead,
+        // and not while the same question is still waiting.
+        const waiting = pending(chronicleOf(chat.id)).some((e) => e.kind === "status" && e.title === "dead" && e.subject === claim.subject);
+        if (waiting || deadIn(chronicleOf(chat.id)).has(claim.subject)) continue;
+        // At the table a player's life is the sheet's to end, at 0 hit points, and the narrator does not die.
+        if (getSettings().mode === "tabletop" && (outsideTheWorld(chat, getSettings()).has(claim.subject) || claim.subject === whoAmI(chat.persona_id)?.name)) continue;
+        entries.push(normaliseChronicleEntry({
+          id: uid(), kind: "status", message_id: claim.message_id, day: at.day, minute: at.minute,
+          subject: claim.subject, field: "physical", title: "dead",
+          evidence: claim.evidence, source: "steward", created_at: t++, proposed: true, data: { death: true },
+        }));
+      } else {
+        entries.push(normaliseChronicleEntry({
+          id: uid(), kind: "status", message_id: claim.message_id, day: at.day, minute: at.minute,
+          subject: claim.subject, field: claim.field, title: claim.value,
+          evidence: claim.evidence, source: "steward", created_at: t++,
+        }));
+      }
+    }
+    copyChronicle(entries, chat.id);
+  }
+
+  // Set aside, it kept nothing, and says so: its count would be a reading the page shows as done.
+  if (stale && !problem) return { kept: 0, proposed: 0, dropped: 0, problem: "", stale: true };
+  const proposed = checked.claims.filter((c) => (c.kind === "time" && c.proposed) || c.kind === "faction" || c.kind === "scene").length;
+  db.query(
+    `INSERT INTO steward_runs (id, chat_id, model, kept, proposed, dropped, problem, answer, created_at)
+     VALUES (?,?,?,?,?,?,?,?,?)`,
+  ).run(uid(), chat.id, conn.model, checked.claims.length - proposed, proposed,
+        JSON.stringify(checked.dropped.slice(0, 40)), problem.slice(0, 500), said.slice(0, 4000), now());
+  if (problem) console.error(`[steward] ${chat.id}: ${problem} (${said.length} chars)`);
+  return { kept: checked.claims.length - proposed, proposed, dropped: checked.dropped.length, problem };
+}
+
+/** After a reply: read the new messages if enough of them have arrived. */
+export async function stewardTurn(chatId: string) {
+  const s = getSettings();
+  if (s.steward_on !== "1" || s.story_world === "0") return;
+  const chat = db.query("SELECT * FROM chats WHERE id = ?").get(chatId) as any;
+  if (!chat) return;
+  const fresh = db.query(
+    "SELECT id, role, name, content, created_at FROM messages WHERE chat_id = ? AND created_at > ? ORDER BY created_at, rowid",
+  ).all(chatId, chat.steward_at ?? 0) as any[];
+  if (!isDue(fresh.length, Number(s.steward_every) || 0)) return;
+  // After a failed reading, the usual wait again before the next try: the messages it failed on are kept to be
+  // read, but a model that is down is not asked again after every single reply, each ask paid for.
+  const last = db.query("SELECT problem, created_at FROM steward_runs WHERE chat_id = ? ORDER BY created_at DESC LIMIT 1").get(chatId) as any;
+  if (last?.problem) {
+    const since = fresh.filter((m) => m.created_at > last.created_at).length;
+    if (!isDue(since, Number(s.steward_every) || 0)) return;
+  }
+  // A long silence is read in its latest stretch, not handed over whole — and only as much of it as the model can
+  // hold with room to answer: the rest is read next time. Sent whole, forty long replies were more than a phone's
+  // model holds; it refused, the reading was put back to be tried again, and it was refused again, every time — the
+  // Steward stuck for good on the one stretch, the story's date with it.
+  const total = await stewardRun(chat, thatFit(fresh.slice(-40), s), s);
+  // The day it may just have turned is the Offstage's cue. Asked after each reply too, it asked before this
+  // reading was done — so a new day was only ever noticed a reply late.
+  if (!total.problem && !(total as any).yielded) await offstageTurn(chatId).catch(() => {});
+}
+
+/** Whether the Steward is on, what became of its last reading, and how many messages until the next. */
+function stewardHealth(chatId: string) {
+  const s = getSettings();
+  const chat = db.query("SELECT steward_at FROM chats WHERE id = ?").get(chatId) as any;
+  const last = db.query("SELECT kept, proposed, problem, created_at FROM steward_runs WHERE chat_id = ? ORDER BY created_at DESC LIMIT 1").get(chatId) as any;
+  const fresh = (db.query("SELECT COUNT(*) n FROM messages WHERE chat_id = ? AND created_at > ?").get(chatId, chat?.steward_at ?? 0) as any)?.n ?? 0;
+  const every = Number(s.steward_every) || 0;
+  return { on: s.steward_on === "1" && s.story_world !== "0", every, unread: fresh, next: every > 0 ? Math.max(0, every - fresh) : null,
+    last: last ? { at: last.created_at, kept: last.kept, proposed: last.proposed, problem: last.problem || "" } : null };
+}
+
+/** Reading now, whatever the count: what has been said since it last read. */
+api.post("/chats/:id/steward/now", async (c) => {
+  const chatId = c.req.param("id");
+  const chat = db.query("SELECT * FROM chats WHERE id = ?").get(chatId) as any;
+  if (!chat) return c.json({ error: "No such chat." }, 404);
+  const s = getSettings();
+  if (s.story_world === "0") return c.json({ error: "Story World is off." }, 400);
+  const fresh = db.query("SELECT id, role, name, content, created_at FROM messages WHERE chat_id = ? AND created_at > ? ORDER BY created_at, rowid")
+    .all(chatId, chat.steward_at ?? 0) as any[];
+  if (!fresh.length) return c.json({ ...chronicleState(chatId), note: "Nothing new since it last read." });
+  // Everything unread, oldest first, in stretches it can read well — not just the latest forty, with the rest
+  // skipped for good. A hundred at a press; what is left is said, for another press.
+  const STRETCH = 20, MOST = 100;
+  const total = { kept: 0, proposed: 0, dropped: 0, problem: "" };
+  let read = 0;
+  // Each stretch no more than the model holds (see thatFit): a long one is read in as many as it takes.
+  for (let i = 0; i < Math.min(fresh.length, MOST);) {
+    const stretch = thatFit(fresh.slice(i, Math.min(i + STRETCH, MOST)), s);
+    const r = await stewardRun(db.query("SELECT * FROM chats WHERE id = ?").get(chatId) as any, stretch, s);
+    if (r.problem) { total.problem = r.problem; break; }
+    total.kept += r.kept; total.proposed += r.proposed; total.dropped += r.dropped;
+    read += stretch.length;
+    i += stretch.length;
+  }
+  if (!total.problem) await offstageTurn(chatId).catch(() => {});
+  return c.json({ ...chronicleState(chatId), read: { ...total, read, left: Math.max(0, fresh.length - read) } });
+});
+
+/** What the Steward has done in a chat lately, for whoever wants to know why Story World says what it says. */
+api.get("/chats/:id/steward", (c) => {
+  const rows = db.query("SELECT * FROM steward_runs WHERE chat_id = ? ORDER BY created_at DESC LIMIT 20")
+    .all(c.req.param("id")) as any[];
+  return c.json(rows.map((r) => ({ ...r, dropped: (() => { try { return JSON.parse(r.dropped || "[]"); } catch { return []; } })() })));
+});
+
+/**
+ * Building Story World from a chat's whole history, when asked — never on its
+ * own, since on a long chat it is many calls. Read from the start in stretches,
+ * in order, so the clock builds as the story did. Replaces what the Steward
+ * recorded before, stretch by stretch; leaves alone everything a person wrote.
+ */
+api.post("/chats/:id/steward/history", async (c) => {
+  const chatId = c.req.param("id");
+  const chat = db.query("SELECT * FROM chats WHERE id = ?").get(chatId) as any;
+  if (!chat) return c.json({ error: "No such chat." }, 404);
+  const s = getSettings();
+  const all = db.query("SELECT id, role, name, content, created_at FROM messages WHERE chat_id = ? ORDER BY created_at, rowid")
+    .all(chatId) as any[];
+  const STRETCH = 20;
+  const MAX_STRETCHES = 100;
+  // Nothing is cleared first: each stretch replaces what the Steward made of
+  // those same messages only once it has a new answer for them, so a rebuild
+  // that fails halfway leaves the old record standing where it failed.
+  db.query("UPDATE chats SET steward_at = 0 WHERE id = ?").run(chatId);
+  const total = { runs: 0, kept: 0, proposed: 0, failed: 0 };
+  for (let i = 0; i < all.length && total.runs < MAX_STRETCHES; i += STRETCH) {
+    const r = await stewardRun(chat, all.slice(i, i + STRETCH), s);
+    total.runs++;
+    total.kept += r.kept;
+    total.proposed += r.proposed;
+    if (r.problem) total.failed++;
+  }
+  return c.json({ ...total, unread: Math.max(0, all.length - total.runs * STRETCH), ...chronicleState(chatId) });
+});
+
+/**
+ * Whether this chat's notes book is also another chat's — a branch made before
+ * branches got a copy of their own, and still writing into its parent's.
+ */
+api.get("/chats/:id/own-notes", (c) => {
+  const chatId = c.req.param("id");
+  const book = notesBookOf(chatId);
+  if (!book) return c.json({ book: null, shared: false });
+  const other = db.query(
+    `SELECT 1 FROM chats WHERE id != ? AND auto_lore_book_id = ?
+     UNION SELECT 1 FROM lorebook_links WHERE book_id = ? AND scope = 'chat' AND ifnull(target_id,'') != ?`,
+  ).get(chatId, book, book, chatId);
+  return c.json({ book, shared: !!other });
+});
+
+/** Splitting a branch that already shares its parent's notes book, when asked. */
+api.post("/chats/:id/own-notes", (c) => {
+  const chatId = c.req.param("id");
+  if (!db.query("SELECT 1 FROM chats WHERE id = ?").get(chatId)) return c.json({ error: "No such chat." }, 404);
+  const book = ownNotesBook(chatId);
+  if (!book) return c.json({ error: "This chat does not keep notes." }, 400);
+  return c.json({ book });
+});
+
+/**
+ * Following a book, choosing a scene, or putting the book down.
+ *
+ * `{ book }` opens one at its first scene — or carries on from wherever this
+ * chat already was in it. `{ book, scene }` moves the bookmark by hand. An
+ * empty `book` stops following anything.
+ */
+api.put("/chats/:id/apocrypha", async (c) => {
+  const chatId = c.req.param("id");
+  if (!db.query("SELECT id FROM chats WHERE id = ?").get(chatId)) return c.json({ error: "Chat not found." }, 404);
+  const b = await c.req.json().catch(() => ({}));
+  const wanted = String(b.book ?? "");
+  if (!wanted) { setTale(chatId, null); return c.json({ book: null, mark: null }); }
+  const book = apocryphon(wanted);
+  if (!book) return c.json({ error: "That book is not on the shelf any more." }, 404);
+  const current = taleOf(chatId).mark;
+  const fresh = current?.book !== book.id;
+  let mark = fresh ? startBookmark(book) : current!;
+  if (b.scene) {
+    // Chosen by a person. Later than where the story was: everything before
+    // it happened. Earlier: that scene is reopened and played again.
+    const ids = scenesOf(book).map(({ scene }) => scene.id);
+    const to = String(b.scene);
+    mark = ids.indexOf(to) > ids.indexOf(mark.scene) && mark.scene ? catchUpTo(book, mark, to)
+      : !mark.scene && ids.includes(to) ? catchUpTo(book, mark, to)
+      : jumpTo(book, mark, to);
+    // Whatever the plan was asking about its scenes is answered.
+    db.query("UPDATE chronicle SET undone_at = ? WHERE chat_id = ? AND kind = 'scene' AND proposed = 1 AND undone_at IS NULL").run(now(), chatId);
+  }
+  setTale(chatId, mark);
+  // A chat already under way that starts following a book is probably not at
+  // its first scene: find out where it is, and ask. Not awaited; a failure is
+  // simply no question.
+  const said = (db.query("SELECT COUNT(*) AS n FROM messages WHERE chat_id = ?").get(chatId) as any)?.n ?? 0;
+  if (fresh && !b.scene && said >= 4) locateTale(chatId).catch(() => {});
+  return c.json({ book, mark });
+});
+
+/** The scene is over, one way or the other; on to the next. */
+api.post("/chats/:id/apocrypha/advance", async (c) => {
+  const chatId = c.req.param("id");
+  if (!taleOf(chatId).book) return c.json({ error: "This chat is not following a story." }, 400);
+  const b = await c.req.json().catch(() => ({}));
+  return c.json(advanceTale(chatId, b.how === "skipped" ? "skipped" : "done"));
+});
+
+/** A scene the person has not reached yet, in a story they are playing blind: not to be named to them. */
+function blindAhead(chatId: string, sceneId: string | null) {
+  if (getSettings().apocrypha_blind !== "1" || !sceneId) return false;
+  const { book, mark } = taleOf(chatId);
+  if (!book || !mark) return false;
+  return mark.scene !== sceneId && !mark.done.includes(sceneId) && !mark.skipped.includes(sceneId);
+}
+
+/** The scenes still to come after the current one, in order: neither played nor passed over. */
+function scenesAhead(book: Apocryphon, mark: Bookmark) {
+  const all = scenesOf(book);
+  const at = all.findIndex(({ scene }) => scene.id === mark.scene);
+  const closed = new Set([...mark.done, ...mark.skipped]);
+  return all.slice(at + 1).filter(({ scene }) => !closed.has(scene.id))
+    .map(({ scene }) => ({ id: scene.id, title: scene.title, setting: scene.setting.slice(0, 80) }));
+}
+
+/**
+ * A question for the person about the plan, never an answer: "this scene is
+ * over, move on?" or, with `to`, "the story is already at that scene, jump
+ * there?". What the popup by the writing line shows is kept on it.
+ */
+function sceneProposal(book: Apocryphon, mark: Bookmark, to: string | undefined, messageId: string | null,
+                       evidence: string, at: { day: number; minute: number }, createdAt: number): ChronicleEntry {
+  const all = scenesOf(book);
+  const here = all.find(({ scene }) => scene.id === mark.scene)?.scene;
+  const target = to ? all.find(({ scene }) => scene.id === to)?.scene : undefined;
+  const next = scenesAhead(book, mark)[0];
+  return normaliseChronicleEntry({
+    id: uid(), kind: "scene", message_id: messageId, day: at.day, minute: at.minute,
+    scene_id: mark.scene, title: here?.title || "This scene",
+    data: { to: target?.id ?? "", toTitle: target?.title ?? "", next: next?.title ?? "" },
+    evidence, source: "steward", created_at: createdAt, proposed: true,
+  });
+}
+
+/**
+ * Where the story is in its plan, read from the latest messages: for a chat
+ * that started following a book partway through, or that has run ahead of
+ * it. Every scene of the book is offered, numbered; the answer is checked
+ * like any of the Steward's, and is a question for the person, not a move.
+ */
+async function locateTale(chatId: string): Promise<{ asked: boolean; here?: boolean; problem?: string }> {
+  const { book, mark } = taleOf(chatId);
+  if (!book || !mark) return { asked: false, problem: "This chat is not following a story." };
+  const rows = (db.query("SELECT id, role, name, content FROM messages WHERE chat_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 12")
+    .all(chatId) as any[]).reverse();
+  if (!rows.length) return { asked: false };
+  const chat = db.query("SELECT * FROM chats WHERE id = ?").get(chatId) as any;
+  const me = whoAmI(chat.persona_id);
+  const passages: Passage[] = rows.map((m) => ({ id: m.id, who: m.role === "user" ? me?.name || "The player" : m.name || "The narrator", text: m.content }));
+  const scenes = scenesOf(book).map(({ scene }) => ({ id: scene.id, title: scene.title, setting: scene.setting.slice(0, 80) }));
+  const s = getSettings();
+  const conn = stewardConnection(s);
+  const system = "You find where a story is in its plan. You read the latest part of the story and a numbered list of planned scenes, and say which scene is happening now. You never continue the story and never explain yourself.";
+  const prompt = `Planned scenes:\n${scenes.map((x, i) => `${i + 1}. ${x.title || "untitled"}${x.setting ? ` (${x.setting})` : ""}`).join("\n")}` +
+    `\n\nThe story, latest part:\n\n${passages.map((p) => `${p.who}: ${storyOnly(p.text)}`).join("\n\n")}` +
+    `\n\nWrite one line, exactly like this:\nSCENE | the number of the scene happening now | "four to twenty-five words copied exactly from the story that show it"\nIf none of them fits, write only: NONE`;
+  const fold = needsFoldedSystem(conn.model);
+  let said = "";
+  try {
+    for await (const chunk of generate({
+      ...conn, system: fold ? "" : system,
+      messages: [{ role: "user", content: fold ? `${system}\n\n---\n\n${prompt}` : prompt }],
+      sampling: { temperature: 0.1, maxTokens: answerRoom(BACKGROUND_TOKENS, system + prompt), topP: 1, minP: 0, repetitionPenalty: 1, frequencyPenalty: 0, presencePenalty: 0, stream: false, reasoningEffort: "off" },
+    })) {
+      if (chunk.kind === "text") said += chunk.text;
+      if (said.length > 4000) break;
+    }
+  } catch (e: any) {
+    return { asked: false, problem: e?.message || "The model could not be reached." };
+  }
+  const cal = calendarOf(chatId);
+  const entries = chronicleOf(chatId);
+  const at = clockOf(cal, entries);
+  const checked = checkAnswer(said, passages, [], cal, at, { ...DEFAULT_LIMITS }, { tracking: false, scene: { title: "", ending: "", ahead: scenes } });
+  const found = checked.claims.find((c) => c.kind === "scene" && c.to) as { to: string; evidence: string; message_id: string } | undefined;
+  if (!found) return { asked: false };
+  if (found.to === mark.scene) return { asked: false, here: true };
+  db.query("UPDATE chronicle SET undone_at = ? WHERE chat_id = ? AND kind = 'scene' AND proposed = 1 AND undone_at IS NULL").run(now(), chatId);
+  copyChronicle([sceneProposal(book, mark, found.to, found.message_id, found.evidence, at, now())], chatId);
+  return { asked: true };
+}
+
+api.post("/chats/:id/apocrypha/locate", async (c) => {
+  const r = await locateTale(c.req.param("id"));
+  if (r.problem) return c.json({ error: r.problem }, 400);
+  return c.json({ ...r, ...chronicleState(c.req.param("id")) });
+});
+
+/** The scene is over, one way or the other: on to the next, and a scene played goes in the chronicle. */
+function advanceTale(chatId: string, how: "done" | "skipped") {
+  const { book, mark } = taleOf(chatId);
+  if (!book || !mark) return { book: null, mark: null };
+  // Any open question about this scene is answered by moving on, either way.
+  db.query("UPDATE chronicle SET undone_at = ? WHERE chat_id = ? AND kind = 'scene' AND proposed = 1 AND undone_at IS NULL")
+    .run(now(), chatId);
+  const moved = advance(book, mark, how);
+  setTale(chatId, moved);
+  // A scene played is something that happened, so the chronicle says so. A
+  // scene passed over did not happen, and is left out of it.
+  const played = how === "done" && scenesOf(book).find(({ scene }) => scene.id === mark.scene);
+  if (played) {
+    recordEvent(chatId, {
+      title: played.scene.title || "A scene of the story",
+      body: played.chapter.title ? `From "${played.chapter.title}".` : "",
+      source: "scene",
+      scene_id: played.scene.id,
+    });
+  }
+  return { book, mark: moved };
+}
+
 // ---- lorebooks ------------------------------------------------------------
 
 const readEntries = (row: any): LoreEntry[] => {
@@ -2992,7 +7334,10 @@ api.post("/lorebooks", async (c) => {
   const b = await c.req.json();
   const id = uid();
   db.query("INSERT INTO lorebooks (id, name, entries, created_at, world) VALUES (?,?,?,?,?)")
-    .run(id, (b.name ?? "New lorebook").trim() || "New lorebook",
+    .run(id, text(b.name, "New lorebook").trim() || "New lorebook",
+         // Whatever shape the book came in — SillyTavern's entries keyed by number, a list, Hearth's own export:
+         // normaliseBook reads them all, and anything else as nothing. Narrowed to lists only, every SillyTavern book
+         // came in empty.
          JSON.stringify(normaliseBook(b.entries ?? [])), now(), currentWorld());
   return c.json({ id });
 });
@@ -3036,8 +7381,8 @@ api.put("/lorebooks/:id", async (c) => {
   const cur = db.query("SELECT * FROM lorebooks WHERE id = ?").get(c.req.param("id")) as any;
   if (!cur) return c.json({ error: "Lorebook not found." }, 404);
   db.query("UPDATE lorebooks SET name = ?, entries = ? WHERE id = ?").run(
-    (b.name ?? cur.name).trim() || cur.name,
-    b.entries ? JSON.stringify(b.entries.map(normaliseEntry)) : cur.entries,
+    text(b.name, cur.name).trim() || cur.name,
+    Array.isArray(b.entries) ? JSON.stringify(stampEntries(readEntries(cur), b.entries.map(normaliseEntry), now())) : cur.entries,
     cur.id,
   );
   return c.json({ ok: true });
@@ -3071,6 +7416,76 @@ api.post("/lorebooks/delete", async (c) => {
    without a provider. */
 
 /**
+ * The book this chat's notes go into, found again if it has gone.
+ *
+ * A chat remembers its book by id, and an id does not survive the obvious way
+ * of fixing a book: export it, correct it, import it, delete the old one. The
+ * import is a new book with a new id and the same name, the old one is gone,
+ * and the chat used to respond by quietly forgetting it had a book at all —
+ * no more notes, no word about it, and never asked again. Or, carrying on,
+ * by making yet another "— notes" book beside the one you had just fixed.
+ *
+ * So a missing book is looked for by name first: a live book called what the
+ * old one was called is, in every case anyone has hit, the same book come
+ * back. It is adopted and attached to the chat. Only if there is none does
+ * the chat let go — and then it asks again next time it is opened, rather
+ * than keeping notes nowhere in silence.
+ */
+function notesBookOf(chatId: string): string | null {
+  const chat = db.query("SELECT auto_lore_book_id FROM chats WHERE id = ?").get(chatId) as any;
+  const id = chat?.auto_lore_book_id;
+  if (!id) return null;
+  if (db.query("SELECT id FROM lorebooks WHERE id = ? AND deleted_at IS NULL").get(id)) return id;
+
+  const gone = db.query("SELECT name FROM lorebooks WHERE id = ?").get(id) as any;
+  const heir = gone?.name
+    ? (db.query(
+        "SELECT id FROM lorebooks WHERE name = ? AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1",
+      ).get(gone.name) as any)
+    : null;
+  if (heir) {
+    db.query("UPDATE chats SET auto_lore_book_id = ? WHERE id = ?").run(heir.id, chatId);
+    attachToChat(heir.id, chatId);
+    return heir.id;
+  }
+  db.query("UPDATE chats SET auto_lore_book_id = NULL, auto_lore_asked = 0 WHERE id = ?").run(chatId);
+  return null;
+}
+
+/**
+ * Gives a chat a notes book of its own: a copy of the one it writes into now,
+ * named "— BRANCH", which it writes into from then on. The book it shared is
+ * left exactly as it was for whoever else is using it. Returns the copy's id,
+ * or null for a chat that keeps no notes.
+ */
+function ownNotesBook(chatId: string): string | null {
+  const bookId = notesBookOf(chatId);
+  if (!bookId) return null;
+  const book = db.query("SELECT * FROM lorebooks WHERE id = ?").get(bookId) as any;
+  // A branch of a branch is still "— BRANCH", not "— BRANCH — BRANCH";
+  // freeBookName tells the copies apart.
+  const base = String(book.name ?? "Notes").replace(/\s+— BRANCH\b.*$/, "");
+  const copy = uid();
+  db.transaction(() => {
+    db.query("INSERT INTO lorebooks (id, name, entries, created_at, world) VALUES (?,?,?,?,?)")
+      .run(copy, freeBookName(`${base} — BRANCH`), book.entries ?? "[]", now(), book.world ?? "story");
+    db.query("DELETE FROM lorebook_links WHERE book_id = ? AND scope = 'chat' AND ifnull(target_id,'') = ?")
+      .run(bookId, chatId);
+    attachToChat(copy, chatId);
+    db.query("UPDATE chats SET auto_lore_book_id = ? WHERE id = ?").run(copy, chatId);
+  })();
+  return copy;
+}
+
+/** Links a book to one chat, once. */
+function attachToChat(bookId: string, chatId: string) {
+  db.query("DELETE FROM lorebook_links WHERE book_id = ? AND scope = 'chat' AND ifnull(target_id,'') = ?")
+    .run(bookId, chatId);
+  db.query("INSERT INTO lorebook_links (id, book_id, scope, target_id) VALUES (?,?,?,?)")
+    .run(uid(), bookId, "chat", chatId);
+}
+
+/**
  * Writes a note for this chat if enough has happened since the last one.
  *
  * Deliberately quiet: every failure path leaves the chat exactly as it was and
@@ -3078,17 +7493,10 @@ api.post("/lorebooks/delete", async (c) => {
  * because the note-taker had a bad day.
  */
 async function takeNote(chatId: string) {
+  const bookId = notesBookOf(chatId);
+  if (!bookId) return;
   const chat = db.query("SELECT * FROM chats WHERE id = ?").get(chatId) as any;
-  if (!chat?.auto_lore_book_id) return;
-
-  const book = db
-    .query("SELECT * FROM lorebooks WHERE id = ? AND deleted_at IS NULL")
-    .get(chat.auto_lore_book_id) as any;
-  // The book was deleted out from under the chat; stop pointing at it.
-  if (!book) {
-    db.query("UPDATE chats SET auto_lore_book_id = NULL WHERE id = ?").run(chatId);
-    return;
-  }
+  const book = db.query("SELECT * FROM lorebooks WHERE id = ?").get(bookId) as any;
 
   const s = getSettings();
   const every = Number(s.auto_lore_every) || 0;
@@ -3141,9 +7549,8 @@ async function takeNote(chatId: string) {
   }
 
   const entries = readEntries(book);
-  entries.push(entryFromNote(note));
   db.query("UPDATE lorebooks SET entries = ? WHERE id = ?")
-    .run(JSON.stringify(entries), book.id);
+    .run(JSON.stringify(stampEntries(entries, [...entries, entryFromNote(note)], now())), book.id);
 }
 
 /**
@@ -3201,24 +7608,33 @@ api.put("/chats/:id/autolore", async (c) => {
     bookId = found.id;
   }
 
-  if (bookId) {
-    // A book nothing reads is a book nothing reads: attach it to this chat so
-    // the notes it collects actually come back into the story.
-    db.query("DELETE FROM lorebook_links WHERE book_id = ? AND scope = 'chat' AND ifnull(target_id,'') = ?")
-      .run(bookId, chatId);
-    db.query("INSERT INTO lorebook_links (id, book_id, scope, target_id) VALUES (?,?,?,?)")
-      .run(uid(), bookId, "chat", chatId);
-  }
+  // A book nothing reads is a book nothing reads: attach it to this chat so
+  // the notes it collects actually come back into the story.
+  if (bookId) attachToChat(bookId, chatId);
 
-  // Start the clock now, so the first note covers what happens next rather
-  // than everything that came before the question was answered.
+  /*
+   * Start the clock now, so the first note covers what happens next rather
+   * than everything that came before the question was answered — but only
+   * the first time. Moving the notes to a different book later is a change
+   * of where they go, not a fresh start: resetting here would quietly skip
+   * everything that happened since the last note.
+   */
+  const before = db.query("SELECT auto_lore_book_id, auto_lore_at FROM chats WHERE id = ?").get(chatId) as any;
   const last = db
     .query("SELECT created_at FROM messages WHERE chat_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1")
     .get(chatId) as any;
+  const clock = before?.auto_lore_book_id && before?.auto_lore_at ? before.auto_lore_at : last?.created_at ?? 0;
   db.query("UPDATE chats SET auto_lore_book_id = ?, auto_lore_asked = 1, auto_lore_at = ? WHERE id = ?")
-    .run(bookId, last?.created_at ?? 0, chatId);
+    .run(bookId, clock, chatId);
 
   return c.json({ ok: true, book_id: bookId });
+});
+
+/** Where this chat's notes go — found again by name if the book was replaced. */
+api.get("/chats/:id/autolore", (c) => {
+  const id = notesBookOf(c.req.param("id"));
+  const book = id ? (db.query("SELECT id, name FROM lorebooks WHERE id = ?").get(id) as any) : null;
+  return c.json({ book });
 });
 
 /** Attach or detach a book from everything, a character, or one chat. */
@@ -3277,7 +7693,7 @@ api.get("/chats/:id/lore", (c) => {
   const history = db
     .query("SELECT role, content FROM messages WHERE chat_id = ? ORDER BY created_at, rowid")
     .all(chat.id) as any[];
-  const active = activate(loreFor(chat), history, {
+  const active = activate(loreInPlay(chat), history, {
     scanDepth: Number(s.lore_scan_depth),
     maxChars: Number(s.lore_budget),
   });
@@ -3289,36 +7705,86 @@ api.get("/chats/:id/lore", (c) => {
 
 // ---- regex scripts --------------------------------------------------------
 
+/** A script as the API hands it out: where it lives, and whether it is running now. */
+type LiveScript = RegexScript & { presetId: string | null; presetName: string; active: boolean; position: number };
+
+/**
+ * The preset whose scripts are live. None while the table's built-in preset is
+ * on, since that preset has no scripts and a story preset's scripts are aimed
+ * at a story's output.
+ */
+function activePresetId(): string | null {
+  if (tablePresetOn(getSettings())) return null;
+  const p = db.query("SELECT id FROM presets WHERE is_active = 1 AND deleted_at IS NULL LIMIT 1").get() as
+    | { id: string } | undefined;
+  return p?.id ?? null;
+}
+
 /**
  * Every live script, in list order. Read on each assembly rather than cached:
  * a script you have just switched off should stop applying to the next reply,
  * not to the one after a restart.
+ *
+ * `active` is whether it runs at all right now: shared scripts always do, and
+ * a preset's own only while that preset is the one in use. Switching presets
+ * therefore brings each one's scripts with it without anything being copied
+ * or toggled — a script's own on/off switch is left exactly as the person set
+ * it.
  */
-function liveScripts(): RegexScript[] {
+function liveScripts(): LiveScript[] {
   const rows = db
-    .query("SELECT * FROM regex_scripts WHERE deleted_at IS NULL ORDER BY position, created_at")
+    .query(`SELECT r.*, p.name AS preset_name, p.deleted_at AS preset_gone FROM regex_scripts r
+            LEFT JOIN presets p ON p.id = r.preset_id
+            WHERE r.deleted_at IS NULL ORDER BY r.position, r.created_at`)
     .all() as any[];
+  const current = activePresetId();
   return rows.flatMap((r) => {
     try {
-      return [{ ...normaliseScript(JSON.parse(r.script), r.source), id: r.id, enabled: !!r.enabled }];
+      return [{
+        ...normaliseScript(JSON.parse(r.script), r.source),
+        id: r.id,
+        enabled: !!r.enabled,
+        presetId: r.preset_id ?? null,
+        presetName: r.preset_id ? String(r.preset_name ?? "") : "",
+        active: !r.preset_id || (r.preset_id === current && !r.preset_gone),
+        position: r.position,
+      }];
     } catch {
       return [];
     }
   });
 }
 
-/** Stores one, keeping SillyTavern's own id so a re-import updates in place. */
-function saveScript(raw: any, source: string, position: number) {
-  const script = normaliseScript(raw, source);
-  const existing = db.query("SELECT id FROM regex_scripts WHERE id = ?").get(script.id) as any;
-  if (existing) {
-    db.query("UPDATE regex_scripts SET name = ?, script = ?, source = ?, deleted_at = NULL WHERE id = ?")
-      .run(script.name, JSON.stringify(script), source, script.id);
-  } else {
-    db.query(
-      "INSERT INTO regex_scripts (id, name, script, enabled, source, position, created_at) VALUES (?,?,?,?,?,?,?)",
-    ).run(script.id, script.name, JSON.stringify(script), script.enabled ? 1 : 0, source, position, now());
+const nextScriptPosition = () =>
+  ((db.query("SELECT MAX(position) AS n FROM regex_scripts WHERE deleted_at IS NULL").get() as any)?.n ?? -1) + 1;
+
+/**
+ * Stores one, keeping SillyTavern's own id so a re-import updates in place.
+ *
+ * With a preset, the script is bound to it — unless the same script is
+ * already here and shared, in which case it stays shared: binding it as well
+ * would leave it running twice whenever that preset is on. If it is already
+ * bound to some other preset that is still around, the newcomer is a copy of
+ * its own rather than a theft from the first.
+ */
+function saveScript(raw: any, source: string, position: number, presetId: string | null = null) {
+  let script = normaliseScript(raw, source);
+  const existing = db.query(
+    `SELECT r.id, r.preset_id, r.deleted_at, p.deleted_at AS preset_gone FROM regex_scripts r
+     LEFT JOIN presets p ON p.id = r.preset_id WHERE r.id = ?`,
+  ).get(script.id) as any;
+  const elsewhere = existing && !existing.deleted_at && existing.preset_id && existing.preset_id !== presetId &&
+    !existing.preset_gone;
+  if (existing && !elsewhere) {
+    const keepShared = !existing.deleted_at && !existing.preset_id;
+    db.query("UPDATE regex_scripts SET name = ?, script = ?, source = ?, preset_id = ?, deleted_at = NULL WHERE id = ?")
+      .run(script.name, JSON.stringify(script), source, keepShared ? null : presetId, script.id);
+    return script;
   }
+  if (elsewhere) script = { ...script, id: crypto.randomUUID() };
+  db.query(
+    "INSERT INTO regex_scripts (id, name, script, enabled, source, position, created_at, preset_id) VALUES (?,?,?,?,?,?,?,?)",
+  ).run(script.id, script.name, JSON.stringify(script), script.enabled ? 1 : 0, source, position, now(), presetId);
   return script;
 }
 
@@ -3326,14 +7792,20 @@ function saveScript(raw: any, source: string, position: number) {
  * Pulls any regex scripts a preset carries. DEUS EX MACHINA and its kind ship
  * sixty of them inside `extensions.regex_scripts`, and half the preset does
  * not work without them — importing the preset and silently dropping them is
- * how you get a preset that "does nothing".
+ * how you get a preset that "does nothing". They come in bound to the preset
+ * they arrived with.
  */
-function importScriptsFrom(json: any, source: string): number {
+function importScriptsFrom(json: any, source: string, presetId: string | null = null): number {
   const list = json?.extensions?.regex_scripts ?? json?.regex_scripts;
   if (!Array.isArray(list) || !list.length) return 0;
-  const base = (db.query("SELECT COUNT(*) AS n FROM regex_scripts WHERE deleted_at IS NULL").get() as any).n;
-  list.forEach((r: any, i: number) => saveScript(r, source, base + i));
+  const base = nextScriptPosition();
+  list.forEach((r: any, i: number) => saveScript(r, source, base + i, presetId));
   return list.length;
+}
+
+/** A preset's own scripts, in SillyTavern's shape, for its export. */
+function presetScripts(presetId: string): Record<string, unknown>[] {
+  return liveScripts().filter((r) => r.presetId === presetId).map(scriptToSillyTavern);
 }
 
 /* ---- extensions -------------------------------------------------------------
@@ -3946,7 +8418,168 @@ function playerInFight(playerId: string | null | undefined) {
     hp: sheet.hp,
     maxHp: sheet.maxHp,
     initiativeBonus: modifier(sheet.abilities.dex),
+    sheet: { owner: playerId!, kind: "persona" },
   };
+}
+
+/**
+ * Everyone who fights: the host's character, and each guest at this chat's
+ * table who is actually there and has a sheet. A guest without a sheet has no
+ * hit points to track and stays out, as the host would without one.
+ */
+function partyInFight(chatId: string, hostPersonaId: string | null | undefined) {
+  const party: NonNullable<ReturnType<typeof playerInFight>>[] = [];
+  const host = playerInFight(hostPersonaId);
+  if (host) party.push(host);
+  const share = db.query("SELECT id FROM shares WHERE chat_id = ? AND open = 1 LIMIT 1").get(chatId) as any;
+  if (share) {
+    for (const p of seatOrder(share.id)) {
+      if (p.id === HOST_SEAT) continue;
+      const sheet = sheetFor(p.id);
+      if (!sheet) continue;
+      party.push({
+        name: p.name, hp: sheet.hp, maxHp: sheet.maxHp,
+        initiativeBonus: modifier(sheet.abilities.dex),
+        sheet: { owner: p.id, kind: "player" },
+      });
+    }
+  }
+  return party;
+}
+
+/**
+ * A fight is over: everyone who fought is back to full.
+ *
+ * Without it hit points only ever went down — the sheet kept the last fight's
+ * damage into the next one and the one after, with no rest in the game to put
+ * it back. The story can still say somebody is hurt; the numbers start fresh.
+ */
+/**
+ * Something the narrator marked, written into the chronicle now and tied to
+ * its message once the reply has been saved — it has no id until then. See
+ * tieNarration.
+ */
+function recordNarrated(chatId: string, fields: Record<string, unknown>) {
+  const at = clockOf(calendarOf(chatId), chronicleOf(chatId));
+  copyChronicle([normaliseChronicleEntry({
+    day: at.day, minute: at.minute, ...fields, id: uid(), message_id: null, source: "narrator", created_at: now(),
+  })], chatId);
+}
+
+/** The reply is saved: whatever the narrator marked in it now belongs to it. */
+function tieNarration(chatId: string, messageId: string, since: number) {
+  db.query("UPDATE chronicle SET message_id = ? WHERE chat_id = ? AND source = 'narrator' AND message_id IS NULL AND created_at >= ?")
+    .run(messageId, chatId, since);
+}
+
+/**
+ * Time a reply opens on: "Three days later, …", "The next morning, …".
+ *
+ * Read the moment the reply is saved, so a time skip moves the date at once
+ * rather than whenever the Steward next reads (every so many messages, and
+ * only with a model to read with). Only the opening clause, and only through
+ * readSpan, which reads a plain span or nothing: "Some time later" and a
+ * line of dialogue move nothing. Skipped where the narrator already marked
+ * the time, so nothing is counted twice; recorded as the narrator's, so an
+ * edit or a swipe of the reply takes it away with the words.
+ */
+export function openingClause(text: string): string {
+  const start = String(text ?? "").replace(/^(?:\s|[*_>#~]|<[^>]*>)+/, "");
+  if (/^["“'‘(\[]/.test(start)) return "";
+  const clause = start.split(/[,.;:!?\n—–]/)[0]?.replace(/[*_~]/g, "").trim() ?? "";
+  return clause.length <= 60 ? clause : "";
+}
+
+function openingTime(chatId: string, messageId: string, text: string) {
+  if (getSettings().story_world === "0") return;
+  const entries = chronicleOf(chatId);
+  if (liveEntries(entries).some((e) => e.kind === "time" && e.message_id === messageId)) return;
+  const said = openingClause(text);
+  if (!said) return;
+  const cal = calendarOf(chatId);
+  const span = readSpan(cal, said, clockOf(cal, entries));
+  if (!span) return;
+  // A reply opening on the very skip the player's message just made ("Three days later," and "Three days later,")
+  // is saying it again, not three more days.
+  const before = db.query("SELECT m.id, m.role FROM messages m, messages me WHERE me.id = ? AND m.chat_id = me.chat_id AND (m.created_at < me.created_at OR (m.created_at = me.created_at AND m.rowid < me.rowid)) ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1").get(messageId) as any;
+  // Read against the clock as it stood before that skip: "The next morning," after the player's "The next morning,"
+  // reads as a whole day from a clock already moved to morning, and the same twelve hours from where the player was.
+  if (before?.role === "user") {
+    const theirs = liveEntries(entries).filter((e) => e.kind === "time" && e.message_id === before.id);
+    for (const e of theirs) {
+      const prior = clockOf(cal, entries.filter((x) => x.id !== e.id));
+      if (e.span === span || readSpan(cal, said, prior) === e.span) return;
+    }
+  }
+  const t = now();
+  recordNarrated(chatId, { kind: "time", span, title: said, day: null, minute: null });
+  tieNarration(chatId, messageId, t);
+}
+
+/**
+ * Time passing, by the narrator's word — and what it does to the party.
+ *
+ * Read by the calendar like every other span: "three days" moves the clock,
+ * "a while" moves nothing and its brackets stay where they are. Then the
+ * table's rules: a rest heals, and each night that passes eats a day of
+ * rations (src/tabletop.ts, afterTime). Whoever healed gets the same hit
+ * point chip a fight would give them, so the sheet and the story agree.
+ */
+function narrateTime(chatId: string, said: string, playerId?: string | null): string | null {
+  const cal = calendarOf(chatId);
+  const before = clockOf(cal, chronicleOf(chatId));
+  const span = readSpan(cal, said, before);
+  if (!span) return null;
+  recordNarrated(chatId, { kind: "time", span, title: said, day: null, minute: null });
+  const nights = later(cal, before, span).day - before.day;
+  const marks = [`[[passed: ${said}]]`];
+  for (const member of partyInFight(chatId, playerId)) {
+    if (!member.sheet) continue;
+    const sheet = sheetFor(member.sheet.owner);
+    if (!sheet) continue;
+    const after = afterTime(sheet, span, nights);
+    if (after.healed || after.rations) saveSheet(member.sheet.owner, member.sheet.kind, after.sheet);
+    if (after.healed) marks.push(`[[hp: ${member.name} +${after.healed}, ${after.sheet.hp}/${after.sheet.maxHp}]]`);
+    if (after.rations) marks.push(`[[supplies: ${member.name} — ${after.rations}]]`);
+  }
+  return marks.join(" ");
+}
+
+/** A group the narrator named: put forward to the host, never made outright. */
+function narrateFaction(chatId: string, name: string, brief: string): string | null {
+  const entries = chronicleOf(chatId);
+  const known = [...factionsOf(entries).map((f) => f.name), ...pending(entries).filter((e) => e.kind === "faction").map((e) => e.title)];
+  if (known.some((n) => groupKey(n) === groupKey(name))) return `[[faction: ${name}]]`;
+  const set = chargesNow();
+  recordNarrated(chatId, {
+    kind: "faction", subject: uid(), title: name, body: brief, proposed: true,
+    data: { arms: withContrast(armsFromName(`${name} ${brief}`.trim(), set.ids)), members: [] },
+  });
+  return `[[faction: ${name}]]`;
+}
+
+/**
+ * The party rose or fell in a faction's eyes: one step, whichever way the
+ * narrator wrote it. A faction the chat does not have yet cannot be stood
+ * with, and its brackets are left as written.
+ */
+function narrateStanding(chatId: string, who: string, way: string): string | null {
+  const step = wayOf(way);
+  const f = factionsOf(chronicleOf(chatId)).find((x) => groupKey(x.name) === groupKey(who));
+  if (!step || !f) return null;
+  recordNarrated(chatId, { kind: "standing", subject: f.key, amount: step * STANDING_STEP, title: f.name });
+  return `[[standing: ${f.name} ${step > 0 ? "+" : "−"}${STANDING_STEP}]]`;
+}
+
+/** How far one mark moves the party's standing with a faction, on its -100 to 100 scale. */
+const STANDING_STEP = 10;
+
+function restoreAfterFight(fight: Fight | null) {
+  for (const c of fight?.order ?? []) {
+    if (!c.player || !c.sheet) continue;
+    const sheet = sheetFor(c.sheet.owner);
+    if (sheet && sheet.hp !== sheet.maxHp) saveSheet(c.sheet.owner, c.sheet.kind, { ...sheet, hp: sheet.maxHp });
+  }
 }
 
 export function applyVerbs(chatId: string, text: string, playerId?: string | null): string {
@@ -3965,8 +8598,17 @@ export function applyVerbs(chatId: string, text: string, playerId?: string | nul
     // what tells the compiler the rest of this function is about fights.
     if (intent.kind === "npc" || intent.kind === "scene") return null;
 
+    // What the narrator says about the world goes into the chronicle.
+    if (intent.kind === "time") return narrateTime(chatId, intent.said, playerId);
+    if (intent.kind === "event") {
+      recordNarrated(chatId, { kind: "event", title: intent.title });
+      return `[[event: ${intent.title}]]`;
+    }
+    if (intent.kind === "faction") return narrateFaction(chatId, intent.name, intent.brief);
+    if (intent.kind === "standing") return narrateStanding(chatId, intent.who, intent.way);
+
     if (intent.kind === "fight") {
-      const fight = startFight(intent.foes, playerInFight(playerId));
+      const fight = startFight(intent.foes, partyInFight(chatId, playerId));
       if (!fight) return null;
       saveFight(chatId, fight);
       logRoll(chatId, "initiative", "Initiative", describeInitiative(fight),
@@ -3975,8 +8617,10 @@ export function applyVerbs(chatId: string, text: string, playerId?: string | nul
     }
 
     if (intent.kind === "endfight") {
-      if (!fightIn(chatId)) return null;
+      const ending = fightIn(chatId);
+      if (!ending) return null;
       saveFight(chatId, null);
+      restoreAfterFight(ending);
       return "[[fight over]]";
     }
 
@@ -4002,9 +8646,10 @@ export function applyVerbs(chatId: string, text: string, playerId?: string | nul
      * went down by five, because they are the same number rather than two
      * accounts of it that drift apart over an evening.
      */
-    if (who.player && playerId) {
-      const sheet = sheetFor(playerId);
-      if (sheet) saveSheet(playerId, "persona", { ...sheet, hp: who.hp });
+    const owner = who.sheet ?? (who.player && playerId ? { owner: playerId, kind: "persona" } : null);
+    if (who.player && owner) {
+      const sheet = sheetFor(owner.owner);
+      if (sheet) saveSheet(owner.owner, owner.kind, { ...sheet, hp: who.hp });
     }
 
     const change = intent.amount < 0 ? `+${-intent.amount}` : `-${intent.amount}`;
@@ -4046,6 +8691,7 @@ export function applyVerbs(chatId: string, text: string, playerId?: string | nul
   const after = fightIn(chatId);
   if (after && foesDown(after)) {
     saveFight(chatId, null);
+    restoreAfterFight(after);
     if (!out.includes("[[fight over]]")) return `${out.trimEnd()}\n\n[[fight over]]`;
   }
   return out;
@@ -4275,10 +8921,8 @@ api.post("/extensions/install", async (c) => {
 
   const LIMIT = 8 * 1024 * 1024;
   let zip: Uint8Array | null = null;
-  let tried = "";
 
   for (const address of archiveUrls(ref)) {
-    tried = address;
     try {
       const res = await fetch(address, { signal: AbortSignal.timeout(30_000) });
       if (!res.ok) continue;
@@ -4347,10 +8991,19 @@ api.post("/extensions/delete", async (c) => {
 
 api.get("/regex", (c) => c.json(liveScripts()));
 
+/** Which preset, if any, a request wants a script bound to; checked, so a typo cannot orphan one. */
+function presetFor(v: unknown): { ok: true; id: string | null } | { ok: false } {
+  if (v === null || v === undefined || v === "") return { ok: true, id: null };
+  const row = db.query("SELECT id FROM presets WHERE id = ? AND deleted_at IS NULL").get(String(v)) as any;
+  return row ? { ok: true, id: row.id } : { ok: false };
+}
+
 /** Import: one script, an array, or anything with `regex_scripts` inside it. */
 api.post("/regex/import", async (c) => {
   const body = await c.req.json().catch(() => null);
   const source = String((body as any)?.source ?? "").trim();
+  const owner = presetFor((body as any)?.presetId);
+  if (!owner.ok) return c.json({ error: "That preset no longer exists." }, 400);
   const raw = (body as any)?.scripts ?? body;
   const list: any[] = Array.isArray(raw)
     ? raw
@@ -4359,9 +9012,158 @@ api.post("/regex/import", async (c) => {
     : raw && typeof raw === "object" ? [raw] : [];
   if (!list.length) return c.json({ error: "No regex scripts in that file." }, 400);
 
-  const base = (db.query("SELECT COUNT(*) AS n FROM regex_scripts WHERE deleted_at IS NULL").get() as any).n;
-  list.forEach((r, i) => saveScript(r, source, base + i));
+  const base = nextScriptPosition();
+  list.forEach((r, i) => saveScript(r, source, base + i, owner.id));
   return c.json({ imported: list.length });
+});
+
+/**
+ * A new script, or an edited one. The pattern is compiled before anything is
+ * written: a script that cannot compile does nothing at all when it runs,
+ * silently, and the place to find that out is the editor, not a chat that
+ * looks wrong a week later.
+ */
+function writeScript(id: string | null, body: any): Response {
+  const owner = presetFor(body?.presetId);
+  if (!owner.ok) return Response.json({ error: "That preset no longer exists." }, { status: 400 });
+  const script = normaliseScript({ ...body, id: id ?? body?.id ?? crypto.randomUUID() }, String(body?.source ?? ""));
+  if (!script.name.trim()) return Response.json({ error: "A script needs a name." }, { status: 400 });
+  const bad = compileError(script.find);
+  if (bad) return Response.json({ error: `The find pattern does not compile: ${bad}` }, { status: 400 });
+  if (script.minDepth !== null && script.maxDepth !== null && script.minDepth > script.maxDepth) {
+    return Response.json({ error: "Minimum depth is deeper than maximum depth, so the script could never run." }, { status: 400 });
+  }
+  if (id) {
+    const row = db.query("SELECT id FROM regex_scripts WHERE id = ? AND deleted_at IS NULL").get(id);
+    if (!row) return Response.json({ error: "Script not found." }, { status: 404 });
+    db.query("UPDATE regex_scripts SET name = ?, script = ?, enabled = ?, source = ?, preset_id = ? WHERE id = ?")
+      .run(script.name, JSON.stringify(script), script.enabled ? 1 : 0, script.source, owner.id, id);
+  } else {
+    if (db.query("SELECT id FROM regex_scripts WHERE id = ?").get(script.id)) script.id = crypto.randomUUID();
+    db.query(
+      "INSERT INTO regex_scripts (id, name, script, enabled, source, position, created_at, preset_id) VALUES (?,?,?,?,?,?,?,?)",
+    ).run(script.id, script.name, JSON.stringify(script), script.enabled ? 1 : 0, script.source,
+          nextScriptPosition(), now(), owner.id);
+  }
+  return Response.json(liveScripts().find((r) => r.id === script.id) ?? null);
+}
+
+api.post("/regex", async (c) => writeScript(null, await c.req.json().catch(() => ({}))));
+api.put("/regex/:id", async (c) => writeScript(c.req.param("id"), await c.req.json().catch(() => ({}))));
+
+/** A copy placed straight after the original, switched off so it cannot run twice by surprise. */
+api.post("/regex/:id/duplicate", (c) => {
+  const src = liveScripts().find((r) => r.id === c.req.param("id"));
+  if (!src) return c.json({ error: "Script not found." }, 404);
+  const id = crypto.randomUUID();
+  const copy = { ...src, id, name: `${src.name} (copy)`, enabled: false };
+  db.transaction(() => {
+    db.query("UPDATE regex_scripts SET position = position + 1 WHERE deleted_at IS NULL AND position > ?").run(src.position);
+    db.query(
+      "INSERT INTO regex_scripts (id, name, script, enabled, source, position, created_at, preset_id) VALUES (?,?,?,?,?,?,?,?)",
+    ).run(id, copy.name, JSON.stringify(normaliseScript(copy, src.source)), 0, src.source, src.position + 1, now(), src.presetId);
+  })();
+  return c.json(liveScripts().find((r) => r.id === id));
+});
+
+/** The whole order at once. Scripts run in this order, so it is the order that matters. */
+api.post("/regex/reorder", async (c) => {
+  const { ids } = await c.req.json().catch(() => ({ ids: [] }));
+  const list: string[] = Array.isArray(ids) ? ids.filter((x) => typeof x === "string") : [];
+  if (!list.length) return c.json({ error: "Nothing to order." }, 400);
+  // Anything the client did not mention keeps its relative place, after the rest.
+  const rest = liveScripts().map((r) => r.id).filter((id) => !list.includes(id));
+  const stmt = db.query("UPDATE regex_scripts SET position = ? WHERE id = ?");
+  db.transaction(() => { [...list, ...rest].forEach((id, i) => stmt.run(i, id)); })();
+  return c.json({ ok: true });
+});
+
+/** Switch several on or off together. */
+api.post("/regex/enable", async (c) => {
+  const b = await c.req.json().catch(() => ({}));
+  const list: string[] = Array.isArray(b?.ids) ? b.ids.filter((x: unknown) => typeof x === "string") : [];
+  if (!list.length) return c.json({ error: "Nothing chosen." }, 400);
+  const stmt = db.query("UPDATE regex_scripts SET enabled = ? WHERE id = ?");
+  db.transaction(() => { for (const id of list) stmt.run(b.enabled ? 1 : 0, id); })();
+  return c.json({ changed: list.length });
+});
+
+/** Move several to a preset, or make them shared (`presetId: null`). */
+api.post("/regex/assign", async (c) => {
+  const b = await c.req.json().catch(() => ({}));
+  const list: string[] = Array.isArray(b?.ids) ? b.ids.filter((x: unknown) => typeof x === "string") : [];
+  if (!list.length) return c.json({ error: "Nothing chosen." }, 400);
+  const owner = presetFor(b?.presetId);
+  if (!owner.ok) return c.json({ error: "That preset no longer exists." }, 400);
+  const stmt = db.query("UPDATE regex_scripts SET preset_id = ? WHERE id = ?");
+  db.transaction(() => { for (const id of list) stmt.run(owner.id, id); })();
+  return c.json({ changed: list.length });
+});
+
+/**
+ * SillyTavern's own file shape: one script as an object, several as an array
+ * — the two shapes its regex importer reads.
+ */
+api.get("/regex/export", (c) => {
+  const want = String(c.req.query("ids") ?? "").split(",").filter(Boolean);
+  const all = liveScripts();
+  const picked = want.length ? want.map((id) => all.find((r) => r.id === id)).filter(Boolean) as LiveScript[] : all;
+  if (!picked.length) return c.json({ error: "Nothing to export." }, 404);
+  if (picked.length === 1) {
+    return download(`regex-${picked[0].name || "script"}.json`, scriptToSillyTavern(picked[0]));
+  }
+  return download("regex-scripts.json", picked.map(scriptToSillyTavern));
+});
+
+/**
+ * The test chamber. Runs a script — saved or still being edited — over sample
+ * text with the same functions assembly uses, and returns what came out. It
+ * reads nothing but the request and, for `pipeline`, the list of scripts, and
+ * it writes nothing at all: no chat, no message, no script.
+ */
+api.post("/regex/test", async (c) => {
+  const b = await c.req.json().catch(() => ({}));
+  const text = String(b?.text ?? "").slice(0, 200_000);
+  const where: "prompt" | "display" = b?.where === "prompt" ? "prompt" : "display";
+  const placement = b?.role === "user" ? PLACEMENT.userInput : PLACEMENT.aiOutput;
+  const depth = Number.isFinite(+b?.depth) ? Math.max(0, Math.floor(+b.depth)) : 0;
+  const names = { char: String(b?.names?.char ?? "") || undefined, user: String(b?.names?.user ?? "") || undefined };
+  const script = normaliseScript(b?.script ?? {}, "");
+  const error = compileError(script.find);
+
+  // Why a script would sit this one out, in the order a person would check.
+  const reasons: string[] = [];
+  if (!script.enabled) reasons.push("The script is switched off.");
+  if (where === "prompt" ? !script.prompt : !script.display) {
+    reasons.push(where === "prompt" ? "It does not run on what the model is sent." : "It does not run on what is shown.");
+  }
+  if (!script.placement.includes(placement)) {
+    reasons.push(placement === PLACEMENT.userInput ? "It does not target your messages." : "It does not target replies.");
+  }
+  if (script.minDepth !== null && depth < script.minDepth) reasons.push(`The message is newer than its minimum depth (${script.minDepth}).`);
+  if (script.maxDepth !== null && depth > script.maxDepth) reasons.push(`The message is older than its maximum depth (${script.maxDepth}).`);
+  if (!script.placement.some((p) => RUNS_HERE.has(p))) {
+    reasons.push("Its only targets are ones Hearth has nothing to run on.");
+  }
+
+  const output = error ? text : runScript(text, script, names);
+  // With every other live script in order around it — what a message would
+  // actually go through. The edited version stands in for the saved one.
+  let pipeline: string | null = null;
+  if (b?.pipeline) {
+    const others = liveScripts().filter((r) => r.active);
+    const at = others.findIndex((r) => r.id === script.id);
+    const list = at >= 0 ? others.map((r, i) => (i === at ? script : r)) : [...others, script];
+    pipeline = applyScripts(text, list, where, placement, depth, names);
+  }
+  return c.json({
+    error,
+    applies: !error && applies(script, where, placement, depth),
+    reasons,
+    matches: error ? [] : matchesOf(text, script, names),
+    output,
+    pipeline,
+  });
 });
 
 api.post("/regex/:id/toggle", (c) => {
@@ -4423,7 +9225,8 @@ api.get("/presets", (c) =>
 
 api.post("/presets", async (c) => {
   const b = await c.req.json();
-  if (!b.name?.trim()) return c.json({ error: "A preset needs a name." }, 400);
+  b.name = text(b.name);
+  if (!b.name.trim()) return c.json({ error: "A preset needs a name." }, 400);
   const id = uid();
   const first = (db.query("SELECT COUNT(*) AS n FROM presets WHERE deleted_at IS NULL").get() as any).n === 0;
   db.query("INSERT INTO presets (id, name, data, is_active, created_at) VALUES (?,?,?,?,?)")
@@ -4433,9 +9236,62 @@ api.post("/presets", async (c) => {
 
 api.put("/presets/:id", async (c) => {
   const b = await c.req.json();
-  db.query("UPDATE presets SET name = ?, data = ? WHERE id = ?")
-    .run(b.name, JSON.stringify(b.data ?? {}), c.req.param("id"));
+  const id = c.req.param("id");
+  const row = db.query("SELECT name, data FROM presets WHERE id = ?").get(id) as { name: string; data: string } | undefined;
+  if (!row) return c.json({ error: "Preset not found." }, 404);
+  let old: PresetData = {};
+  try { old = JSON.parse(row.data) ?? {}; } catch {}
+  const data: PresetData = { ...(b.data ?? {}) };
+  // The SillyTavern original rides along whether or not the page sent it back:
+  // an editor that only knows about blocks must not be able to drop it.
+  if (data.st === undefined && old.st !== undefined) data.st = old.st;
+  const name = String(b.name ?? "").trim() || row.name;
+  db.query("UPDATE presets SET name = ?, data = ? WHERE id = ?").run(name, JSON.stringify(data), id);
   return c.json({ ok: true });
+});
+
+api.post("/presets/:id/rename", async (c) => {
+  const { name } = await c.req.json().catch(() => ({}));
+  const clean = String(name ?? "").trim();
+  if (!clean) return c.json({ error: "A preset needs a name." }, 400);
+  const r = db.query("UPDATE presets SET name = ? WHERE id = ? AND deleted_at IS NULL").run(clean, c.req.param("id"));
+  if (!r.changes) return c.json({ error: "Preset not found." }, 404);
+  return c.json({ ok: true });
+});
+
+/**
+ * A copy to experiment on. Its scripts come too, bound to the copy, so the
+ * copy behaves like the original the moment it is switched on; it starts
+ * inactive, so nothing changes until it is.
+ */
+api.post("/presets/:id/duplicate", (c) => {
+  const src = db.query("SELECT * FROM presets WHERE id = ? AND deleted_at IS NULL").get(c.req.param("id")) as any;
+  if (!src) return c.json({ error: "Preset not found." }, 404);
+  const id = uid();
+  const name = `${src.name} (copy)`;
+  db.transaction(() => {
+    db.query("INSERT INTO presets (id, name, data, is_active, created_at) VALUES (?,?,?,?,?)")
+      .run(id, name, src.data, 0, now());
+    const own = liveScripts().filter((r) => r.presetId === src.id);
+    let at = nextScriptPosition();
+    for (const r of own) {
+      const copy = { ...r, id: crypto.randomUUID() };
+      db.query(
+        "INSERT INTO regex_scripts (id, name, script, enabled, source, position, created_at, preset_id) VALUES (?,?,?,?,?,?,?,?)",
+      ).run(copy.id, copy.name, JSON.stringify(normaliseScript(copy, r.source)), r.enabled ? 1 : 0, name, at++, now(), id);
+    }
+  })();
+  return c.json({ id, name });
+});
+
+/** What a preset holds that Hearth keeps for SillyTavern but does not use. */
+api.get("/presets/:id/kept", (c) => {
+  const row = db.query("SELECT data FROM presets WHERE id = ?").get(c.req.param("id")) as { data: string } | undefined;
+  if (!row) return c.json({ error: "Preset not found." }, 404);
+  let data: PresetData = {};
+  try { data = JSON.parse(row.data) ?? {}; } catch {}
+  const st = data.st ?? {};
+  return c.json(keptOnly(data).map((k) => ({ key: k, value: st[k] })));
 });
 
 /**
@@ -4491,11 +9347,12 @@ api.post("/import/presets", async (c) => {
   for (const f of files) {
     try {
       const json = JSON.parse(await f.text());
-      const { name, data } = fromSillyTavern(json);
-      const label = name === "Imported preset" ? f.name.replace(/\.json$/i, "") : name;
+      const { name, data } = isHearthPreset(json) ? fromHearth(json) : fromSillyTavern(json);
+      const label = name === "Imported preset" ? f.name.replace(/(\.preset)?\.json$/i, "") : name;
+      const pid = uid();
       db.query("INSERT INTO presets (id, name, data, is_active, created_at) VALUES (?,?,?,?,?)")
-        .run(uid(), label, JSON.stringify(data), 0, now());
-      importScriptsFrom(json, label);
+        .run(pid, label, JSON.stringify(data), 0, now());
+      importScriptsFrom(json, label, pid);
       imported.push(label);
     } catch {}
   }
@@ -4517,6 +9374,76 @@ api.get("/fs/places", (c) => c.json(places()));
  * browser sends each with its relative path, and zips are expanded in place.
  * Streams progress, since a large library takes a while.
  */
+/**
+ * Restores one of Hearth's own backups — the zip /backup/export makes, with
+ * hearth.db and the uploads folder at its root — from wherever it has been
+ * unpacked to.
+ *
+ * This is what makes a backup worth having. The import beside it only ever
+ * understood SillyTavern's layout, so Hearth could write a backup it could
+ * not read: exporting, reinstalling and importing — the obvious way to move a
+ * library, and the only way onto a phone whose old copy was signed with a key
+ * that is gone — brought back nothing at all.
+ *
+ * Merged rather than swapped in: the backup's rows win where both copies have
+ * the same one, and anything only this copy has is left where it is.
+ */
+async function restoreHearth(root: string, send: (o: unknown) => void) {
+  send({ stage: "Restoring your Hearth backup", done: 0, total: 1 });
+
+  // A fresh install seeds its own narrator. If it has never been written to
+  // and the backup brings its own, the library would hold two.
+  const untouched = (db.query(
+    `SELECT c.id FROM characters c WHERE c.name = ? AND NOT EXISTS (
+       SELECT 1 FROM messages m JOIN chats ch ON ch.id = m.chat_id
+       WHERE ch.character_id = c.id AND m.role = 'user')`,
+  ).all(STARTER.name) as { id: string }[]).map((r) => r.id);
+
+  const { counts, notes } = mergeDatabase(new Uint8Array(readFileSync(join(root, "hearth.db"))));
+
+  if (untouched.length) {
+    const marks = untouched.map(() => "?").join(", ");
+    const theirs = (db.query(
+      `SELECT COUNT(*) AS n FROM characters WHERE name = ? AND id NOT IN (${marks})`,
+    ).get(STARTER.name, ...untouched) as { n: number }).n;
+    if (theirs > 0) for (const id of untouched) db.query("DELETE FROM characters WHERE id = ?").run(id);
+  }
+
+  send({ stage: "Restoring your pictures", done: 0, total: 1 });
+  let pictures = 0;
+  const copyTree = (from: string, to: string) => {
+    let names: string[] = [];
+    try { names = readdirSync(from); } catch { return; }
+    for (const n of names) {
+      const src = join(from, n);
+      const dest = join(to, n);
+      try {
+        if (statSync(src).isDirectory()) { copyTree(src, dest); continue; }
+        mkdirSync(to, { recursive: true });
+        copyFileSync(src, dest);
+        pictures++;
+      } catch {}
+    }
+  };
+  copyTree(join(root, "uploads"), UPLOADS);
+
+  const n = (t: string) => counts[t] ?? 0;
+  send({
+    finished: true,
+    // Settings came in too — theme, look, keys — and the page only reads
+    // those as it loads.
+    reload: true,
+    count: {
+      characters: n("characters"), chats: n("chats"), messages: n("messages"),
+      personas: n("personas"), lorebooks: n("lorebooks"), presets: n("presets"), pictures,
+    },
+    notes: notes.slice(0, 12),
+  });
+}
+
+/** Where a Hearth backup's database sits once its archive is unpacked. */
+const hearthBackupIn = (dir: string) => existsSync(join(dir, "hearth.db"));
+
 api.post("/import/backup", async (c) => {
   /**
    * Restoring reads the whole body into memory and then inflates every entry
@@ -4594,7 +9521,13 @@ api.post("/import/backup", async (c) => {
             return dest;
           });
           send({ stage: `Unpacked ${taken} of ${seen} files`, done: 0, total: 1 });
+          if (hearthBackupIn(stage)) { await restoreHearth(stage, send); return; }
           if (!entries.length) throw new Error("Nothing importable was found in that archive.");
+        } else if (localPath && hearthBackupIn(localPath)) {
+          // The phone unpacks an archive itself (ZipImport.java) and sends the
+          // folder; a Hearth backup arrives here that way.
+          await restoreHearth(localPath, send);
+          return;
         } else if (localPath) {
           send({ stage: `Reading ${localPath}`, done: 0, total: 1 });
           const got = collect(localPath);
@@ -4604,8 +9537,24 @@ api.post("/import/backup", async (c) => {
 
         for (const { file, path } of incoming) {
           const raw = new Uint8Array(await file.arrayBuffer());
-          if (/\.zip$/i.test(path)) entries.push(...readZip(raw));
-          else entries.push({ path, read: () => raw });
+          if (/\.zip$/i.test(path)) {
+            const inside = readZip(raw);
+            if (inside.some((e) => e.path === "hearth.db")) {
+              // A Hearth backup uploaded from a browser: lay it out on disk
+              // the way the other two routes find it, and restore from there.
+              stage = join(DATA, "import-staging", uid());
+              for (const e of inside) {
+                const safe = e.path.split("/").filter((p) => p && p !== "." && p !== "..").join("/");
+                if (!safe) continue;
+                const dest = join(stage, safe);
+                mkdirSync(dirname(dest), { recursive: true });
+                writeFileSync(dest, e.read());
+              }
+              await restoreHearth(stage, send);
+              return;
+            }
+            entries.push(...inside);
+          } else entries.push({ path, read: () => raw });
         }
         const plan = planBackup(entries);
 
@@ -4687,9 +9636,10 @@ api.post("/import/backup", async (c) => {
         for (const pr of plan.presets) {
           const { name, data } = fromSillyTavern(pr.json);
           const label = name === "Imported preset" ? pr.name : name;
+          const pid = uid();
           db.query("INSERT INTO presets (id, name, data, is_active, created_at) VALUES (?,?,?,?,?)")
-            .run(uid(), label, JSON.stringify(data), 0, now());
-          importScriptsFrom(pr.json, label);
+            .run(pid, label, JSON.stringify(data), 0, now());
+          importScriptsFrom(pr.json, label, pid);
           count.presets++;
           step(`Presets — ${pr.name}`);
         }
@@ -4702,7 +9652,11 @@ api.post("/import/backup", async (c) => {
         }
 
         for (const chat of plan.chats) {
-          const charId = charIds.get(chat.character);
+          // Brought in with it, or already in the library: a chat picked on its own, for a character you have,
+          // was skipped for not arriving with its character.
+          const charId = charIds.get(chat.character) ?? (chat.character
+            ? (db.query(`SELECT id FROM characters WHERE name = ? AND deleted_at IS NULL AND ${worldWhere("characters")} ORDER BY created_at DESC LIMIT 1`).get(chat.character) as any)?.id
+            : undefined);
           if (!charId) { step("Chats — skipped, no matching character"); continue; }
           const chatId = uid();
           const t = now();
@@ -4841,7 +9795,10 @@ api.put("/personas/:id/world", async (c) => {
 
 api.post("/personas", async (c) => {
   const b = await c.req.json();
-  if (!b.name?.trim()) return c.json({ error: "A persona needs a name." }, 400);
+  b.name = text(b.name);
+  if (!b.name.trim()) return c.json({ error: "A persona needs a name." }, 400);
+  b.description = text(b.description);
+  b.avatar = text(b.avatar) || null;
   const id = uid();
   const here = currentWorld();
   // The first persona in this room is the one you are, since there is nothing
@@ -4860,8 +9817,11 @@ api.post("/personas", async (c) => {
 
 api.put("/personas/:id", async (c) => {
   const b = await c.req.json();
+  const cur = db.query("SELECT name, description FROM personas WHERE id = ?").get(c.req.param("id")) as any;
+  if (!cur) return c.json({ error: "Persona not found." }, 404);
   db.query("UPDATE personas SET name = ?, description = ? WHERE id = ?")
-    .run(b.name, b.description ?? "", c.req.param("id"));
+    .run(text(b.name).trim() || cur.name, text(b.description, cur.description ?? ""), c.req.param("id"));
+  if (typeof b.voice === "string") db.query("UPDATE personas SET voice = ? WHERE id = ?").run(b.voice.slice(0, 80), c.req.param("id"));
   return c.json({ ok: true });
 });
 
@@ -4926,8 +9886,14 @@ function shareOf(id: string) {
 }
 
 function playersAt(shareId: string) {
-  return (db.query("SELECT * FROM players WHERE share_id = ? ORDER BY created_at").all(shareId) as any[])
-    .map((p) => ({ ...publicPlayer(p), sheet: sheetFor(p.id) }));
+  const host = hostSeat(shareId);
+  return [
+    // Everyone at the table sees the host in the strip, so "Waiting on Bingus"
+    // names somebody they can see.
+    { ...publicPlayer(host as any), sheet: sheetFor(host.persona_id) },
+    ...(db.query("SELECT * FROM players WHERE share_id = ? ORDER BY created_at, rowid").all(shareId) as any[])
+      .map((p) => ({ ...publicPlayer(p), sheet: sheetFor(p.id) })),
+  ];
 }
 
 /* ---- taking turns ----------------------------------------------------------
@@ -4943,11 +9909,60 @@ function playersAt(shareId: string) {
  * answer the person whose turn it is.
  */
 
-/** Everyone who can hold a turn, in the order they sat down. */
+/**
+ * How long a seat counts as filled after its page was last heard from. An
+ * open page is heard from every 15 seconds — the live feed's heartbeat marks
+ * it — so this is four missed beats: a phone that dropped off the Wi-Fi, a
+ * tab that was closed, or the same person coming back through a new tunnel
+ * address, which reaches the table as a new seat and leaves the old one empty.
+ */
+const SEAT_GONE_AFTER = 60_000;
+
+/**
+ * Everyone who can hold a turn, in the order they sat down — leaving out
+ * seats nobody has been at for a while. Without that, a seat whose page had
+ * gone kept its place in the rotation, and the turn came round to it and
+ * stayed there: everyone else's composer said "Waiting on A player…" for good.
+ */
 function seatOrder(shareId: string): any[] {
-  return db.query(
-    "SELECT * FROM players WHERE share_id = ? AND host = 0 ORDER BY created_at",
-  ).all(shareId) as any[];
+  const guests = db.query(
+    "SELECT * FROM players WHERE share_id = ? AND host = 0 AND seen_at >= ? ORDER BY created_at, rowid",
+  ).all(shareId, now() - SEAT_GONE_AFTER) as any[];
+  return [hostSeat(shareId), ...guests];
+}
+
+/**
+ * The host's seat in the rotation.
+ *
+ * Left out at first, on the theory that the host runs the game and must
+ * always be able to speak. But the narrator is the model, not the host: at a
+ * real table the host is a player like everyone else — Bingus, here — and
+ * with them outside the rotation a table of one guest had a rotation of one,
+ * which never moved and never made anybody wait. The host still has the
+ * override: Together can hand the turn to anyone, the host included.
+ *
+ * Not a row: the host has no token and nothing to store. It sits first, and
+ * is always there — it is the machine the table runs on.
+ */
+const HOST_SEAT = "host";
+function hostSeat(shareId: string) {
+  const share = shareOf(shareId);
+  const chat = share ? db.query("SELECT persona_id FROM chats WHERE id = ?").get(share.chat_id) as any : null;
+  const me = whoAmI(chat?.persona_id);
+  return { id: HOST_SEAT, name: me.name, host: 1, persona_id: me.id, seen_at: now(), created_at: 0 };
+}
+
+/**
+ * The host's turn, used: called when the host's own words go into the chat.
+ * Guests' turns move on in POST /table/say; this is the same for the host.
+ */
+function hostSpoke(chatId: string) {
+  const share = db.query("SELECT * FROM shares WHERE chat_id = ? AND open = 1 LIMIT 1").get(chatId) as any;
+  if (!share) return;
+  const turn = turnAt(share);
+  if (!turn.on || turn.player !== HOST_SEAT) return;
+  setTurn(share.id, advanceTurn(share, HOST_SEAT));
+  publishTurn(share.id);
 }
 
 /**
@@ -5052,6 +10067,41 @@ api.put("/shares/:id/turns", async (c) => {
   return c.json({ ok: true, turn: turnAt(shareOf(row.id)) });
 });
 
+/** The first chat a branch was cut from, however many branches deep. */
+function rootOf(chatId: string): string {
+  let id = chatId;
+  for (let i = 0; i < 200; i++) {
+    const row = db.query("SELECT parent_chat_id FROM chats WHERE id = ?").get(id) as any;
+    if (!row?.parent_chat_id) return id;
+    id = row.parent_chat_id;
+  }
+  return id;
+}
+
+/**
+ * Moving the table to another branch of the same story.
+ *
+ * A table is opened on one chat, and branching makes another. The host moving
+ * to the branch used to leave the guests behind on the old one: they kept
+ * talking into a chat nobody was reading, the host's copy stopped answering
+ * them because it was looking at something else, and the evening came apart.
+ * The table follows the host instead — only within one story, so a link to
+ * one game can never be turned into a seat at a different one.
+ */
+api.put("/shares/:id/chat", async (c) => {
+  const row = shareOf(c.req.param("id"));
+  if (!row || !row.open) return c.json({ error: "No such table." }, 404);
+  const { chat_id } = await c.req.json().catch(() => ({}));
+  const to = db.query("SELECT id FROM chats WHERE id = ? AND deleted_at IS NULL").get(String(chat_id ?? "")) as any;
+  if (!to) return c.json({ error: "That chat is not here." }, 404);
+  if (rootOf(to.id) !== rootOf(row.chat_id)) {
+    return c.json({ error: "A table can follow you between branches of its own story, not to another one." }, 400);
+  }
+  db.query("UPDATE shares SET chat_id = ? WHERE id = ?").run(to.id, row.id);
+  publish(row.id, "moved", { chat_id: to.id });
+  return c.json({ ok: true, chat_id: to.id });
+});
+
 api.delete("/shares/:id", (c) => {
   const row = shareOf(c.req.param("id"));
   if (!row) return c.json({ error: "No such table." }, 404);
@@ -5087,13 +10137,18 @@ api.get("/shares/:id/live", (c) => {
   const share = shareOf(c.req.param("id"));
   if (!share) return c.json({ error: "No such table." }, 404);
 
+  // Let go of on any of the three ways a reader goes: the request aborted, the stream cancelled, or a write that
+  // fails. Only the first was heard, and not every runtime raises it for a reader whose phone simply went quiet:
+  // each such seat kept its listener and its fifteen-second beat for as long as the app ran.
+  let stop = () => {};
   const stream = new ReadableStream({
+    cancel() { stop(); },
     start(controller) {
       const enc = new TextEncoder();
       let alive = true;
       const push = (s: string) => {
         if (!alive) return;
-        try { controller.enqueue(enc.encode(s)); } catch { alive = false; }
+        try { controller.enqueue(enc.encode(s)); } catch { stop(); }
       };
       const emit = (event: string, data: unknown) =>
         push(`data: ${JSON.stringify({ event, ...(data as object) })}\n\n`);
@@ -5106,7 +10161,8 @@ api.get("/shares/:id/live", (c) => {
         emit(event, data);
       });
       const beat = setInterval(() => push(": keep-alive\n\n"), 15_000);
-      const stop = () => {
+      stop = () => {
+        if (!alive) return;
         alive = false;
         clearInterval(beat);
         off();
@@ -5203,6 +10259,8 @@ api.get("/hosting", (c) => c.json(hostingState(publicPort())));
 
 api.put("/hosting", async (c) => {
   const { on } = await c.req.json().catch(() => ({}));
+  // A code waiting for a door that has just shut is a code for nothing.
+  if (!on) pairing = null;
   return c.json(setHosting(!!on, publicPort()));
 });
 
@@ -5229,19 +10287,36 @@ function tableState(share: any, player: any) {
   const host = chat
     ? (db.query("SELECT name, avatar FROM characters WHERE id = ?").get(chat.character_id) as any)
     : null;
+  /*
+   * And who the host is. The host's own turns are saved unsigned — at home
+   * an unsigned turn is "mine" — and a guest's page, given nothing else, drew
+   * every one of them as "You", as though the guest had said them.
+   */
+  const me = whoAmI(chat?.persona_id);
   return {
     table: { id: share.id, name: share.name },
     chat: {
       id: chat?.id ?? "", title: chat?.title ?? "", mode: getSettings().mode,
       character_name: host?.name ?? "", character_avatar: host?.avatar ?? "",
     },
+    host: { name: me.name, avatar: me.avatar ?? "" },
     you: publicPlayer(player),
     players: playersAt(share.id),
     turn: turnAt(share),
     messages: msgs,
     fight: fightIn(share.chat_id),
+    // Story World, in a line: the full view is fetched only when opened.
+    world: worldSummary(share.chat_id),
   };
 }
+
+/** Story World for a seat at the table, seen from that seat's character. */
+api.get("/table/world", (c) => {
+  const g = guestOf(c);
+  if (!g) return c.json({ error: "Not a seat at this table." }, 403);
+  const persona = g.player.persona_id ? (db.query("SELECT name FROM personas WHERE id = ?").get(g.player.persona_id) as any) : null;
+  return c.json(tableWorld(g.share.chat_id, persona?.name || g.player.name));
+});
 
 api.get("/table/state", (c) => {
   const g = guestOf(c);
@@ -5496,13 +10571,18 @@ api.get("/table/live", (c) => {
   if (!g) return c.json({ error: "Not a seat at this table." }, 403);
   const share = g.share;
 
+  // Let go of on any of the three ways a reader goes: the request aborted, the stream cancelled, or a write that
+  // fails. Only the first was heard, and not every runtime raises it for a reader whose phone simply went quiet:
+  // each such seat kept its listener and its fifteen-second beat for as long as the app ran.
+  let stop = () => {};
   const stream = new ReadableStream({
+    cancel() { stop(); },
     start(controller) {
       const enc = new TextEncoder();
       let alive = true;
       const push = (s: string) => {
         if (!alive) return;
-        try { controller.enqueue(enc.encode(s)); } catch { alive = false; }
+        try { controller.enqueue(enc.encode(s)); } catch { stop(); }
       };
       const emit = (event: string, data: unknown) =>
         push(`data: ${JSON.stringify({ event, ...(data as object) })}\n\n`);
@@ -5524,9 +10604,14 @@ api.get("/table/live", (c) => {
        *
        * As an event, the page can time it. See the watchdog in app.js.
        */
-      const beat = setInterval(() => emit("ping", { at: Date.now() }), 15_000);
+      // The same beat says this seat is still filled. See seatOrder.
+      const beat = setInterval(() => {
+        emit("ping", { at: Date.now() });
+        try { db.query("UPDATE players SET seen_at = ? WHERE id = ?").run(now(), g.player.id); } catch {}
+      }, 15_000);
 
-      const stop = () => {
+      stop = () => {
+        if (!alive) return;
         alive = false;
         clearInterval(beat);
         off();
@@ -5593,7 +10678,7 @@ app.get("/join/:token", (c) => {
       "INSERT INTO players (id, share_id, token, name, persona_id, host, seen_at, created_at) VALUES (?,?,?,?,?,0,?,?)",
     ).run(uid(), share.id, token2, tidyPlayerName("", taken), null, now(), now());
     publish(share.id, "players", {
-      players: (db.query("SELECT * FROM players WHERE share_id = ? ORDER BY created_at").all(share.id) as any[])
+      players: (db.query("SELECT * FROM players WHERE share_id = ? ORDER BY created_at, rowid").all(share.id) as any[])
         .map(publicPlayer),
     });
   }
@@ -5615,6 +10700,58 @@ app.get("/join/:token", (c) => {
  * sit in history, in logs, and in whatever the browser syncs. HttpOnly, so a
  * bad extension cannot read it back out.
  */
+/* ---- pairing a device of your own -------------------------------------------
+ *
+ * The other way into your own Hearth from another device, for when that
+ * device is a computer and the key is thirty-odd characters to type by hand.
+ *
+ * The phone shows a six-digit code; the computer, arriving at the phone's
+ * address with no key, is asked for it; the right code is exchanged for the
+ * same cookie /host/:key hands out, and the computer is yours from then on.
+ * One code at a time, gone after five minutes, after its first use, or after
+ * five wrong guesses — a million codes and five tries is not something to
+ * guess your way through, and a code that has been shown once is not a
+ * password to keep lying about.
+ */
+const PAIR_LIFE = 5 * 60 * 1000;
+const PAIR_TRIES = 5;
+let pairing: { code: string; until: number; tries: number } | null = null;
+
+/** Host only, like everything under /api that guests are not allowed. */
+api.post("/pair/start", (c) => {
+  const buf = new Uint32Array(1);
+  crypto.getRandomValues(buf);
+  const code = String(buf[0] % 1_000_000).padStart(6, "0");
+  pairing = { code, until: now() + PAIR_LIFE, tries: 0 };
+  return c.json({ code, until: pairing.until });
+});
+
+api.delete("/pair", (c) => {
+  pairing = null;
+  return c.json({ ok: true });
+});
+
+/** Outside /api, because the caller has nothing yet that would get it past the gate. */
+app.post("/pair", async (c) => {
+  const { code } = await c.req.json().catch(() => ({}));
+  const live = pairing && pairing.until > now() ? pairing : null;
+  if (!live) {
+    pairing = null;
+    return c.json({ error: "There is no code waiting. Make a new one on your phone." }, 403);
+  }
+  if (!sameToken(live.code, String(code ?? "").replace(/\D/g, ""))) {
+    live.tries++;
+    if (live.tries >= PAIR_TRIES) pairing = null;
+    return c.json({ error: live.tries >= PAIR_TRIES
+      ? "Too many wrong codes. Make a new one on your phone."
+      : "That is not the code." }, 403);
+  }
+  pairing = null;
+  c.header("set-cookie",
+    `${HOST_COOKIE}=${encodeURIComponent(hostKey())}; Path=/; Max-Age=${60 * 60 * 24 * 365}; HttpOnly; SameSite=Lax`);
+  return c.json({ ok: true });
+});
+
 app.get("/host/:key", (c) => {
   const given = String(c.req.param("key") ?? "");
   if (!sameToken(hostKey(), given)) {
@@ -5626,6 +10763,21 @@ app.get("/host/:key", (c) => {
 });
 
 app.route("/api", api);
+
+/**
+ * Anything a route did not expect, answered the way every route answers: JSON with an error the page can
+ * show, rather than a bare "Internal Server Error" it cannot read. A body that is not JSON is the asker's
+ * mistake and says so; anything else is ours, and is written down.
+ */
+const onError = (err: Error, c: any) => {
+  if (err instanceof SyntaxError && /JSON/i.test(err.message)) return c.json({ error: "That request could not be read." }, 400);
+  // A file upload sent as something else: nothing to read, and nothing wrong on this side.
+  if (/form ?data|multipart|boundary|MIME type/i.test(String(err?.message ?? ""))) return c.json({ error: "That was not a file upload." }, 400);
+  console.error(`[error] ${c.req.method} ${c.req.path}:`, err?.stack || err);
+  return c.json({ error: `Something went wrong: ${err?.message || "an unexpected error"}.` }, 500);
+};
+api.onError(onError);
+app.onError(onError);
 
 /**
  * Everything below this line used to live here too: mounting `/uploads/*`

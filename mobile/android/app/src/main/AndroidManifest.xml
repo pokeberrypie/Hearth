@@ -5,6 +5,9 @@
     <!-- Loopback only — the server never listens on anything but 127.0.0.1,
          so this is for the WebView to reach it, not for reaching the network. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- A call: what you say, heard. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
     <!-- To read a SillyTavern folder wherever it happens to live on the device.
          Scoped storage gives an app its own sandbox and the media collections,
@@ -14,6 +17,13 @@
          through it, and only the folder you point it at. -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
         tools:ignore="ScopedStorage" />
+
+    <!-- Desk mode: staying awake while your computer uses the library on this
+         phone over the Wi-Fi. See ServingService. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:name=".HearthApplication"
@@ -42,5 +52,17 @@
             android:exported="false"
             android:process=":engine"
             android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <!-- In the same process as the Node runtime, which is the thing it is
+             there to keep running. -->
+        <service
+            android:name=".ServingService"
+            android:exported="false"
+            android:process=":engine"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Serves the user's own library to their own computer on the local network while they use it" />
+        </service>
     </application>
 </manifest>
