@@ -3,7 +3,7 @@
 # Runs when asked, never on every push: start it from the Actions tab, or push a commit whose message contains
 # [installer]. It runs scripts/build-installer.ts exactly as on a Windows desktop — the desktop build (icon, version
 # and no console window, which only a Windows build can stamp), the pinned and hash-checked tunnel, and Inno Setup —
-# and keeps HearthSetup.exe as the run's artifact.
+# and keeps HearthSetup.exe, and Hearth.exe on its own, as the run's artifacts.
 name: Build Hearth Windows installer
 on:
   workflow_dispatch:
@@ -35,4 +35,11 @@ jobs:
         with:
           name: HearthSetup
           path: dist/HearthSetup.exe
+          if-no-files-found: error
+      # And the program on its own, for running without installing: built on Windows, so it carries the icon,
+      # version and no-console stamp a Linux cross-compile cannot.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Hearth-exe
+          path: dist/desktop/Hearth.exe
           if-no-files-found: error
