@@ -1,0 +1,81 @@
+# Publish a Hearth release: one button, for the repository's owner only.
+#
+# Actions tab → "Publish a Hearth release" → Run workflow → the version (e.g. 0.2.7). It builds HearthSetup.exe and
+# Hearth.exe on Windows (Inno Setup is Windows-only), takes releases/Hearth-<version>.apk and the notes in
+# releases/NOTES-<version>.md from the repository, and publishes the release v<version> with all three attached.
+#
+# Who can: only the owner. A manual run can be started by anyone with write access, so every job here also checks
+# that whoever started it is the repository's owner; for anyone else each job is skipped and nothing is published.
+# Forks run their own copy, which cannot reach this repository's releases.
+name: Publish a Hearth release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to publish, e.g. 0.2.7 (needs releases/Hearth-<version>.apk and releases/NOTES-<version>.md)"
+        required: true
+permissions:
+  contents: read
+jobs:
+  check:
+    if: github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: The version, and what it needs
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Not a version number: $VERSION"; exit 1; }
+          test -s "releases/Hearth-$VERSION.apk" || { echo "Missing releases/Hearth-$VERSION.apk"; exit 1; }
+          test -s "releases/NOTES-$VERSION.md" || { echo "Missing releases/NOTES-$VERSION.md"; exit 1; }
+
+  windows:
+    needs: check
+    if: github.actor == github.repository_owner
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Inno Setup 6
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --version=6.4.3 -y --no-progress }
+          if (-not (Test-Path $iscc)) { Write-Error "Inno Setup 6 is not installed"; exit 1 }
+      - name: Build the installer and the program
+        run: bun run scripts/build-installer.ts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            dist/HearthSetup.exe
+            dist/desktop/Hearth.exe
+          if-no-files-found: error
+
+  publish:
+    needs: windows
+    if: github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
+          path: windows
+      - name: Publish v${{ inputs.version }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          cp "releases/Hearth-$VERSION.apk" "hearth-v$VERSION.apk"
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Hearth $VERSION" \
+            --notes-file "releases/NOTES-$VERSION.md" \
+            "hearth-v$VERSION.apk" windows/HearthSetup.exe windows/desktop/Hearth.exe
