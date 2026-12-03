@@ -45,7 +45,8 @@ const LINES = [
 
 function seed(count = 3) {
   wipe();
-  setSettings({ mode: "story", provider: "openrouter", key_openrouter: "sk-test", model: "story/model", steward_every: "3" });
+  // The Steward on its own: what the people there make of it, and the rumours it starts, are src/scenetakes.test.ts's.
+  setSettings({ mode: "story", provider: "openrouter", key_openrouter: "sk-test", model: "story/model", steward_every: "3", scene_takes: "0", gossip_level: "off" });
   const t = Date.now() - 1_000_000;
   db.query("INSERT INTO characters (id, name, created_at) VALUES ('loras', 'Loras Tyrell', ?)").run(t);
   db.query("INSERT INTO characters (id, name, created_at) VALUES ('jaime', 'Jaime Lannister', ?)").run(t);

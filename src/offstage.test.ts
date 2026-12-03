@@ -854,11 +854,11 @@ describe("the world moves on its own", () => {
     expect(asked()).toEqual([]); // nobody offstage has moved yet: wait for a day, or the button
     await send("/api/chats/ch/offstage/run", "POST");
     const after = Date.now();
-    for (let i = 0; i < 19; i++) msg.run(`b${i}`, after + 10 + i);
+    for (let i = 0; i < 11; i++) msg.run(`b${i}`, after + 10 + i);
     sent = [];
     await offstageTurn("ch");
     expect(asked()).toEqual([]);
-    msg.run("b19", after + 40);
+    msg.run("b11", after + 40);
     await offstageTurn("ch");
     expect(asked().some((m) => m.includes("deciding for: Tyrion"))).toBe(true);
   });
@@ -1989,8 +1989,8 @@ describe("a story that never leaves its first day", () => {
     seed();
     await goal("Cersei Lannister", "be rid of the Hightower girl");
     await offstageTurn("ch"); // begins watching: the day is noted, nothing moves yet
-    expect((await ledger()).waiting).toEqual({ watching: true, messages: 20 });
-    talk(19);
+    expect((await ledger()).waiting).toEqual({ watching: true, messages: 12 });
+    talk(11);
     await offstageTurn("ch");
     expect(deciding()).toBe(0);
     expect((await ledger()).waiting.messages).toBe(1);

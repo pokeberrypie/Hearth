@@ -62,7 +62,7 @@ import { STARTER, libraryIsEmpty, narratorMissing } from "./starter";
 import { WRITE_APOC_SYSTEM, catchUpTo, steeringOf, advance, apocFieldPrompt, apocWritePrompt, cleanField, briefFor, jumpTo, normaliseChapters, readBookmark, readImport, readOutline, scenesOf, startBookmark, toOutline, type Apocryphon, type Bookmark } from "./apocrypha";
 import { BUILTINS, UNDATED, builtin, format as formatDate, fromParts, later, minutesPerDay, normaliseCalendar, partOf, readSpan, type Calendar } from "./calendar";
 import { armsFromName, chargeFor, drawArms, normaliseBlazon, uploadProblem, UPLOAD_GUIDE, withContrast, type Blazon } from "./heraldry";
-import { BOND_START, STATUS_FIELDS, bondsOf, clockOf, factionsOf, threadsOf, live as liveEntries, forBranch, forCarryOn, messageRefs, normaliseEntry as normaliseChronicleEntry, pending, statusOf, view as chronicleView, type Entry as ChronicleEntry } from "./chronicle";
+import { BOND_START, BOND_STEP, STATUS_FIELDS, clip, bondsOf, clockOf, factionsOf, threadsOf, live as liveEntries, forBranch, forCarryOn, messageRefs, normaliseEntry as normaliseChronicleEntry, pending, statusOf, view as chronicleView, type Entry as ChronicleEntry } from "./chronicle";
 import { ACTORS_PER_RUN, OFFSTAGE_SYSTEM, identityOf, levelOf, names as namesIn, offstagePrompt, pressureOf, protectionOf, readDecision,
          resolve as resolveAttempt, saysNothing, daysIn, rule as ruleOn, traceOf, discretionOf, type Discretion, type Agenda, type View } from "./offstage";
 import { DEFAULT_LIMITS, checkAnswer, fieldOf, findEvidence, groupKey, needsFoldedSystem, storyOnly, stewardRequest, wayOf, withoutSheets, withoutThinking, type Claim, type Passage, type Person } from "./steward";
@@ -4441,7 +4441,7 @@ function worldBrief(chat: any, s: Record<string, string>, history?: { id: string
   add(5, ...recallBrief(memory));
   for (const line of offstageBrief(chat.id, entries)) {
     add(line.startsWith("Bring this into the story now") ? 0 : line.startsWith("News reaches") ? 1
-      : line.startsWith("What drives") ? 4 : line.startsWith("What some of the people here") ? 7 : 6, line);
+      : line.startsWith("What drives") || line.startsWith("What the people here have privately") ? 4 : line.startsWith("What some of the people here") ? 7 : 6, line);
   }
   return fitWorld(lines, worldRoom());
 }
@@ -5135,6 +5135,8 @@ function viewFor(chat: any, who: string, entries: ChronicleEntry[], cal: Calenda
     .slice(-12).map((e) => `${e.day !== null ? `${formatDate(cal, { day: e.day, minute: e.minute ?? 0 })}: ` : ""}${e.title}${e.body ? ` (${e.body})` : ""}`);
   // What they have seen, found or been told — their version, garbled or not.
   known.push(...knowingsOf(entries).filter((k) => k.holder === who).slice(-6).map((k) => knowingTold(k, "self")));
+  // And what they made of what they saw: their own take on it, which is what they act from.
+  known.push(...live.filter((e) => e.kind === "take" && e.subject === who && e.title).slice(-3).map((e) => `What they made of it: ${e.title}`));
   const lately = mine.slice(-5).map((e) => {
     const d = dataOf(e);
     return `${e.title}${d.outcome === "failed" ? " — it failed" : d.outcome === "succeeded" ? " — it worked" : ""}`;
@@ -5412,6 +5414,140 @@ async function castWantsOf(chatId: string): Promise<{ goals: number; ended: numb
   if (add.length) copyChronicle(add, chatId);
   if (!add.length && !answer.trim()) return { goals: 0, ended: 0, error: emptyAnswer(said, stop) };
   return { goals: once.size, ended: ending.size };
+}
+
+/**
+ * What the people in the scene make of what just happened in it. The Offstage moves only those away, and the daily
+ * reading gives everyone an aim — but nobody in the room ever stopped to think about what they had just seen: a lie
+ * told to the king in front of them was forgotten the moment it was said. Now, after a reading that found something
+ * happen, each person there who it touches has a private take on it, may come to feel differently about someone,
+ * and may take up something new to do about it. The takes reach the narrator as what drives them; the feelings go
+ * into the bonds a step at a time, like every other; the aims join the rest.
+ *
+ * One ask per reading that found anything, never per message, and nothing when nobody but the player was there.
+ */
+export async function sceneTakes(chatId: string): Promise<{ takes: number; error?: string }> {
+  const s = getSettings();
+  if (s.story_world === "0" || s.scene_takes === "0") return { takes: 0 };
+  const chat = db.query("SELECT * FROM chats WHERE id = ?").get(chatId) as any;
+  if (!chat) return { takes: 0 };
+  const entries = chronicleOf(chatId);
+  const live = liveEntries(entries);
+  // What happened that nobody has thought about yet: the scene's events since the last takes, the latest few.
+  const thought = new Set(live.filter((e) => e.kind === "take").flatMap((e) => (Array.isArray(dataOf(e).events) ? dataOf(e).events : []).map(String)));
+  const fresh = live.filter((e) => e.kind === "event" && e.source === "steward" && !e.proposed && !thought.has(e.id)).slice(-5);
+  if (!fresh.length) return { takes: 0 };
+  const player = whoAmI(chat.persona_id)?.name ?? "";
+  const dead = deadIn(entries);
+  const outside = outsideTheWorld(chat, s);
+  const nobody = nonPeople(entries, statusOf(entries));
+  const isHere = inScene(chat, entries);
+  const cast = peopleOfChat(chatId).filter((p) => !dead.has(p));
+  const listed = new Set(fresh.flatMap((e) => (/^With (.+)\.$/.exec(e.body ?? "")?.[1] ?? "").split(/,\s*/))
+    .map((n) => cast.find((c) => c.toLowerCase() === n.trim().toLowerCase() || meansPerson(n, c))).filter(Boolean) as string[]);
+  const there = [...new Set([
+    ...peopleOf(chat).filter((p: any) => p.present && !p.note && isHere(p.name)).map((p: any) => p.name),
+    ...listed])].filter((n) => n && n !== player && !dead.has(n) && !outside.has(n) && !nobody.has(n)).slice(0, 8);
+  // Marked as thought about either way, so the same events are not asked about again after every reading.
+  const at = clockOf(calendarOf(chatId), entries);
+  const recent = (db.query("SELECT id, name, content FROM messages WHERE chat_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 8").all(chatId) as any[]).reverse();
+  const from = recent.at(-1)?.id ?? null;
+  const mark = (n: number) => normaliseChronicleEntry({ id: uid(), kind: "take", subject: "", title: "", source: "offstage", visibility: "private",
+    message_id: from, day: at.day, minute: at.minute, created_at: now() + n, data: { events: fresh.map((e) => e.id) } });
+  if (!there.length) { copyChronicle([mark(0)], chatId); return { takes: 0 }; }
+  const bonds = bondsOf(entries);
+  const goals = agendasOf(entries).filter((g) => g.status === "active");
+  // Who each of them is, as fully as the room allows: a take is only worth having if it is theirs.
+  const cards = new Map((db.query("SELECT name, description, personality FROM characters").all() as any[])
+    .map((c) => [c.name, { who: String(c.description ?? "").replace(/\s+/g, " ").trim(), how: String(c.personality ?? "").replace(/\s+/g, " ").trim() }]));
+  const status = statusOf(entries);
+  const lastTake = new Map<string, string>();
+  for (const e of live) if (e.kind === "take" && e.subject && e.title) lastTake.set(e.subject, e.title);
+  const lineFor = (who: string) => {
+    const card = cards.get(who);
+    const feels = bonds.filter((b) => b.from === who && (there.includes(b.to) || b.to === player) && (b.label || Math.abs(b.score - 50) >= 10))
+      .map((b) => `${b.to}: ${b.label || (b.score > 50 ? "warm" : "cold")} (${b.score}/100)${b.memory ? ` — ${clip(b.memory, 100)}` : ""}`).slice(0, 5);
+    const wants = goals.filter((g) => g.who === who).map((g) => g.goal).slice(0, 3);
+    const mood = (status[who] as any)?.mental?.title;
+    const parts = [
+      card?.how ? `Personality: ${clip(card.how, 600)}` : "",
+      card?.who ? `Who they are: ${clip(card.who, card.how ? 500 : 900)}` : "",
+      mood ? `In their head right now: ${mood}` : "",
+      wants.length ? `Wants: ${wants.join("; ")}` : "",
+      feels.length ? `Feels: ${feels.join("; ")}` : "",
+      lastTake.get(who) ? `Last thought on things: ${lastTake.get(who)}` : "",
+    ].filter(Boolean);
+    return `- ${who}${parts.length ? `\n  ${parts.join("\n  ")}` : ""}`;
+  };
+  const conn = offstageConnection(s);
+  const fold = needsFoldedSystem(conn.model);
+  const asOf = storyMark();
+  const system = "You read a scene and say what each person who was there privately makes of what just happened: what they think, suspect, feel and mean to do about it, as themselves. You never continue the story and never explain yourself.";
+  const prompt = [
+    `The scene:\n\n${recent.map((r) => `${r.name ? `${r.name}: ` : ""}${trimmed(storyOnly(r.content), 700)}`).join("\n\n")}`,
+    `What just happened:\n${fresh.map((e) => `- ${e.title}`).join("\n")}`,
+    `The player's character: ${player || "the player"} — never someone you speak for.`,
+    `Who was there:\n${there.map(lineFor).join("\n")}`,
+    "For each person it touches — skip anyone it would not, given who they are:",
+    "- TAKE | their name | what they privately make of it, in one or two sentences, as they would think it: their voice, their values, their pride and their blind spots. Not a summary of what happened, and nothing they could not have seen or known.",
+    "- FEEL | their name | whom | warmer or colder | why, in a few words — only when it truly moves how they feel about someone",
+    "- AIM | their name | what they now mean to do about it, over the coming days, in a few words | why — only when it gives them something new to pursue",
+    "Each from their own personality and where they stand, never a stock reaction: the same moment wounds one, amuses another, is leverage to a third, and means nothing to a fourth. Someone who would not care stays out. Someone set on something already reads it in that light. Nothing for the player's character. Nothing else.",
+  ].join("\n\n");
+  let said = "", thought_ = "", stop = "";
+  try {
+    ({ said, thought: thought_, stop } = await askOffstage(conn, fold, system, prompt, (_s, th) => /^\W*(TAKE|FEEL|AIM)\W*\|/im.test(fielded(th))));
+  } catch (e: any) {
+    if (e instanceof YieldedToReply) return { takes: 0 };
+    return { takes: 0, error: e?.message || "Story World could not be reached." };
+  }
+  if (movedOn(recent.map((r) => r.id), asOf)) return { takes: 0 };
+  const answer = fielded(withoutThinking(said).trim() || thought_);
+  const same = (a: string, b: string) => a.toLowerCase().trim() === b.toLowerCase().trim();
+  const person = (name: string, among: string[]) => { const n = name.replace(/[*_"]/g, "").trim(); return among.find((p) => same(p, n)) ?? among.find((p) => firstMention(n, p) >= 0); };
+  const add: ChronicleEntry[] = [mark(0)];
+  let t = now() + 1;
+  const took = new Set<string>(), aimed = new Set<string>();
+  const moved = new Map<string, number>();
+  const base = { source: "offstage" as const, message_id: from, day: at.day, minute: at.minute };
+  for (const raw of answer.split(/\r?\n/)) {
+    const line = raw.trim();
+    let m = /^\W*TAKE\W*\|\s*([^|]+)\|\s*(.+)$/i.exec(line);
+    if (m) {
+      const who = person(m[1], there);
+      const text = clip(m[2].replace(/\s*\|\s*$/, ""), 400);
+      if (!who || took.has(who) || text.length < 8) continue;
+      took.add(who);
+      add.push(normaliseChronicleEntry({ ...base, id: uid(), kind: "take", subject: who, title: text, visibility: "private", created_at: t++,
+        data: { events: fresh.map((e) => e.id) } }));
+      continue;
+    }
+    m = /^\W*FEEL\W*\|\s*([^|]+)\|\s*([^|]+)\|\s*([^|]+)(?:\|\s*(.+))?$/i.exec(line);
+    if (m) {
+      const who = person(m[1], there), to = person(m[2], [...cast, player].filter(Boolean));
+      const way = /warm|closer|fond|trust|grateful|admir|love|better/i.test(m[3]) ? 1 : /cold|distrust|resent|hate|angr|fear|wary|worse|contempt/i.test(m[3]) ? -1 : 0;
+      if (!who || !to || who === to || !way) continue;
+      const k = `${who}\u0000${to}`;
+      if ((moved.get(k) ?? 0) !== 0 || [...moved.keys()].filter((x) => x.startsWith(`${who}\u0000`)).length >= 2) continue;
+      moved.set(k, way);
+      add.push(normaliseChronicleEntry({ ...base, id: uid(), kind: "bond", subject: who, object: to, amount: way * BOND_STEP, visibility: "private",
+        body: clip(m[4] ?? "", 200), created_at: t++ }));
+      continue;
+    }
+    m = /^\W*AIM\W*\|\s*([^|]+)\|\s*([^|]+)(?:\|\s*(.+))?$/i.exec(line);
+    if (m) {
+      const who = person(m[1], there);
+      const goal = clip(m[2], 160);
+      if (!who || aimed.has(who) || goal.length < 6 || goals.filter((g) => g.who === who).length >= 3) continue;
+      if (goals.some((g) => g.who === who && same(g.goal, goal))) continue;
+      aimed.add(who);
+      add.push(normaliseChronicleEntry({ ...base, id: uid(), kind: "agenda", subject: who, title: goal, body: clip(m[3] ?? "", 300), visibility: "private",
+        created_at: t++, data: { cast: true, from: "scene" } }));
+    }
+  }
+  copyChronicle(add, chatId);
+  if (add.length === 1 && !answer.trim()) return { takes: 0, error: emptyAnswer(said, stop) };
+  return { takes: took.size };
 }
 
 /** How many of a day's plots may be sent on to the scene, by the author's dial: none, a few, or most. */
@@ -5912,7 +6048,8 @@ async function offstageTurnOf(chatId: string, o: { manual?: boolean; midday?: bo
       people: (() => { const dead = deadIn(entries); return peopleOfChat(chatId).filter((p) => !dead.has(p)); })(), player, rng: Math.random,
       // Along the story's own ties: how each feels about the other, and who stands together.
       closeness: (() => { const b = new Map(bondsOf(entries).map((x) => [`${x.from}\u0000${x.to}`, x.score])); return (f: string, t: string) => b.get(`${f}\u0000${t}`) ?? 50; })(),
-      together: (() => { const fs = factionsOf(entries).map((f) => f.members); return (x: string, y: string) => fs.some((m) => m.includes(x) && m.includes(y)); })() });
+      together: (() => { const fs = factionsOf(entries).map((f) => f.members); return (x: string, y: string) => fs.some((m) => m.includes(x) && m.includes(y)); })(),
+      acquainted: acquaintance(entries) });
     const base = { message_id: trigger, day: at.day, minute: at.minute, source: "offstage", visibility: "private" };
     if (fresh.length) copyChronicle(fresh.map((k) => knowingEntry(k, base, t++)), chatId);
   }
@@ -5930,7 +6067,8 @@ const readable = (d: ReturnType<typeof readDecision>) => !!(d.choice || d.act ||
 /** Someone knowing something, as a record: private, never the thing itself, pointing back at it. */
 function knowingEntry(k: Knowing, base: Record<string, unknown>, at: number) {
   return normaliseChronicleEntry({ ...base, id: uid(), kind: "knows", subject: k.holder, title: k.version, created_at: at,
-    data: { of: k.of, source: k.source, from: k.from, distortion: k.distortion, blames: k.blames, spreads: k.spreads, day: k.day, by: k.by } });
+    data: { of: k.of, source: k.source, from: k.from, distortion: k.distortion, blames: k.blames, spreads: k.spreads, day: k.day, by: k.by,
+      ...(k.scene ? { scene: true } : {}) } });
 }
 
 function knowingsOf(entries: ChronicleEntry[]): Knowing[] {
@@ -5942,8 +6080,77 @@ function knowingsOf(entries: ChronicleEntry[]): Knowing[] {
     const blames = String(d.blames ?? "");
     return { holder: e.subject!, version: e.title, of: String(d.of ?? ""), source: d.source === "saw" || d.source === "found" ? d.source : "told",
       from: String(d.from ?? ""), distortion: Number(d.distortion) || 0, blames: nobody.has(blames) ? "" : blames, spreads: !!d.spreads,
-      day: Number.isFinite(Number(d.day)) ? Number(d.day) : e.day ?? 0, by: Array.isArray(d.by) ? d.by.map(String) : [] };
+      day: Number.isFinite(Number(d.day)) ? Number(d.day) : e.day ?? 0, by: Array.isArray(d.by) ? d.by.map(String) : [],
+      ...(d.scene ? { scene: true } : {}) };
   });
+}
+
+/**
+ * Who knows whom, as the story has it: a bond either way, a scene they were both in, a place they are both at, one
+ * having heard something from the other. Gossip runs along these and nowhere else — before, anyone with no recorded
+ * feeling about the teller was as good a listener as a friend, and a secret went from a lord to someone he had never
+ * met as readily as to his brother.
+ */
+function acquaintance(entries: ChronicleEntry[]): (a: string, b: string) => boolean {
+  const pairs = new Set<string>();
+  const tie = (a: string, b: string) => { if (a && b && a !== b) { pairs.add(`${a}\u0000${b}`); pairs.add(`${b}\u0000${a}`); } };
+  const live = liveEntries(entries);
+  for (const b of bondsOf(entries)) tie(b.from, b.to);
+  // In a scene together: named in the same event, or seeing the same thing happen.
+  for (const e of live) {
+    if (e.kind !== "event") continue;
+    const there = (/^With (.+)\.$/.exec(e.body ?? "")?.[1] ?? "").split(/,\s*/).map((n) => n.trim()).filter(Boolean);
+    for (const a of there) for (const b of there) tie(a, b);
+  }
+  const saw = new Map<string, string[]>();
+  for (const k of knowingsOf(entries)) {
+    if (k.source === "told") tie(k.holder, k.from);
+    else saw.set(k.of, [...(saw.get(k.of) ?? []), k.holder]);
+  }
+  for (const group of saw.values()) for (const a of group) for (const b of group) tie(a, b);
+  // At the same place now.
+  const where = Object.entries(statusOf(entries)).map(([who, f]) => [who, String((f as any)?.location?.title ?? "")] as const).filter(([, w]) => w);
+  for (const [a, wa] of where) for (const [b, wb] of where) if (a < b && samePlace(wa, wb)) tie(a, b);
+  return (a: string, b: string) => pairs.has(`${a}\u0000${b}`);
+}
+
+/**
+ * What happened in the scene, seen. Everyone there but the player's character comes away knowing it — in its own
+ * words, as they saw it — and the rumour mill carries it from there, by the same rules as everything else: along the
+ * story's ties, garbled in the telling, held back by whoever is loyal to the one who did it. Before, only what was
+ * done offstage was ever talked about; what happened at the feast stayed at the feast, and the world never heard
+ * of the story the player was in.
+ *
+ * Who did it is whoever the event names first: "Jaime strikes the squire" is Jaime's, and he tells no one.
+ */
+export function witnessScene(chat: any, written: ChronicleEntry[], s: Record<string, string>) {
+  const g = gossipOf(s.gossip_level);
+  if (g === "off") return;
+  const events = written.filter((e) => e.kind === "event" && e.title && !e.proposed);
+  if (!events.length) return;
+  const entries = chronicleOf(chat.id);
+  const player = whoAmI(chat.persona_id)?.name ?? "";
+  const dead = deadIn(entries);
+  const cast = peopleOfChat(chat.id).filter((p) => !dead.has(p));
+  const isHere = inScene(chat, entries);
+  // The chat's own cast in the room — not everyone ever met, who are "here" only for having no place on record.
+  const present = peopleOf(chat).filter((p: any) => p.present && !p.note && cast.includes(p.name) && isHere(p.name)).map((p: any) => p.name);
+  const bonds = new Map(bondsOf(entries).map((b) => [`${b.from}\u0000${b.to}`, b.score]));
+  const closeness = (f: string, t: string) => bonds.get(`${f}\u0000${t}`) ?? 50;
+  const add: ChronicleEntry[] = [];
+  let t = now();
+  for (const e of events) {
+    const listed = (/^With (.+)\.$/.exec(e.body ?? "")?.[1] ?? "").split(/,\s*/).filter(Boolean);
+    const named = listed.map((n) => cast.find((c) => c.toLowerCase() === n.trim().toLowerCase() || meansPerson(n, c))).filter(Boolean) as string[];
+    const doer = [player, ...cast].filter(Boolean).map((p) => ({ p, at: firstMention(e.title, p) })).filter((x) => x.at >= 0).sort((a, b) => a.at - b.at)[0];
+    const by = doer ? [doer.p] : [];
+    for (const w of new Set([...present, ...named])) {
+      add.push(knowingEntry({ holder: w, version: e.title, of: e.id, source: "saw", from: "", distortion: 0, blames: "",
+        spreads: willSpread(w, by, g, { rng: Math.random, closeness }), day: e.day ?? 0, by, scene: true },
+        { message_id: e.message_id, day: e.day, minute: e.minute, source: "steward", visibility: "private" }, t++));
+    }
+  }
+  if (add.length) copyChronicle(add, chat.id);
 }
 
 /** After a reply: when the story's day has turned, the Offstage takes its turn — once per day, never per message. */
@@ -6071,7 +6278,7 @@ async function whoIsHere(chatId: string, conn: ReturnType<typeof offstageConnect
 }
 
 /** Messages in one long day before the world offstage moves again. */
-const OFFSTAGE_EVERY = 20;
+const OFFSTAGE_EVERY = 12;
 
 export async function offstageTurn(chatId: string) {
   const s = getSettings();
@@ -6147,9 +6354,11 @@ function offstageBrief(chatId: string, entries: ChronicleEntry[]): string[] {
     const isHereNow = chat ? inScene(chat, entries) : () => false;
     const here = new Set(chat ? peopleOf(chat).filter((p) => p.present && p.note !== "the player" && isHereNow(p.name)).map((p) => p.name) : []);
     const decay = Number(s.gossip_decay) > 0 ? Number(s.gossip_decay) : 10;
-    const rumours = knowingsOf(entries).filter((k) => here.has(k.holder) && !k.by.includes(k.holder) && stillGoing(k, day, decay * 2)).slice(-4);
+    // Not what they saw here with the player: the story has that already. What they carry in from elsewhere.
+    const rumours = knowingsOf(entries).filter((k) => here.has(k.holder) && !k.by.includes(k.holder) && !(k.scene && k.source === "saw")
+      && stillGoing(k, day, decay * 2)).slice(-6);
     if (rumours.length) {
-      out.push(`What some of the people here have seen or heard — each knows only their own, may be wrong, and may or may not choose to share it. It is not the truth, and the player's character does not know it unless told in the story: ${rumours.map((k) => knowingTold(k, "narrator")).join("; ")}.`);
+      out.push(`What some of the people here have seen or heard — each knows only their own, and it may be wrong. It is theirs to use: within the next few replies, let at least one of them bring something up, act on it, or let it sharpen how they treat someone — a pointed question, a jab, a warning, a lie, a bargain — the way they would. It is not the truth, and the player's character knows only what they are told in the story: ${rumours.map((k) => knowingTold(k, "narrator")).join("; ")}.`);
     }
   }
   // What the people in the scene want: the story plays them, so their aims are its to play — as motive, never told.
@@ -6160,14 +6369,20 @@ function offstageBrief(chatId: string, entries: ChronicleEntry[]): string[] {
     const here = new Set(chat ? (membersOf(chat) as any[]).filter((m) => !m.muted && isHere(m.name)).map((m) => m.name) : []);
     const drives = agendasOf(entries).filter((g) => g.status === "active" && here.has(g.who)).slice(0, 8);
     if (drives.length) {
-      out.push(`What drives the people in the scene — their own aims, which the player's character does not know. Let each shape what they do, say and hold back, as people with a purpose would; never state it in the telling, and never have them confess it unless the moment truly draws it out: ${drives.map((g) => `${g.who} wants ${g.goal}${g.why ? ` (${g.why})` : ""}`).join("; ")}.`);
+      out.push(`What drives the people in the scene — their own aims, which the player's character does not know. They pursue them: when there is an opening, they take a step toward what they want — ask, push, steer, bargain, slip away, scheme — rather than wait on the player. Let it show in what they do and say; never state it in the telling, and never have them confess it unless the moment truly draws it out: ${drives.map((g) => `${g.who} wants ${g.goal}${g.why ? ` (${g.why})` : ""}`).join("; ")}.`);
+    }
+    // What they made of what has happened here: the latest take of each, while it is fresh.
+    const takes = new Map<string, string>();
+    for (const e of liveEntries(entries)) if (e.kind === "take" && e.subject && here.has(e.subject) && (e.day ?? day) >= day - 2) takes.set(e.subject, e.title);
+    if (takes.size) {
+      out.push(`What the people here have privately made of what has happened in this scene — what they think, suspect, resent or intend. The player's character does not know it. It should colour how they act now, and they should act on it when the moment allows; never state it in the telling: ${[...takes].slice(-6).map(([who, take]) => `${who}: ${take}`).join("; ")}.`);
     }
   }
   if (facts.length) {
     out.push(`True in the world now, whether or not the player's character knows it — let it show only through what they could actually see or hear: ${facts.join("; ")}.`);
   }
   if (hooks.length) {
-    out.push(`Things that could be noticed, if the player's character is somewhere to notice them. Never decide that they noticed, or what they make of it — that is the player's: ${hooks.join("; ")}.`);
+    out.push(`Things that could be noticed, if the player's character is somewhere to notice them: put them in the scene, in passing, where they could be seen or overheard. Never decide that they noticed, or what they make of it — that is the player's: ${hooks.join("; ")}.`);
   }
   // What is due to reach the player's character: one thing at a time, so the story is not handed a stack of them.
   const news = dueNews(entries, day, chatId)[0];
@@ -6410,6 +6625,8 @@ api.get("/chats/:id/offstage", (c) => {
     })(),
     // Who knows what: every version, where it came from, and whether it is still going around.
     whispers: knowingsOf(entries).reverse().slice(0, 60),
+    // What the people in the scene made of what happened there, newest first.
+    takes: live.filter((e) => e.kind === "take" && e.subject && e.title).reverse().slice(0, 30).map((e) => ({ who: e.subject, take: e.title, when: when(e) })),
     // Names the world treats as no one (src/persons.ts), and whether that was the author's word or Hearth's reading.
     notPeople: [...nonPeople(entries, statusOf(entries))].map((who) => ({ who,
       byYou: liveEntries(entries).some((e) => e.kind === "trait" && e.subject === who && e.object === NOT_A_PERSON) })),
@@ -7008,6 +7225,7 @@ async function stewardRun(chat: any, rows: any[], s: Record<string, string>) {
       }
     }
     copyChronicle(entries, chat.id);
+    witnessScene(chat, entries, s);
   }
 
   // Set aside, it kept nothing, and says so: its count would be a reading the page shows as done.
@@ -7044,6 +7262,8 @@ export async function stewardTurn(chatId: string) {
   // model holds; it refused, the reading was put back to be tried again, and it was refused again, every time — the
   // Steward stuck for good on the one stretch, the story's date with it.
   const total = await stewardRun(chat, thatFit(fresh.slice(-40), s), s);
+  // What the people there made of what it found: before the Offstage, so a day turning reads it too.
+  if (!total.problem && !(total as any).yielded) await sceneTakes(chatId).catch(() => {});
   // The day it may just have turned is the Offstage's cue. Asked after each reply too, it asked before this
   // reading was done — so a new day was only ever noticed a reply late.
   if (!total.problem && !(total as any).yielded) await offstageTurn(chatId).catch(() => {});
@@ -7084,6 +7304,7 @@ api.post("/chats/:id/steward/now", async (c) => {
     read += stretch.length;
     i += stretch.length;
   }
+  if (!total.problem) await sceneTakes(chatId).catch(() => {});
   if (!total.problem) await offstageTurn(chatId).catch(() => {});
   return c.json({ ...chronicleState(chatId), read: { ...total, read, left: Math.max(0, fresh.length - read) } });
 });

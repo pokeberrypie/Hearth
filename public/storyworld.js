@@ -634,6 +634,7 @@ async function paintOffstage() {
         <button type="button" class="linkish wdnobody" data-nobody="${txt(k.holder)}" title="Not someone who can hear or tell anything">Not a person</button>
         <button type="button" class="linkish wdnobody" data-isdead="${txt(k.holder)}" title="Dead: they hear and tell nothing now">Dead</button></div>
         <div class="wdwhen">${k.distortion ? `${k.distortion}% garbled` : "as it was"}${k.blames ? ` · blames ${txt(k.blames)}` : ""} · ${k.by.includes(k.holder) ? "it is about them" : k.spreads ? "will pass it on" : "keeps it to themselves"}</div></li>`).join("");
+    const takes = (l.takes ?? []).map((k) => `<li><div><b>${txt(k.who)}</b>: “${txt(k.take)}”</div>${k.when ? `<div class="wdwhen">${txt(k.when)}</div>` : ""}</li>`).join("");
     const told = [...l.told.facts.map((f) => `<li>True now: ${txt(f.text)}</li>`), ...l.told.hooks.map((h) => `<li>Could be noticed: ${txt(h.text)}</li>`)].join("");
     body.innerHTML = `${off}
       <div class="wdrow wdledgerbar"><span class="wdkicker">The ledger</span><button type="button" class="linkish" id="wdReseal">Seal it again</button></div>
@@ -644,6 +645,7 @@ async function paintOffstage() {
       ${coming ? `<div class="wdkicker">Coming to you — it will play out in the story</div><ul class="wdledger">${coming}</ul>` : ""}
       ${news ? `<div class="wdkicker">News on its way to you</div><ul class="wdledger">${news}</ul>` : ""}
       ${threads ? `<div class="wdkicker">Threads, behind the scenes</div><ul class="wdledger">${threads}</ul>` : ""}
+      ${takes ? `<div class="wdkicker">What they made of it</div><ul class="wdledger">${takes}</ul>` : ""}
       ${whispers ? `<div class="wdkicker">Who knows what</div><ul class="wdledger">${whispers}</ul>` : ""}
       ${(l.notPeople ?? []).length ? `<div class="wdkicker">Not people</div>
         <p class="hint">Left out of the world: they hear nothing, tell nothing, are blamed for nothing and want nothing.</p>

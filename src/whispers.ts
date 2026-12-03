@@ -28,9 +28,9 @@ export const gossipOf = (v: unknown): Gossip => (GOSSIP.includes(v as Gossip) ? 
  * it is wrong.
  */
 export const GOSSIP_RATES: Record<Exclude<Gossip, "off">, { find: number; spread: number; refuse: number; misinfo: number; perDay: number }> = {
-  natural: { find: 0.2, spread: 0.25, refuse: 0.3, misinfo: 0.1, perDay: 2 },
-  court: { find: 0.3, spread: 0.5, refuse: 0.15, misinfo: 0.15, perDay: 4 },
-  chaotic: { find: 0.4, spread: 0.7, refuse: 0.05, misinfo: 0.3, perDay: 6 },
+  natural: { find: 0.2, spread: 0.35, refuse: 0.3, misinfo: 0.1, perDay: 3 },
+  court: { find: 0.3, spread: 0.55, refuse: 0.15, misinfo: 0.15, perDay: 5 },
+  chaotic: { find: 0.4, spread: 0.7, refuse: 0.05, misinfo: 0.3, perDay: 8 },
 };
 
 /** The people nobody names who still find things and talk: a household's eyes and ears. */
@@ -57,6 +57,8 @@ export type Knowing = {
   day: number;
   /** Who did the thing it is about: they are never blamed by mistake, and never tell it on. */
   by: string[];
+  /** Seen in the player's own scene, with the player there: the story already has it, and it is news only elsewhere. */
+  scene?: boolean;
 };
 
 export type Trace = { id: string; text: string; by: string[]; day: number };
@@ -80,6 +82,12 @@ export type GossipInput = {
   closeness?: (from: string, to: string) => number;
   /** Whether two people are counted in the same faction. */
   together?: (a: string, b: string) => boolean;
+  /**
+   * Whether two people know each other at all: a bond either way, a faction, a scene shared, a place shared, a
+   * rumour had from one to the other. Given, nobody confides in a stranger — gossip goes from person to person along
+   * the ties the story has, not from anyone to anyone.
+   */
+  acquainted?: (a: string, b: string) => boolean;
 };
 
 const pick = <T>(list: T[], rng: () => number): T | undefined => (list.length ? list[Math.min(list.length - 1, Math.floor(rng() * list.length))] : undefined);
@@ -101,9 +109,12 @@ const isRole = (who: string) => ROLES.includes(who);
  * before a stranger, a sworn brother before a rival, a servant to the other
  * servants; and nobody confides in someone they loathe.
  */
-export function listenerWeight(holder: string, to: string, o: Pick<GossipInput, "closeness" | "together">): number {
+export function listenerWeight(holder: string, to: string, o: Pick<GossipInput, "closeness" | "together" | "acquainted">): number {
   if (isRole(holder) && isRole(to)) return 4; // below stairs, everyone talks to everyone
-  if (isRole(holder) || isRole(to)) return 1.5;
+  // A servant carries what they heard upstairs, and a lord lets something slip to the help — now and then.
+  if (isRole(holder) || isRole(to)) return o.acquainted ? 0.5 : 1.5;
+  // Never to a stranger: someone they have no tie to at all does not hear it from them.
+  if (o.acquainted && !o.acquainted(holder, to) && !o.together?.(holder, to)) return 0;
   const near = o.closeness?.(holder, to) ?? 50;
   if (near < 30) return 0.2;
   return 1 + Math.max(0, near - 50) / 10 + (o.together?.(holder, to) ? 2 : 0);

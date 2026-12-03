@@ -73,7 +73,7 @@ describe("told on", () => {
   test("off is off; and no more in a day than the level allows", () => {
     expect(gossipDay({ ...base, level: "off", knowings: [SEEN], rng: dice(0) })).toEqual([]);
     const many = Array.from({ length: 10 }, (_, i) => ({ ...SEEN, of: `h${i}`, holder: `a guard ${i}` }));
-    expect(gossipDay({ ...base, level: "natural", knowings: many, rng: dice(0) }).length).toBe(2);
+    expect(gossipDay({ ...base, level: "natural", knowings: many, rng: dice(0) }).length).toBe(3);
   });
 
   test("described as someone's version, never as what happened", () => {
@@ -130,5 +130,17 @@ describe("social: gossip runs along the story's own ties", () => {
     expect(willSpread("Olenna Tyrell", ["Cersei Lannister"], "court", { rng: () => 0.1, closeness })).toBe(true);
     expect(willSpread("Jaime Lannister", ["Cersei Lannister"], "court", { rng: () => 0.99, closeness })).toBe(true);
     expect(willSpread("Olenna Tyrell", ["Cersei Lannister"], "off", { rng: () => 0.99, closeness })).toBe(false);
+  });
+});
+
+describe("gossip goes along the story's ties", () => {
+  test("nobody tells a stranger: no bond, no scene shared, no faction — no listener", async () => {
+    const { listenerWeight } = await import("./whispers");
+    const acquainted = (a: string, b: string) => [a, b].sort().join("|") === "Cersei Lannister|Jaime Lannister";
+    expect(listenerWeight("Cersei Lannister", "Jaime Lannister", { acquainted })).toBeGreaterThan(0);
+    expect(listenerWeight("Cersei Lannister", "Olenna Tyrell", { acquainted })).toBe(0);
+    expect(listenerWeight("Cersei Lannister", "Olenna Tyrell", { acquainted, together: () => true })).toBeGreaterThan(0);
+    expect(listenerWeight("a maid", "a guard", { acquainted })).toBe(4);
+    expect(listenerWeight("a maid", "Olenna Tyrell", { acquainted })).toBeLessThan(1);
   });
 });
