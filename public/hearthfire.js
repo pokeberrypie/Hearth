@@ -56,6 +56,9 @@
 .hf { position: fixed; inset: 0; z-index: 2147483000; background: #0b0705; overflow: hidden; pointer-events: auto; }
 .hf.parting { background: transparent; pointer-events: none; }
 .hf > * { position: absolute; }
+/* The app sizes and outlines every svg for its line icons (style.css); none of that belongs to these drawings. */
+.hf svg { fill: none; stroke: none; stroke-width: 1; stroke-linecap: butt; stroke-linejoin: miter; }
+.hf svg.hf-rule { width: 240px; height: 20px; }
 .hf-wall { inset: 0; width: 100%; height: 100%; display: block; }
 .hf-veil { inset: 0; background: radial-gradient(ellipse 80% 55% at 50% 38%, rgba(70,34,14,.18) 0%, rgba(16,11,8,.5) 55%, rgba(8,6,5,.88) 100%); }
 .hf-f1 { inset: 22px; border: 1px solid rgba(200,153,79,.45); border-radius: 18px; }
@@ -279,7 +282,7 @@ ${corner("left:14px;top:14px", "none")}${corner("right:14px;top:14px", "scaleX(-
 <div class="hf-stage"><div class="hf-disc"></div><div class="hf-iglow"></div>
 <svg class="hf-icon" viewBox="18 10 72 80" aria-hidden="true">${ICON}</svg>
 ${orbitSvg()}
-<div class="hf-words" style="opacity:0"><h1>HEARTH</h1><svg width="240" height="20" viewBox="0 0 240 20" aria-hidden="true">${RULE}</svg><p>The fire is being lit</p><div class="hf-dots"><i></i><i></i><i></i></div></div></div>
+<div class="hf-words" style="opacity:0"><h1>HEARTH</h1><svg class="hf-rule" width="240" height="20" viewBox="0 0 240 20" aria-hidden="true">${RULE}</svg><p>The fire is being lit</p><div class="hf-dots"><i></i><i></i><i></i></div></div></div>
 <div class="hf-iris"></div>`;
     const q = (c) => root.querySelector(c);
     const s = {
