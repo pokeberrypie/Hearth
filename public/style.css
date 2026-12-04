@@ -8350,6 +8350,9 @@ body.bleed[data-mode="tabletop"][data-msgstyle="banner"] .msg:not(.mine) .plate 
 .wdoffadd.wdstir { grid-template-columns: 1fr auto; margin: 0.8rem 0 0.2rem; }
 .wdbad { color: #d98a6a; }
 .wdledger { list-style: none; margin: 0 0 1rem; padding: 0; }
+.wdledger .wdsaid { font-style: italic; }
+.wdledger .wdholder { margin: 0.45rem 0 0 0.9rem; padding-left: 0.6rem; border-left: 1px solid var(--lumiverse-border); }
+.wdledger .wdholder .wdsaid { margin-top: 0.15rem; opacity: 0.9; }
 .wdledger > li { display: flex; gap: 0.6rem; align-items: flex-start; padding: 0.55rem 0; border-bottom: 1px solid var(--lumiverse-border); flex-wrap: wrap; }
 .wdledger > li > div { flex: 1 1 auto; min-width: 0; }
 .wdledger > li.abandoned, .wdledger > li.achieved { opacity: 0.6; }

@@ -59,9 +59,14 @@ export type Knowing = {
   by: string[];
   /** Seen in the player's own scene, with the player there: the story already has it, and it is news only elsewhere. */
   scene?: boolean;
+  /**
+   * Where a role holds it: "a servant" at the Red Keep and "a servant" at the Eyrie are not the same servant, and what
+   * one hears below stairs in King's Landing does not reach the other. Named people are where the record has them.
+   */
+  at?: string;
 };
 
-export type Trace = { id: string; text: string; by: string[]; day: number };
+export type Trace = { id: string; text: string; by: string[]; day: number; at?: string };
 
 export type GossipInput = {
   level: Gossip;
@@ -88,6 +93,10 @@ export type GossipInput = {
    * the ties the story has, not from anyone to anyone.
    */
   acquainted?: (a: string, b: string) => boolean;
+  /** Where someone named is now, as the record has it; "" when it does not say. */
+  where?: (who: string) => string;
+  /** Whether two places are the same one. Given with where: nobody whispers to someone in another part of the world. */
+  samePlace?: (a: string, b: string) => boolean;
 };
 
 const pick = <T>(list: T[], rng: () => number): T | undefined => (list.length ? list[Math.min(list.length - 1, Math.floor(rng() * list.length))] : undefined);
@@ -102,14 +111,37 @@ function weighted<T>(list: { item: T; weight: number }[], rng: () => number): T 
   return live[live.length - 1].item;
 }
 
-const isRole = (who: string) => ROLES.includes(who);
+export const isRole = (who: string) => ROLES.includes(who);
+
+/** Where a holder is: a role where their knowing puts them, someone named where the record has them. "" for unknown. */
+export function placeOf(holder: string, at: string | undefined, o: Pick<GossipInput, "where">): string {
+  return isRole(holder) ? at ?? "" : o.where?.(holder) ?? "";
+}
+
+/** Whether two people are known to be in different places: both placed, and not the same place. Unknown is not apart. */
+export function apart(a: string, b: string, o: Pick<GossipInput, "samePlace">): boolean {
+  return !!a && !!b && !!o.samePlace && !o.samePlace(a, b);
+}
+
+/** A short name for a place, for saying which servant: "the Red Keep" of "the Red Keep, King's Landing — the Small Council chamber". */
+export function placeName(at: string): string {
+  return at.split(/\s+[—–-]\s+|[;(]/)[0].trim().slice(0, 48);
+}
+
+/** Who holds it, said so it can be told apart: "a servant at Wrenhollow", "Tywin Lannister". */
+export function holderName(k: Pick<Knowing, "holder" | "at">): string {
+  return isRole(k.holder) && k.at ? `${k.holder} at ${placeName(k.at)}` : k.holder;
+}
 
 /**
  * Whom someone tells: gossip runs along the story's own ties. A friend
  * before a stranger, a sworn brother before a rival, a servant to the other
  * servants; and nobody confides in someone they loathe.
  */
-export function listenerWeight(holder: string, to: string, o: Pick<GossipInput, "closeness" | "together" | "acquainted">): number {
+export function listenerWeight(holder: string, to: string, o: Pick<GossipInput, "closeness" | "together" | "acquainted">, far = false): number {
+  // Across the realm, only by letter: to someone they are close enough to write to, now and then. A servant writes to
+  // no one, and no one writes to a servant.
+  if (far) return !isRole(holder) && !isRole(to) && (o.closeness?.(holder, to) ?? 50) >= 70 ? 0.3 : 0;
   if (isRole(holder) && isRole(to)) return 4; // below stairs, everyone talks to everyone
   // A servant carries what they heard upstairs, and a lord lets something slip to the help — now and then.
   if (isRole(holder) || isRole(to)) return o.acquainted ? 0.5 : 1.5;
@@ -156,7 +188,9 @@ export function gossipDay(o: GossipInput): Knowing[] {
   const player = o.player.toLowerCase();
   const people = o.people.filter((p) => p && p.toLowerCase() !== player);
   const out: Knowing[] = [];
-  const knowsAlready = (who: string, of: string) => [...o.knowings, ...out].some((k) => k.of === of && k.holder === who);
+  // A role is a role at a place: the Eyrie's maids have not heard what the Red Keep's have.
+  const knowsAlready = (who: string, at: string, of: string) => [...o.knowings, ...out].some((k) => k.of === of && k.holder === who
+    && (!isRole(who) || (k.at ?? "") === at));
   const refuses = (who: string, by: string[]) => !willTell(who, by, rate.refuse, o);
 
   // Found: a trace lying unnoticed, come upon by someone — a person in the story, or one of the household.
@@ -164,10 +198,12 @@ export function gossipDay(o: GossipInput): Knowing[] {
     if (out.length >= rate.perDay) break;
     if ([...o.knowings, ...out].some((k) => k.of === t.id)) continue;
     if (o.rng() >= rate.find) continue;
-    const named = people.filter((p) => !t.by.includes(p));
+    // Found where it was left: by the household there, or someone who is there too — never someone a kingdom away.
+    const there = t.at ?? placeOf(t.by[0] ?? "", undefined, o);
+    const named = people.filter((p) => !t.by.includes(p) && !apart(there, placeOf(p, undefined, o), o));
     const finder = o.rng() < 0.5 || !named.length ? pick(ROLES, o.rng)! : pick(named, o.rng)!;
     out.push({ holder: finder, version: t.text, of: t.id, source: "found", from: "", distortion: 0, blames: "",
-      spreads: !refuses(finder, t.by), day: o.day, by: t.by });
+      spreads: !refuses(finder, t.by), day: o.day, by: t.by, ...(isRole(finder) && there ? { at: there } : {}) });
   }
 
   // Told: each rumour still going around may be passed on, once a day, by someone willing to — a step further from the truth.
@@ -177,17 +213,22 @@ export function gossipDay(o: GossipInput): Knowing[] {
     if (o.rng() >= rate.spread) continue;
     // Someone devoted to whoever did it tells no one but them: a warning, not gossip.
     const shield = loyalTo(k.holder, k.by, o);
-    const candidates = [...people, ...ROLES].filter((p) => p !== k.holder && !knowsAlready(p, k.of) && (!shield || p === shield));
-    const to = weighted(candidates.map((p) => ({ item: p, weight: listenerWeight(k.holder, p, o) })), o.rng);
+    // The servants they could tell are the ones where they are; anyone named, wherever the record has them.
+    const here = placeOf(k.holder, k.at, o);
+    const candidates = [...people, ...ROLES].filter((p) => p !== k.holder && !knowsAlready(p, here, k.of) && (!shield || p === shield));
+    const to = weighted(candidates.map((p) => ({ item: p,
+      weight: listenerWeight(k.holder, p, o, apart(here, isRole(p) ? here : placeOf(p, undefined, o), o)) })), o.rng);
     if (!to) continue;
     const drift = Math.max(0, Math.min(50, o.distortion));
     const distortion = Math.min(100, k.distortion + drift + Math.floor(o.rng() * (drift + 1)));
     let blames = k.blames;
     if (o.misinformation && o.rng() < rate.misinfo) {
-      blames = pick(people.filter((p) => !k.by.includes(p) && p !== to && p !== k.holder), o.rng) ?? blames;
+      // Laid at the door of someone the hearer knows of — not a name out of the far end of the world.
+      const known = (p: string) => !o.acquainted || o.acquainted(to, p) || o.acquainted(k.holder, p);
+      blames = pick(people.filter((p) => !k.by.includes(p) && p !== to && p !== k.holder && known(p)), o.rng) ?? blames;
     }
     out.push({ holder: to, version: k.version, of: k.of, source: "told", from: k.holder, distortion, blames,
-      spreads: !refuses(to, k.by), day: o.day, by: k.by });
+      spreads: !refuses(to, k.by), day: o.day, by: k.by, ...(isRole(to) && here ? { at: here } : {}) });
   }
   return out;
 }
@@ -199,5 +240,5 @@ export function told(k: Knowing, viewer: "narrator" | "self"): string {
   const blame = k.blames ? `, and ${viewer === "self" ? "they believe" : "believes"} ${k.blames} was behind it` : "";
   return viewer === "self"
     ? `${how[0].toUpperCase()}${how.slice(1)}: “${k.version}”${garbled}${blame}${k.by.includes(k.holder) ? " (this is about something they did themselves)" : ""}`
-    : `${k.holder} ${how}: “${k.version}”${garbled}${blame}`;
+    : `${holderName(k)} ${how}: “${k.version}”${garbled}${blame}`;
 }

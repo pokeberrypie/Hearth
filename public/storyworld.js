@@ -629,11 +629,24 @@ async function paintOffstage() {
     const threads = (l.threads ?? []).map((t) => `<li><div><b>${txt(t.title)}</b></div>
         <div class="wdwhen">${t.hidden ? "out of sight — the story does not know of it" : "a thread the story has"} · ${t.open ? "open" : "settled"}</div>
         ${t.notes.length ? `<ul>${t.notes.map((n) => `<li><span class="wdwhen">${txt(n.when)}${n.by ? ` · ${txt(n.by)}` : ""} · ${MOVE[n.move] ?? txt(n.move)}</span> ${txt(n.text)}</li>`).join("")}</ul>` : ""}</li>`).join("");
-    const HOW = { saw: "saw", found: "found", told: "was told" };
-    const whispers = (l.whispers ?? []).map((k) => `<li><div><b>${txt(k.holder)}</b> ${HOW[k.source] ?? ""}${k.from ? ` by ${txt(k.from)}` : ""}: “${txt(k.version)}”
-        <button type="button" class="linkish wdnobody" data-nobody="${txt(k.holder)}" title="Not someone who can hear or tell anything">Not a person</button>
-        <button type="button" class="linkish wdnobody" data-isdead="${txt(k.holder)}" title="Dead: they hear and tell nothing now">Dead</button></div>
-        <div class="wdwhen">${k.distortion ? `${k.distortion}% garbled` : "as it was"}${k.blames ? ` · blames ${txt(k.blames)}` : ""} · ${k.by.includes(k.holder) ? "it is about them" : k.spreads ? "will pass it on" : "keeps it to themselves"}</div></li>`).join("");
+    const HOW = { saw: "saw it", found: "found it", told: "heard it" };
+    // One rumour at a time: what started it, then everyone who has it — where they are, whom they had it from, and
+    // their version where it has drifted. Before, it was one row per holder, the same sentence twenty times over.
+    const groups = new Map();
+    for (const k of l.whispers ?? []) { if (!groups.has(k.of)) groups.set(k.of, []); groups.get(k.of).push(k); }
+    const whispers = [...groups.values()].map((ks) => {
+      const first = [...ks].sort((a, b) => (a.source === "told") - (b.source === "told") || a.day - b.day)[0];
+      const rows = [...ks].sort((a, b) => a.day - b.day).map((k) => {
+        const own = k.version !== first.version ? `<div class="wdsaid">“${txt(k.version)}”</div>` : "";
+        const marks = k.role ? "" : `<button type="button" class="linkish wdnobody" data-nobody="${txt(k.holder)}" title="Not someone who can hear or tell anything">Not a person</button>
+          <button type="button" class="linkish wdnobody" data-isdead="${txt(k.holder)}" title="Dead: they hear and tell nothing now">Dead</button>`;
+        const how = [k.distortion ? `${k.distortion}% garbled` : "", k.blames ? `blames ${txt(k.blames)}` : "",
+          k.by.includes(k.holder) ? "it is about them" : k.spreads ? "will pass it on" : "keeps it to themselves"].filter(Boolean).join(" · ");
+        return `<div class="wdholder"><b>${txt(k.name || k.holder)}</b> ${HOW[k.source] ?? ""}${k.from ? ` from ${txt(k.from)}` : ""}${marks}
+          ${own}<div class="wdwhen">${how}</div></div>`;
+      }).join("");
+      return `<li><div><div class="wdsaid">“${txt(first.version)}”</div>${rows}</div></li>`;
+    }).join("");
     const takes = (l.takes ?? []).map((k) => `<li><div><b>${txt(k.who)}</b>: “${txt(k.take)}”</div>${k.when ? `<div class="wdwhen">${txt(k.when)}</div>` : ""}</li>`).join("");
     const told = [...l.told.facts.map((f) => `<li>True now: ${txt(f.text)}</li>`), ...l.told.hooks.map((h) => `<li>Could be noticed: ${txt(h.text)}</li>`)].join("");
     body.innerHTML = `${off}

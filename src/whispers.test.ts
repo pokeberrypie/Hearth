@@ -144,3 +144,41 @@ describe("gossip goes along the story's ties", () => {
     expect(listenerWeight("a maid", "Olenna Tyrell", { acquainted })).toBeLessThan(1);
   });
 });
+
+describe("gossip stays where people are", () => {
+  const where: Record<string, string> = { "Tywin Lannister": "the Red Keep, King's Landing", "Meryn Trant": "the Red Keep, King's Landing",
+    "Arys Oakheart": "Wrenhollow", "Emeric Hightower": "the Eyrie, the Vale" };
+  const samePlace = (a: string, b: string) => a.split(",")[0] === b.split(",")[0];
+  const placed = { where: (w: string) => where[w] ?? "", samePlace };
+  const acquainted = () => true;
+
+  test("nobody whispers to someone in another part of the realm — only writes, to someone dear to them", () => {
+    const k: Knowing = { ...SEEN, holder: "Tywin Lannister", source: "told", from: "a guard", at: undefined };
+    for (let i = 0; i < 30; i++) {
+      const r = gossipDay({ ...base, people: ["Arys Oakheart", "Emeric Hightower", "Meryn Trant"], knowings: [k], rng: dice(0, i / 30, 0.5), acquainted, ...placed });
+      for (const n of r) expect(["Arys Oakheart", "Emeric Hightower"]).not.toContain(n.holder);
+    }
+    expect(listenerWeight("Tywin Lannister", "Arys Oakheart", { acquainted }, true)).toBe(0);
+    expect(listenerWeight("Tywin Lannister", "Arys Oakheart", { acquainted, closeness: () => 80 }, true)).toBeGreaterThan(0);
+    expect(listenerWeight("a servant", "Arys Oakheart", { acquainted, closeness: () => 80 }, true)).toBe(0);
+  });
+
+  test("a servant is a servant somewhere: the Red Keep's do not tell the Eyrie's, nor Ser Emeric", () => {
+    const k: Knowing = { ...SEEN, holder: "a servant", source: "told", from: "Meryn Trant", at: "the Red Keep, King's Landing" };
+    for (let i = 0; i < 30; i++) {
+      const r = gossipDay({ ...base, people: ["Emeric Hightower"], knowings: [k], rng: dice(0, i / 30, 0.5), acquainted, ...placed });
+      for (const n of r) {
+        expect(n.holder).not.toBe("Emeric Hightower");
+        expect(n.at).toBe("the Red Keep, King's Landing");
+      }
+    }
+  });
+
+  test("a trace is found where it was left", () => {
+    const trace = { id: "pin", text: "a pin under the table", by: ["Meryn Trant"], day: 1, at: "the Red Keep, King's Landing" };
+    for (let i = 0; i < 30; i++) {
+      const r = gossipDay({ ...base, level: "chaotic", people: ["Emeric Hightower", "Arys Oakheart"], knowings: [], traces: [trace], rng: dice(0, i / 30, i / 30), ...placed });
+      for (const n of r) { expect(["Emeric Hightower", "Arys Oakheart"]).not.toContain(n.holder); expect(n.at).toBe(trace.at); }
+    }
+  });
+});
