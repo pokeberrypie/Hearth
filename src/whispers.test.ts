@@ -182,3 +182,32 @@ describe("gossip stays where people are", () => {
     }
   });
 });
+
+describe("gossip goes only to someone they would tell", () => {
+  const confides = (a: string, b: string) => a === "Jaime Lannister" && b === "Brienne of Tarth";
+  const acquainted = () => true;
+
+  test("standing in the same hall is no reason: Arys does not pass Tywin the kitchen talk", () => {
+    expect(listenerWeight("Arys Oakheart", "Tywin Lannister", { acquainted, confides })).toBe(0);
+    expect(listenerWeight("Jaime Lannister", "Brienne of Tarth", { acquainted, confides })).toBeGreaterThan(0);
+    // Their own blood, their own side.
+    expect(listenerWeight("Jaime Lannister", "Tywin Lannister", { acquainted, confides })).toBeGreaterThan(0);
+    expect(listenerWeight("Arys Oakheart", "Meryn Trant", { acquainted, confides, together: () => true })).toBeGreaterThan(0);
+    // Not kin for sharing a bastard's name, and not even kin when they loathe each other.
+    expect(listenerWeight("Jon Snow", "Ramsay Snow", { acquainted, confides })).toBe(0);
+    expect(listenerWeight("Jaime Lannister", "Tywin Lannister", { acquainted, confides, closeness: () => 20 })).toBe(0);
+  });
+
+  test("what nobody would repeat goes nowhere; a scandal goes first", () => {
+    const dull: Knowing = { ...SEEN, of: "dull", holder: "a maid" };
+    const hot: Knowing = { ...SEEN, of: "hot", holder: "a guard" };
+    const juice = (of: string) => (of === "dull" ? 0 : 3);
+    for (let i = 0; i < 20; i++) {
+      const r = gossipDay({ ...base, level: "natural", knowings: [dull, hot], rng: dice(i / 20, 0.5, 0.5), juice });
+      expect(r.every((k) => k.of === "hot")).toBe(true);
+    }
+    // The scandal is told first, whatever order they were learned in.
+    const one = gossipDay({ ...base, level: "natural", knowings: [{ ...SEEN, of: "small", holder: "a maid" }, hot], rng: dice(0), juice: (of) => (of === "small" ? 1 : 3) });
+    expect(one[0].of).toBe("hot");
+  });
+});

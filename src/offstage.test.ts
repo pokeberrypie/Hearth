@@ -811,6 +811,21 @@ describe("Living World, joined up: participants, discretion, the author's plan, 
       expect((await ledger()).whispers.map((k: any) => k.holder)).toEqual(["a kitchen maid"]);
     });
 
+    test("the tidy clears rumours that could never have travelled, and what was passed on from them", async () => {
+      seed();
+      const know = (id: string, who: string, from: string) => db.query("INSERT INTO chronicle (id, chat_id, kind, subject, title, data, visibility, source, created_at, day) VALUES (?, 'ch', 'knows', ?, 'a cloaked woman left the study', ?, 'private', 'offstage', ?, 0)")
+        .run(id, who, JSON.stringify({ of: "h1", source: from ? "told" : "saw", from, spreads: true, day: 0, by: ["Cersei Lannister"] }), Number(id.slice(1)));
+      know("k1", "Arys Oakheart", "");
+      know("k2", "Tywin Lannister", "Arys Oakheart"); // no reason to tell him
+      know("k3", "Jaime Lannister", "Tywin Lannister"); // his son, but Tywin never had it
+      know("k4", "a guard", "Arys Oakheart"); // the help: stays
+      expect((await ledger()).untold).toBe(2);
+      expect(await (await send("/api/chats/ch/offstage/whispers/tidy", "POST", {})).json()).toEqual({ cleared: 2 });
+      const l = await ledger();
+      expect(l.untold).toBe(0);
+      expect(l.whispers.map((k: any) => k.holder).sort()).toEqual(["Arys Oakheart", "a guard"]);
+    });
+
     test("each telling is said in the teller's words: whole, and drifting as it is passed on", async () => {
       seed();
       setSettings({ gossip_level: "chaotic" });
@@ -822,7 +837,7 @@ describe("Living World, joined up: participants, discretion, the author's plan, 
       const roll = Math.random;
       try {
         Math.random = () => 0.01;
-        answers = [act("rests | easy | none"), "1 | The maid says the Lannister guards were caught drinking the cellar dry"];
+        answers = [act("rests | easy | none"), "1 | 3 | guards robbing the cellar", "1 | The maid says the Lannister guards were caught drinking the cellar dry"];
         story = "Morning.";
         await (await send("/api/chats/ch/generate", "POST", { mode: "reply", content: "We wait." })).text();
         for (let i = 0; i < 50 && (await ledger()).whispers.length < 2; i++) await new Promise((r) => setTimeout(r, 20));
@@ -831,6 +846,8 @@ describe("Living World, joined up: participants, discretion, the author's plan, 
       expect(told.version).toBe("The maid says the Lannister guards were caught drinking the cellar dry");
       const asked = sent.filter((b) => !b.stream).map((b) => JSON.stringify(b.messages)).find((m) => m.includes("pass them on"));
       expect(asked).toContain("caught his men at the wine");
+      // Rated once, and shown with it.
+      expect(told.juice).toBe(3);
     });
   });
 });

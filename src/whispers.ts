@@ -93,6 +93,17 @@ export type GossipInput = {
    * the ties the story has, not from anyone to anyone.
    */
   acquainted?: (a: string, b: string) => boolean;
+  /**
+   * Whom someone would confide in: a person they are warm toward. Given, gossip between people the story names goes
+   * only to them, to their own faction and to their own family — not to everyone they have ever shared a room with.
+   * Arys Oakheart has stood guard in the same hall as Tywin Lannister; he does not pass him the kitchen talk.
+   */
+  confides?: (a: string, b: string) => boolean;
+  /**
+   * How much people would talk about it, by what it is about: 0 nothing anyone repeats, 1 small talk, 2 worth a word,
+   * 3 a scandal nobody can keep to themselves. Unrated is 2. The dull goes nowhere; the juicy goes first and furthest.
+   */
+  juice?: (of: string) => number | undefined;
   /** Where someone named is now, as the record has it; "" when it does not say. */
   where?: (who: string) => string;
   /** Whether two places are the same one. Given with where: nobody whispers to someone in another part of the world. */
@@ -112,6 +123,19 @@ function weighted<T>(list: { item: T; weight: number }[], rng: () => number): T 
 }
 
 export const isRole = (who: string) => ROLES.includes(who);
+
+/** Names a bastard or a commoner shares with strangers: two Snows are not brothers for it. */
+const COMMON_NAMES = new Set(["snow", "sand", "rivers", "stone", "flowers", "hill", "pyke", "waters", "storm", "smith"]);
+const surname = (n: string) => { const w = n.trim().split(/\s+/); return w.length > 1 ? w[w.length - 1].toLowerCase().replace(/[^a-z'-]/g, "") : ""; };
+/** Whether two people are family by their house's name: Tywin and Jaime Lannister, Emeric and Yvenna Hightower. */
+export function kin(a: string, b: string): boolean {
+  const x = surname(a);
+  return x.length > 2 && !COMMON_NAMES.has(x) && x === surname(b) && !isRole(a) && !isRole(b);
+}
+
+/** The spread of a rumour by how much there is to tell: nothing, small talk, a word, a scandal. */
+const JUICE = [0, 0.35, 1, 1.7];
+export const juiceOf = (o: Pick<GossipInput, "juice">, of: string) => Math.max(0, Math.min(3, Math.round(o.juice?.(of) ?? 2)));
 
 /** Where a holder is: a role where their knowing puts them, someone named where the record has them. "" for unknown. */
 export function placeOf(holder: string, at: string | undefined, o: Pick<GossipInput, "where">): string {
@@ -138,18 +162,22 @@ export function holderName(k: Pick<Knowing, "holder" | "at">): string {
  * before a stranger, a sworn brother before a rival, a servant to the other
  * servants; and nobody confides in someone they loathe.
  */
-export function listenerWeight(holder: string, to: string, o: Pick<GossipInput, "closeness" | "together" | "acquainted">, far = false): number {
-  // Across the realm, only by letter: to someone they are close enough to write to, now and then. A servant writes to
-  // no one, and no one writes to a servant.
-  if (far) return !isRole(holder) && !isRole(to) && (o.closeness?.(holder, to) ?? 50) >= 70 ? 0.3 : 0;
+export function listenerWeight(holder: string, to: string, o: Pick<GossipInput, "closeness" | "together" | "acquainted" | "confides">, far = false): number {
+  const near = o.closeness?.(holder, to) ?? 50;
+  const family = kin(holder, to);
+  // Across the realm, only by letter: to someone they are close enough to write to, or family they are not cold
+  // with. A servant writes to no one, and no one writes to a servant.
+  if (far) return !isRole(holder) && !isRole(to) && (near >= 70 || (family && near >= 50)) ? 0.3 : 0;
   if (isRole(holder) && isRole(to)) return 4; // below stairs, everyone talks to everyone
   // A servant carries what they heard upstairs, and a lord lets something slip to the help — now and then.
-  if (isRole(holder) || isRole(to)) return o.acquainted ? 0.5 : 1.5;
-  // Never to a stranger: someone they have no tie to at all does not hear it from them.
-  if (o.acquainted && !o.acquainted(holder, to) && !o.together?.(holder, to)) return 0;
-  const near = o.closeness?.(holder, to) ?? 50;
-  if (near < 30) return 0.2;
-  return 1 + Math.max(0, near - 50) / 10 + (o.together?.(holder, to) ? 2 : 0);
+  if (isRole(holder) || isRole(to)) return o.acquainted || o.confides ? 0.5 : 1.5;
+  // Nobody confides in someone they cannot stand, kin or not.
+  if (near < 30) return o.confides ? 0 : 0.2;
+  const sworn = !!o.together?.(holder, to);
+  // Only to someone they have a reason to tell: a friend, their own side, their own blood.
+  if (o.confides) { if (!o.confides(holder, to) && !sworn && !family) return 0; }
+  else if (o.acquainted && !o.acquainted(holder, to) && !sworn) return 0;
+  return 1 + Math.max(0, near - 50) / 10 + (sworn ? 2 : 0) + (family ? 1.5 : 0);
 }
 
 /** Whom someone would shield: a person they are devoted to, among those who did it. */
@@ -206,11 +234,13 @@ export function gossipDay(o: GossipInput): Knowing[] {
       spreads: !refuses(finder, t.by), day: o.day, by: t.by, ...(isRole(finder) && there ? { at: there } : {}) });
   }
 
-  // Told: each rumour still going around may be passed on, once a day, by someone willing to — a step further from the truth.
-  for (const k of o.knowings) {
+  // Told: each rumour still going around may be passed on, once a day, by someone willing to — a step further from the
+  // truth. The juiciest first, and likelier to be passed on; what nobody would repeat is not.
+  const byJuice = o.knowings.map((k, i) => ({ k, i, j: juiceOf(o, k.of) })).sort((a, b) => b.j - a.j || a.i - b.i);
+  for (const { k, j } of byJuice) {
     if (out.length >= rate.perDay) break;
-    if (!k.spreads || !active(k, o.day, o.decayDays) || k.by.includes(k.holder)) continue;
-    if (o.rng() >= rate.spread) continue;
+    if (!j || !k.spreads || !active(k, o.day, o.decayDays) || k.by.includes(k.holder)) continue;
+    if (o.rng() >= Math.min(0.95, rate.spread * JUICE[j])) continue;
     // Someone devoted to whoever did it tells no one but them: a warning, not gossip.
     const shield = loyalTo(k.holder, k.by, o);
     // The servants they could tell are the ones where they are; anyone named, wherever the record has them.

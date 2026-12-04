@@ -35,7 +35,7 @@ import { dirname, join } from "node:path";
 import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { buildParts, buildMessages, buildPostHistory, estimateTokens, macros, stripSpeakerLabel, windowOf, type Character } from "./prompt";
 import { namedIn, recall, recallBrief, related } from "./recall";
-import { active as stillGoing, gossipDay, gossipOf, holderName, isRole, told as knowingTold, willSpread, type Knowing } from "./whispers";
+import { active as stillGoing, gossipDay, gossipOf, holderName, isRole, juiceOf, kin, listenerWeight, told as knowingTold, willSpread, type Knowing } from "./whispers";
 import { entryFromNote, freshCount, isDue, messagesForNote, notePrompt, parseNote, NOTE_SYSTEM, type Scope } from "./autolore";
 import { CARRY_SYSTEM, carryEntry, carryPrompt, carriedTitle, cleanSummary, recentFor, tailBudget } from "./carryon";
 import { normaliseExtension, runServerHook, type Extension } from "./extensions";
@@ -6048,13 +6048,17 @@ async function offstageTurnOf(chatId: string, o: { manual?: boolean; midday?: bo
         ...(dataOf(e).at ? { at: String(dataOf(e).at) } : {}) }));
     // Where everyone is now: whispers go to people within reach, and across the realm only by letter.
     const placeNow = statusOf(entries);
+    // How much there is to tell, rated once for each thing known: the dull goes nowhere, the scandal everywhere.
+    const rated = await rateGossip(knowings, entries, conn, fold, player, { message_id: trigger, day: at.day, minute: at.minute }, () => t++);
+    if (rated.length) { copyChronicle(rated, chatId); entries = chronicleOf(chatId); }
+    const juice = juiceMap(entries);
     const fresh = gossipDay({ level: g, distortion: Number(s.gossip_distortion) || 0, misinformation: s.gossip_misinfo !== "0",
       decayDays: Number(s.gossip_decay) > 0 ? Number(s.gossip_decay) : 10, day: at.day, knowings, traces,
       people: (() => { const dead = deadIn(entries); return peopleOfChat(chatId).filter((p) => !dead.has(p)); })(), player, rng: Math.random,
       // Along the story's own ties: how each feels about the other, and who stands together.
       closeness: (() => { const b = new Map(bondsOf(entries).map((x) => [`${x.from}\u0000${x.to}`, x.score])); return (f: string, t: string) => b.get(`${f}\u0000${t}`) ?? 50; })(),
       together: (() => { const fs = factionsOf(entries).map((f) => f.members); return (x: string, y: string) => fs.some((m) => m.includes(x) && m.includes(y)); })(),
-      acquainted: acquaintance(entries),
+      acquainted: acquaintance(entries), confides: confidants(entries), juice: (of: string) => juice.get(of),
       where: (who: string) => String((placeNow[who] as any)?.location?.title ?? ""), samePlace });
     const base = { message_id: trigger, day: at.day, minute: at.minute, source: "offstage", visibility: "private" };
     // Each telling in the teller's words: a sentence that says who and what, drifting as far as the telling garbled it.
@@ -6117,7 +6121,7 @@ async function retell(fresh: Knowing[], conn: any, fold: boolean, names: string[
     "- A whole sentence or two that stands on its own: who it is about and what happened, as far as they could know it — by name, or as they would describe the person (\"one of the Kingsguard\", \"Lord Bolton's man\"). Never a bare he or his with nobody named; where the words do not say who, keep it vague, never guess a name.",
     "- garbled none: the same facts, only made whole. a little: one detail drifts — a number, a time, a place, who was with whom. badly: it has grown in the telling — exaggerated, details swapped, a motive guessed at — but still the same event underneath.",
     "- Where they now think someone was behind it, the telling puts it on them.",
-    "- In plain words, the way gossip is said; no quotation marks.",
+    "- In plain words, the way gossip is said — the juicy part first; no quotation marks.",
   ].filter((l) => l !== null).join("\n");
   let said = "", thought = "";
   try {
@@ -6141,6 +6145,74 @@ async function retell(fresh: Knowing[], conn: any, fold: boolean, names: string[
  * feeling about the teller was as good a listener as a friend, and a secret went from a lord to someone he had never
  * met as readily as to his brother.
  */
+/**
+ * Whom each would confide in, by how they feel: someone they are warm toward, or someone devoted to them whom they
+ * do not mind. With their faction and their family (see listenerWeight), these are the only people the named tell.
+ */
+function confidants(entries: ChronicleEntry[]): (a: string, b: string) => boolean {
+  const score = new Map(bondsOf(entries).map((b) => [`${b.from}\u0000${b.to}`, b.score]));
+  const of = (a: string, b: string) => score.get(`${a}\u0000${b}`);
+  return (a: string, b: string) => (of(a, b) ?? 0) >= 60 || ((of(b, a) ?? 0) >= 65 && (of(a, b) ?? 50) >= 50);
+}
+
+/** How much people would talk about each thing known, as rated: 0 to 3, by what it is about. */
+function juiceMap(entries: ChronicleEntry[]): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const e of liveEntries(entries)) if (e.kind === "gossip" && dataOf(e).of) m.set(String(dataOf(e).of), Number(dataOf(e).juice) || 0);
+  return m;
+}
+
+/**
+ * Rate what is newly known for how much people would talk about it — once each, one call for all. A guard's men at
+ * the wine is small talk; the queen's brother leaving her chambers at dawn is not. What nobody would repeat stops
+ * where it is; the juiciest are told first and furthest (see gossipDay), and the dull never reach the narrator.
+ */
+async function rateGossip(knowings: Knowing[], entries: ChronicleEntry[], conn: any, fold: boolean, player: string,
+  base: { message_id: string | null; day: number; minute: number }, next: () => number): Promise<ChronicleEntry[]> {
+  const done = juiceMap(entries);
+  const items = new Map<string, Knowing>();
+  for (const k of [...knowings].reverse()) {
+    if (done.has(k.of) || !k.of || items.has(k.of)) continue;
+    // The first-hand version where there is one: what was seen or found, not the third retelling.
+    items.set(k.of, knowings.find((x) => x.of === k.of && x.source !== "told") ?? k);
+    if (items.size >= 12) break;
+  }
+  if (!items.size) return [];
+  const list = [...items.values()];
+  const central = [player, ...agendasOf(entries).filter((g) => g.status === "active").map((g) => g.who)].filter(Boolean);
+  const prompt = [
+    player ? `The story is about ${player}.` : "",
+    central.length > 1 ? `The people at its centre: ${[...new Set(central)].slice(0, 16).join(", ")}.` : "",
+    "Each of these is something someone saw, found or was told. Say how much people would talk about it.",
+    ...list.map((k, n) => `${n + 1}. «${k.version.replace(/\s+/g, " ").slice(0, 400)}»${k.by.length ? ` (it concerns ${k.by.join(", ")})` : ""}`),
+    "",
+    "Answer with one line for each, and nothing else:",
+    "N | 0 or 1 or 2 or 3 | why, in a few words",
+    "",
+    "3: a scandal nobody can keep to themselves — a secret out, a betrayal, an affair, a crime, someone powerful caught out or brought low, a danger, a death, a match or a falling-out among the great.",
+    "2: worth a word — a quarrel, someone where they should not be, a favour asked, a stranger asking questions, a slight, a change in someone.",
+    "1: small talk, passed on only when there is nothing better.",
+    "0: nothing anyone would repeat — ordinary business, a meal, a walk, a duty done.",
+    "Who it is about weighs: the great, and the people at the story's centre, make the same thing juicier. Do not flatter the list: most of what happens is 0 or 1.",
+  ].filter(Boolean).join("\n");
+  let said = "", thought = "";
+  try {
+    ({ said, thought } = await askOffstage(conn, fold, "You know what people talk about. Only the numbered lines asked for.", prompt,
+      (_s, th) => /^\W*\d+\W*\|\s*[0-3]/m.test(fielded(th))));
+  } catch {
+    return [];
+  }
+  const out: ChronicleEntry[] = [];
+  for (const raw of fielded(withoutThinking(said).trim() || thought).split(/\r?\n/)) {
+    const m = /^\W*(\d+)\W*\|\s*([0-3])\b\s*(?:\|\s*(.*))?$/.exec(raw.trim());
+    const k = m ? list[Number(m[1]) - 1] : undefined;
+    if (!k || out.some((e) => dataOf(e).of === k.of)) continue;
+    out.push(normaliseChronicleEntry({ ...base, id: uid(), kind: "gossip", subject: "", title: clip(m![3] ?? "", 200),
+      source: "offstage", visibility: "private", created_at: next(), data: { of: k.of, juice: Number(m![2]) } }));
+  }
+  return out;
+}
+
 function acquaintance(entries: ChronicleEntry[]): (a: string, b: string) => boolean {
   const pairs = new Set<string>();
   const tie = (a: string, b: string) => { if (a && b && a !== b) { pairs.add(`${a}\u0000${b}`); pairs.add(`${b}\u0000${a}`); } };
@@ -6405,12 +6477,14 @@ function offstageBrief(chatId: string, entries: ChronicleEntry[]): string[] {
     const here = new Set(chat ? peopleOf(chat).filter((p) => p.present && p.note !== "the player" && isHereNow(p.name)).map((p) => p.name) : []);
     const decay = Number(s.gossip_decay) > 0 ? Number(s.gossip_decay) : 10;
     // Not what they saw here with the player: the story has that already. What they carry in from elsewhere.
-    // Those touching the player's character or someone in the room first: the ones a person here would bring up.
+    // Those touching the player's character or someone in the room first, then the juiciest; nothing nobody would repeat.
+    const juice = juiceMap(entries);
     const player = chat ? whoAmI(chat.persona_id)?.name ?? "" : "";
     const near = [player, ...here].filter(Boolean);
     const touches = (k: Knowing) => near.some((n) => n !== k.holder && (meansPerson(k.version, n) || k.blames === n || k.by.includes(n)));
     const rumours = knowingsOf(entries).filter((k) => here.has(k.holder) && !k.by.includes(k.holder) && !(k.scene && k.source === "saw")
-      && stillGoing(k, day, decay * 2)).reverse().sort((a, b) => Number(touches(b)) - Number(touches(a))).slice(0, 5);
+      && stillGoing(k, day, decay * 2) && juiceOf({ juice: (of) => juice.get(of) }, k.of) > 0)
+      .reverse().sort((a, b) => Number(touches(b)) - Number(touches(a)) || juiceOf({ juice: (of) => juice.get(of) }, b.of) - juiceOf({ juice: (of) => juice.get(of) }, a.of)).slice(0, 5);
     if (rumours.length) {
       out.push(`What some of the people here have seen or heard — each knows only their own, and it may be wrong. It is theirs to use: within the next few replies, let at least one of them bring something up, act on it, or let it sharpen how they treat someone — a pointed question, a jab, a warning, a lie, a bargain — the way they would. It is not the truth, and the player's character knows only what they are told in the story: ${rumours.map((k) => knowingTold(k, "narrator")).join("; ")}.`);
     }
@@ -6678,7 +6752,9 @@ api.get("/chats/:id/offstage", (c) => {
       return { watching: (ch?.offstage_day ?? -1) >= 0, messages: messagesUntilMidday(chatId) };
     })(),
     // Who knows what: every version, where it came from, and whether it is still going around.
-    whispers: knowingsOf(entries).reverse().slice(0, 80).map((k) => ({ ...k, name: holderName(k), role: isRole(k.holder) })),
+    whispers: (() => { const j = juiceMap(entries); return knowingsOf(entries).reverse().slice(0, 80).map((k) => ({ ...k, name: holderName(k), role: isRole(k.holder), juice: j.get(k.of) })); })(),
+    // Rumours that, by the rules as they are now, could never have been told: what the tidy button would clear.
+    untold: untold(entries).length,
     // What the people in the scene made of what happened there, newest first.
     takes: live.filter((e) => e.kind === "take" && e.subject && e.title).reverse().slice(0, 30).map((e) => ({ who: e.subject, take: e.title, when: when(e) })),
     // Names the world treats as no one (src/persons.ts), and whether that was the author's word or Hearth's reading.
@@ -6831,6 +6907,41 @@ api.post("/chats/:id/offstage/goals/clear", (c) => {
   const undo = db.query("UPDATE chronicle SET undone_at = ? WHERE id = ?");
   db.transaction(() => { for (const e of gone) undo.run(t, e.id); })();
   return c.json({ cleared: ended.size });
+});
+
+/**
+ * Rumours that could not have travelled, by the rules as they now stand: told across the realm by someone who would
+ * not write, or to someone the teller had no reason to tell — and everything passed on from those. Before, anyone who
+ * had shared a room was a listener, and Tywin Lannister heard the kitchen talk from Ser Arys.
+ */
+function untold(entries: ChronicleEntry[]): ChronicleEntry[] {
+  const status = statusOf(entries);
+  const where = (who: string) => String((status[who] as any)?.location?.title ?? "");
+  const score = new Map(bondsOf(entries).map((b) => [`${b.from}\u0000${b.to}`, b.score]));
+  const factions = factionsOf(entries).map((f) => f.members);
+  const o = { closeness: (a: string, b: string) => score.get(`${a}\u0000${b}`) ?? 50, confides: confidants(entries),
+    together: (a: string, b: string) => factions.some((m) => m.includes(a) && m.includes(b)) };
+  const told = liveEntries(entries).filter((e) => e.kind === "knows" && e.subject && dataOf(e).source === "told");
+  const bad = new Set<string>();
+  const held = (who: string, of: string) => `${who}\u0000${of}`;
+  const gone = new Set<string>();
+  for (const e of told) {
+    const from = String(dataOf(e).from ?? ""), to = e.subject!, of = String(dataOf(e).of ?? "");
+    if (!from) continue;
+    const far = !isRole(from) && !isRole(to) && !!where(from) && !!where(to) && !samePlace(where(from), where(to));
+    const named = !isRole(from) && !isRole(to);
+    // Only between the named: a servant's word is where it is, and the old servants were not placed at all.
+    if ((named && listenerWeight(from, to, o, far) === 0) || gone.has(held(from, of))) { bad.add(e.id); gone.add(held(to, of)); }
+  }
+  return told.filter((e) => bad.has(e.id));
+}
+
+api.post("/chats/:id/offstage/whispers/tidy", (c) => {
+  const gone = untold(chronicleOf(c.req.param("id")));
+  const t = now();
+  const undo = db.query("UPDATE chronicle SET undone_at = ? WHERE id = ?");
+  db.transaction(() => { for (const e of gone) undo.run(t, e.id); })();
+  return c.json({ cleared: gone.length });
 });
 
 /** A day offstage, now: for trying it, and for when the story wants the world to move. */

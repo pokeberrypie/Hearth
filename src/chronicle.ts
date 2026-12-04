@@ -35,7 +35,9 @@ export const KINDS = ["event", "time", "set", "status", "bond", "faction", "stan
   // Something offstage that makes a planned scene impossible as written: a question for the author.
   "conflict",
   // What someone in the scene privately made of what just happened there: their own take, never told.
-  "take"] as const;
+  "take",
+  // How much people would talk about something someone knows: rated once, it decides how far the rumour goes.
+  "gossip"] as const;
 
 /**
  * Bonds run from 0 to 100 and start in the middle: a stranger is neither

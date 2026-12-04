@@ -131,6 +131,7 @@ export const OFFSTAGE_SYSTEM = [
   "PLAN | the number of a planned scene, if one is listed | supports or complicates or conflicts | how, in a few words",
   "",
   "Rules:",
+  "- Whoever they deal with is someone they plausibly would: their own household, family, sworn brothers, allies, friends, those they do business with, or someone they have a clear reason to seek out and the standing to reach — where they are, or by letter. A lord does not pass the time with another house's knight; nobody seeks out a stranger without a reason.",
   "- ACT is only what this person does themselves. Never what the player's character does, says, thinks or feels. Where ACT names them, it is by their name as given here, never a title or byname.",
   "- easy: it simply happens (writing a letter, a walk, a word with a friend). uncertain or hard: it could fail (bribing a loyal servant, a theft, a lie to someone sharp).",
   "- The last field of ACT is the harm it would do to the player's character: none, social (their name, standing, friendships), physical (their body or freedom), grave (death, maiming, imprisonment for good).",

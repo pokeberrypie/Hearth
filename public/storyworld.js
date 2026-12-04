@@ -645,7 +645,9 @@ async function paintOffstage() {
         return `<div class="wdholder"><b>${txt(k.name || k.holder)}</b> ${HOW[k.source] ?? ""}${k.from ? ` from ${txt(k.from)}` : ""}${marks}
           ${own}<div class="wdwhen">${how}</div></div>`;
       }).join("");
-      return `<li><div><div class="wdsaid">“${txt(first.version)}”</div>${rows}</div></li>`;
+      const JUICE = ["nobody would repeat it", "small talk", "worth a word", "a scandal"];
+      const rated = ks[0].juice ?? null;
+      return `<li><div><div class="wdsaid">“${txt(first.version)}”</div>${rated === null ? "" : `<div class="wdwhen">${JUICE[rated] ?? ""}</div>`}${rows}</div></li>`;
     }).join("");
     const takes = (l.takes ?? []).map((k) => `<li><div><b>${txt(k.who)}</b>: “${txt(k.take)}”</div>${k.when ? `<div class="wdwhen">${txt(k.when)}</div>` : ""}</li>`).join("");
     const told = [...l.told.facts.map((f) => `<li>True now: ${txt(f.text)}</li>`), ...l.told.hooks.map((h) => `<li>Could be noticed: ${txt(h.text)}</li>`)].join("");
@@ -659,7 +661,7 @@ async function paintOffstage() {
       ${news ? `<div class="wdkicker">News on its way to you</div><ul class="wdledger">${news}</ul>` : ""}
       ${threads ? `<div class="wdkicker">Threads, behind the scenes</div><ul class="wdledger">${threads}</ul>` : ""}
       ${takes ? `<div class="wdkicker">What they made of it</div><ul class="wdledger">${takes}</ul>` : ""}
-      ${whispers ? `<div class="wdkicker">Who knows what</div><ul class="wdledger">${whispers}</ul>` : ""}
+      ${whispers ? `<div class="wdrow"><span class="wdkicker">Who knows what</span>${l.untold ? `<button type="button" class="linkish" id="wdTidyWhispers" title="Rumours told across the realm, or to someone the teller had no reason to tell — and what was passed on from them">Clear ${l.untold} that couldn't have travelled</button>` : ""}</div><ul class="wdledger">${whispers}</ul>` : ""}
       ${(l.notPeople ?? []).length ? `<div class="wdkicker">Not people</div>
         <p class="hint">Left out of the world: they hear nothing, tell nothing, are blamed for nothing and want nothing.</p>
         <ul class="wdledger">${l.notPeople.map((n) => `<li class="wdrow"><span>${txt(n.who)} <span class="wdwhen">· ${n.byYou ? "you set them aside" : "Hearth read them as no one"}</span></span>
@@ -701,6 +703,7 @@ async function paintOffstage() {
     b.onclick = () => goalCall(`/chats/${S.chatId}/offstage/news/${b.dataset.newsskip}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "skip" }) });
   }
     $("#wdClearGoals")?.addEventListener("click", () => goalCall(`/chats/${S.chatId}/offstage/goals/clear`, { method: "POST" }));
+    $("#wdTidyWhispers")?.addEventListener("click", () => goalCall(`/chats/${S.chatId}/offstage/whispers/tidy`, { method: "POST" }));
   for (const b of body.querySelectorAll("[data-giveup]")) {
     b.onclick = async () => { await api(`/chats/${S.chatId}/offstage/goal/${b.dataset.giveup}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ status: "abandoned" }) }); paintOffstage(); };
   }
