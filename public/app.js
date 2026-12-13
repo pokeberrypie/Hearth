@@ -1132,7 +1132,7 @@ function fit(el, title, full, note, wrap = false) {
   const nameless = /^(the|a|an|of|my|our|house|lord|lady|ser|sir|king|queen|prince|princess|maester|septa|septon|grand|old|young|little|big|saint|st\.?|dr\.?|mr\.?|mrs\.?|ms\.?|captain|commander)$/i.test(lead) || lead.length <= 2;
   if (wrap || (nameless && lead !== full.trim())) {
     el.classList.add("twoline");
-    if (shrinkTo(1.2, 0.8)) return done(false);
+    if (shrinkTo(1.1, 0.8)) return done(false);
     // A third line only for a name that will not go into two at a size worth
     // reading; still every word of it, which a first word alone would not be.
     el.classList.add("threeline");

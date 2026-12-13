@@ -4432,6 +4432,8 @@ dialog {
   overflow-wrap: anywhere;
 }
 #barTitle.twoline.threeline { max-height: 3.7em; }
+/* The lines are counted in fitBarTitle, so nothing needs cutting off here — and cutting halved the branch dot. */
+#barTitle.twoline { overflow: visible; }
 
 /**
  * The sign, when it is also the door. Shelf only — see paintModeSwitch.
@@ -8206,6 +8208,8 @@ body[data-msgstyle="banner"] .plate:has(> .inlay .blank) > .inlay { float: left;
 }
 .bar:has(#worldLine:not([hidden])) .title,
 .bar:has(#worldLine:not([hidden])) .barside { padding-bottom: 1.15rem; }
+/* A name on two or three lines fills the room above the date and sat right on it: lifted clear. */
+.bar:has(#worldLine:not([hidden])) .title:has(#barTitle.twoline) { padding-bottom: 1.75rem; }
 .titlestack .worldline > span { display: inline; }
 /* How many readings wait for you: a small count, not words that need room. */
 /* A true circle for one digit, a pill for more; the title face's lining
