@@ -1046,6 +1046,10 @@ function setBarTitle(text, { title = "", branched = false, wrap = false } = {}) 
   el.dataset.wrap = wrap ? "1" : "";
   el.classList.toggle("branched", branched);
   fitBarTitle();
+  // Measured in a face that is not on screen yet: measured again once it is.
+  const face = getComputedStyle(el);
+  const spec = `${face.fontWeight} 16px ${face.fontFamily}`;
+  try { if (document.fonts && !document.fonts.check(spec)) document.fonts.load(spec).then(() => fitBarTitle(), () => {}); } catch {}
 }
 
 let fitting = false;
@@ -1068,8 +1072,22 @@ function fit(el, title, full, note, wrap = false) {
   // No slack on the width. It used to allow a pixel, and the browser does not:
   // a name 179px wide in a 178px box was counted as fitting and then drawn as
   // "Wrenhollo…" — cut off by the ellipsis, the one thing this is here to stop.
-  const fits = () => el.scrollWidth <= el.clientWidth &&
-    (!el.classList.contains("twoline") || el.scrollHeight <= el.clientHeight + 1);
+  // On two or three lines, counted as lines rather than measured as height: a box only a hair taller than two lines
+  // failed by a rounded pixel on a phone at every size, and the name fell through to one line and an ellipsis.
+  // And measured by the words, not the box: the branch dot hangs past the last word on purpose, and counted in the
+  // box's width it failed every size, sending a branched chat's name to one line and an ellipsis.
+  const words = () => {
+    const r = document.createRange();
+    r.selectNodeContents(el);
+    return [...r.getClientRects()].filter((x) => x.width > 0);
+  };
+  const fits = () => {
+    if (!el.classList.contains("twoline")) return el.scrollWidth <= el.clientWidth;
+    const box = el.getBoundingClientRect();
+    const rects = words();
+    return rects.every((x) => x.left >= box.left - 0.5 && x.right <= box.right + 0.5)
+      && new Set(rects.map((x) => Math.round(x.top))).size <= (el.classList.contains("threeline") ? 3 : 2);
+  };
   const shrinkTo = (from, to) => {
     for (let size = from; size >= to; size -= 0.05) {
       el.style.fontSize = `${size.toFixed(2)}rem`;
@@ -1169,6 +1187,10 @@ new ResizeObserver(() => {
 // Cinzel arrives after the first paint, and every width measured before it
 // lands was measured in a fallback face that is not the one on screen.
 document.fonts?.ready.then(fitBarTitle);
+// And not only at start: the bold face the name is set in can arrive later, the first time a chat's name is drawn,
+// long after "ready" has come and gone. Measured in the stand-in face, "The Champion of the Hand" fitted on one line,
+// and was drawn "The Champion o…" in the real one.
+document.fonts?.addEventListener?.("loadingdone", () => { if (!fitting) fitBarTitle(); });
 
 function stick(force = false) {
   const s = $("#scroll");

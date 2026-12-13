@@ -4427,10 +4427,11 @@ dialog {
   text-overflow: clip;
   text-align: center;
   line-height: 1.08;
-  max-height: 2.2em;
+  /* Room to spare over the lines it holds: how many lines it is allowed is counted in fitBarTitle, not measured. */
+  max-height: 2.5em;
   overflow-wrap: anywhere;
 }
-#barTitle.twoline.threeline { max-height: 3.3em; }
+#barTitle.twoline.threeline { max-height: 3.7em; }
 
 /**
  * The sign, when it is also the door. Shelf only — see paintModeSwitch.
