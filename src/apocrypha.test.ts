@@ -54,6 +54,15 @@ describe("the bookmark", () => {
     // Finishing it again goes past the scenes already played, not back through them.
     expect(advance(BOOK, m, "done").scene).toBe("s9");
   });
+
+  test("on to the next means forward, even with a scene left open behind the story", () => {
+    // Jumped ahead by hand to s9, s7 never played: finishing s8 goes to s9, not back to s7.
+    let m = jumpTo(BOOK, { ...startBookmark(BOOK), done: [] }, "s8");
+    expect(advance(BOOK, m, "done").scene).toBe("s9");
+    // Only once the book has run out does it go back for the one left open.
+    m = advance(BOOK, advance(BOOK, m, "done"), "done");
+    expect(m.scene).toBe("s7");
+  });
 });
 
 describe("what the model is told", () => {

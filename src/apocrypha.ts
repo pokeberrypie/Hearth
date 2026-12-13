@@ -134,7 +134,19 @@ export function advance(book: Apocryphon, mark: Bookmark, how: "done" | "skipped
   if (!mark.scene) return mark;
   const done = how === "done" ? [...new Set([...mark.done, mark.scene])] : mark.done.filter((x) => x !== mark.scene);
   const skipped = how === "skipped" ? [...new Set([...mark.skipped, mark.scene])] : mark.skipped.filter((x) => x !== mark.scene);
-  return { ...mark, done, skipped, scene: firstOpen(book, done, skipped) };
+  return { ...mark, done, skipped, scene: nextOpen(book, mark.scene, done, skipped) };
+}
+
+/**
+ * The next scene still open after this one, in the book's order. Only past the last scene does it go back for one
+ * left open earlier. Before, it was always the first open scene in the whole book: with one left open behind the
+ * story (a scene added to an earlier chapter later, or one gone back to by hand), "Scene done — on to the next"
+ * went backwards instead, to somewhere off the top of the list, and looked like it did nothing.
+ */
+function nextOpen(book: Apocryphon, from: string, done: string[], skipped: string[]): string {
+  const closed = new Set([...done, ...skipped]);
+  const all = scenesOf(book).map(({ scene }) => scene.id);
+  return all.slice(all.indexOf(from) + 1).find((id) => !closed.has(id)) ?? firstOpen(book, done, skipped);
 }
 
 /** Choosing a scene by hand: it becomes the current one, and is reopened if it was closed. */
