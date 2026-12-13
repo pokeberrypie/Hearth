@@ -1105,7 +1105,11 @@ function fit(el, title, full, note, wrap = false) {
    * like that goes onto two lines instead, at whatever size lets both fit in
    * the bar's height, and every word of it stays.
    */
-  if (wrap) {
+  // Nor does a name whose first word is not a name: "The Lion's Bargain" cut to its first word is "The", and a
+  // character called "Ser Davos Seaworth" is not "Ser". Those wrap too, whoever's they are.
+  const lead = full.trim().split(/\s+/)[0] ?? "";
+  const nameless = /^(the|a|an|of|my|our|house|lord|lady|ser|sir|king|queen|prince|princess|maester|septa|septon|grand|old|young|little|big|saint|st\.?|dr\.?|mr\.?|mrs\.?|ms\.?|captain|commander)$/i.test(lead) || lead.length <= 2;
+  if (wrap || (nameless && lead !== full.trim())) {
     el.classList.add("twoline");
     if (shrinkTo(1.2, 0.8)) return done(false);
     // A third line only for a name that will not go into two at a size worth
@@ -1127,6 +1131,12 @@ function fit(el, title, full, note, wrap = false) {
    * allowed to stay large enough to read.
    */
   const first = full.split(/\s+/)[0];
+  if (nameless) {
+    // Nothing to cut it down to: as much of the whole name as fits, with the rest on the tooltip.
+    el.textContent = full;
+    el.style.fontSize = "0.85rem";
+    return done(true);
+  }
   if (first && first !== full) {
     el.textContent = first;
     // Starting from 1.2 rather than 1.7: this rung is reached on the narrowest

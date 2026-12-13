@@ -3084,6 +3084,11 @@ body[data-msgstyle="page"] #thread.picking .msg.picked {
   border-radius: 50%;
   background: var(--lumiverse-primary-muted);
 }
+/* The dot is not part of the name, so it does not move it off the middle of the bar: on one line the name takes
+   the same room on its left to balance it; on two, the dot hangs past the last word and takes no room at all, or
+   it pushed that line left of the one above. */
+.bar h1.branched:not(.twoline) { padding-left: calc(6px + 0.5rem); }
+#barTitle.twoline.branched::after { margin-right: calc(-6px - 0.5rem); }
 
 /* ---- dialogs follow the theme -------------------------------------------- */
 
