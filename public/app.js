@@ -839,7 +839,10 @@ function speakerOf(m) {
      * table that reads as four turns by "You" — a transcript nobody can
      * follow, including the narrator, which is handed the same names.
      */
-    if (m.name && m.name !== S.personaName) return { name: m.name, avatar: m.avatar || "" };
+    if (m.name && m.name !== S.personaName) {
+      // Signed with who wrote it: their own face, if they are one of your personas.
+      return { name: m.name, avatar: m.avatar || personaCache.find((p) => p.name === m.name)?.avatar || "" };
+    }
     // At somebody else's table an unsigned turn is the host's, never this
     // guest's: the host's own turns are saved without a name.
     if (GUEST.on) {
@@ -1364,6 +1367,10 @@ async function openChat(id) {
   S.cast = Array.isArray(members) ? members : [];
   S.speaker = null;
   chatMeta = chat;
+  // Whoever this chat is played as, before a single turn is drawn: its own persona, not whichever one is active
+  // for the library. Before, only pressing Save in the chat's settings did this, and a reload went back to the
+  // active persona — every one of your turns in the chat relabelled as someone else.
+  await useChatPersona();
   applyChatWallpaper();
   applyChatRoom();
   refreshTaleNav();
@@ -8341,17 +8348,39 @@ $("#modelCustom").onclick = async () => {
 
 let editingPersona = null;
 
+/** Every persona, as last fetched: whose face goes with a turn signed with their name. */
+let personaCache = [];
+
+/**
+ * The open chat's own persona, if it has one, as the "you" of this chat: the name and face your unsigned turns are
+ * drawn with. Without one, the library's active persona, as before.
+ */
+async function useChatPersona() {
+  const id = chatMeta?.persona_id;
+  if (!id) return;
+  if (!personaCache.some((p) => p.id === id)) {
+    const list = await api("/personas");
+    if (Array.isArray(list)) personaCache = list;
+  }
+  const me = personaCache.find((p) => p.id === id);
+  if (me) { S.personaName = me.name; S.personaAvatar = me.avatar || ""; }
+}
+
 async function refreshPersonas() {
   const list = await api("/personas");
   if (!Array.isArray(list)) return;
+  personaCache = list;
   activePersonaId = null;
   const el = $("#personaList");
   el.innerHTML = list.length ? "" : `<p class="hint">No personas yet. Make one so characters know who you are.</p>`;
   list.forEach((p) => {
     if (p.is_active) {
-      S.personaName = p.name;
-      S.personaAvatar = p.avatar || "";
       activePersonaId = p.id;
+      // Inside a chat with a persona of its own, that one stays "you".
+      if (!(S.chatId && chatMeta?.persona_id && list.some((x) => x.id === chatMeta.persona_id))) {
+        S.personaName = p.name;
+        S.personaAvatar = p.avatar || "";
+      }
     }
     const b = document.createElement("button");
     b.className = "item withface" + (p.is_active ? " active" : "");
@@ -9927,7 +9956,7 @@ async function loadSettings() {
   for (const id of Object.keys(providerMeta)) modelFor[id] = s["model_" + id] ?? "";
   // A library from before this remembers one model, the current provider's.
   if (s.model && !modelFor[s.provider]) modelFor[s.provider] = s.model;
-  S.personaName = s.persona_name || "You";
+  if (!chatMeta?.persona_id) S.personaName = s.persona_name || "You";
   setModelLabel(s.model);
 
   applyMode(s.mode);
@@ -10122,7 +10151,7 @@ async function saveSettings() {
     headers: { "content-type": "application/json" },
     body: JSON.stringify(patch),
   });
-  S.personaName = patch.persona_name || "You";
+  if (!chatMeta?.persona_id) S.personaName = patch.persona_name || "You";
 }
 
 $("#saveSettings").onclick = async () => {

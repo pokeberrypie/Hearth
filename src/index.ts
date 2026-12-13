@@ -1509,8 +1509,10 @@ api.post("/chats/:id/generate", async (c) => {
   let userMessageId: string | null = null;
   if (mode === "reply" && content.trim()) {
     userMessageId = uid();
+    // Signed with who said it, as it is said: the record keeps it, whatever the chat is played as later. Before,
+    // turns were saved unsigned and drawn with whoever was "you" at the time of looking.
     db.query("INSERT INTO messages (id, chat_id, role, name, content, created_at, tokens) VALUES (?,?,?,?,?,?,?)")
-      .run(userMessageId, chatId, "user", "", content.trim(), t, Math.round(content.trim().length / 4));
+      .run(userMessageId, chatId, "user", whoAmI(chat?.persona_id).name === "You" ? "" : whoAmI(chat?.persona_id).name, content.trim(), t, Math.round(content.trim().length / 4));
     // "Three days later, I ride out…": the player's own time, read as the narrator's opening is, before the reply is
     // written — so the reply, and Story World with it, are on the day the player said, not two readings behind.
     openingTime(chatId, userMessageId, content.trim());
