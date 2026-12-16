@@ -204,18 +204,76 @@ export type Bond = {
  * Loras. Each change moves the score and is kept, with its evidence, so
  * "why does he feel this way?" always has an answer.
  */
+/** Words that say what someone is, not who: "Ser Jaime Lannister" is Jaime Lannister. */
+const HONORIFIC = /^(ser|sir|lord|lady|king|queen|prince|princess|maester|septa|septon|the|young|old|grand|master|mistress|captain|commander|my|dame|dr|mr|mrs|ms)$/;
+const nameWords = (n: string) => n.toLowerCase().replace(/[^a-z0-9\u00c0-\u024f' -]+/g, " ").split(/[\s-]+/).filter((w) => w && !HONORIFIC.test(w));
+
+/**
+ * Which of a set of names are one person, and the name to show for each: "Jaime", "Jaime Lannister" and "Ser Jaime
+ * Lannister" are all Jaime Lannister. A shorter name is folded into a longer one only when it starts the same way
+ * and there is no other it could be — a bare "Jon" stays itself where there are both a Jon Snow and a Jon Arryn, and a
+ * bare "Lannister" is never anyone in particular.
+ */
+export function samePeople(names: string[]): Map<string, string> {
+  const groups = new Map<string, string[]>();
+  for (const n of new Set(names)) {
+    const k = nameWords(n).join(" ");
+    if (k) groups.set(k, [...(groups.get(k) ?? []), n]);
+  }
+  const keys = [...groups.keys()];
+  const into = new Map<string, string>();
+  for (const k of keys) {
+    const w = k.split(" ");
+    const longer = keys.filter((o) => o !== k && o.split(" ").length > w.length && o.split(" ")[0] === w[0] && w.every((x) => o.split(" ").includes(x)));
+    if (longer.length === 1) into.set(k, longer[0]);
+  }
+  const root = (k: string): string => (into.has(k) ? root(into.get(k)!) : k);
+  // Shown as the fullest name, without a title where there is a form without one.
+  const shown = new Map<string, string>();
+  for (const [k, ns] of groups) {
+    const r = root(k);
+    for (const n of ns) {
+      const was = shown.get(r);
+      const better = !was || nameWords(n).length > nameWords(was).length
+        || (nameWords(n).length === nameWords(was).length && n.split(/\s+/).length < was.split(/\s+/).length);
+      if (better) shown.set(r, n);
+    }
+  }
+  const out = new Map<string, string>();
+  for (const [k, ns] of groups) for (const n of ns) out.set(n, shown.get(root(k)) ?? n);
+  return out;
+}
+
+/**
+ * How a moment moves a feeling: a whole step from the middle, less the nearer it is to the end it is moving toward.
+ * Before, every warm moment was the same five points, and a romance with one in nearly every reply was at 100 in ten
+ * of them — the bar full, and saying nothing more. Now it takes a great deal to get there, and one cold moment does
+ * not sink a stranger for good. A bar set by hand is exactly what was set.
+ */
+const eased = (score: number, amount: number) => (amount > 0 ? amount * (100 - score) / 50 : amount * score / 50);
+
 export function bondsOf(entries: Entry[]): Bond[] {
   const out = new Map<string, Bond>();
-  for (const e of live(entries)) {
-    if (e.kind !== "bond" || !e.subject || !e.object || e.subject === e.object) continue;
-    const key = `${e.subject}\u0000${e.object}`;
-    const b = out.get(key) ?? { from: e.subject, to: e.object, score: BOND_START, label: "", memory: "", history: [] };
-    b.score = clamp(b.score + e.amount, 0, 100);
+  const bonds = live(entries).filter((e) => e.kind === "bond" && e.subject && e.object);
+  const name = samePeople(bonds.flatMap((e) => [e.subject!, e.object!]));
+  // One moment, one move: the Steward and the scene's own reactions both reading the same reply count it once.
+  const counted = new Set<string>();
+  for (const e of bonds) {
+    const from = name.get(e.subject!) ?? e.subject!, to = name.get(e.object!) ?? e.object!;
+    if (from === to) continue;
+    const key = `${from}\u0000${to}`;
+    const b = out.get(key) ?? { from, to, score: BOND_START, label: "", memory: "", history: [] };
+    const byHand = e.source === "user";
+    const moment = `${key}\u0000${e.message_id}\u0000${Math.sign(e.amount)}`;
+    if (!byHand && e.message_id && e.amount && counted.has(moment)) { b.history.push(e); out.set(key, b); continue; }
+    if (!byHand && e.message_id) counted.add(moment);
+    b.score = clamp(b.score + (byHand ? e.amount : eased(b.score, e.amount)), 0, 100);
     if (e.title) b.label = e.title;
     if (e.body || e.evidence) b.memory = e.body || e.evidence;
     b.history.push(e);
     out.set(key, b);
   }
+  for (const b of out.values()) b.score = Math.round(b.score);
   return [...out.values()];
 }
 

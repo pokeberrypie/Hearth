@@ -287,3 +287,35 @@ test("a long title is kept whole, and anything too long is cut between words, ne
   expect(cut.slice(0, -1).split(" ").every((w) => "The grey stands warm and fully saddled at the stable door just across the yard where she walks".split(" ").includes(w))).toBe(true);
   expect(clip("short", 60)).toBe("short");
 });
+
+describe("bonds keep to one line a pair, and mean something", () => {
+  let t = 0;
+  const bond = (from: string, to: string, amount: number, over: Partial<Entry> = {}) =>
+    entry({ kind: "bond", subject: from, object: to, amount, source: "steward", message_id: `m${++t}`, created_at: t, ...over });
+
+  test("one person by any of their names is one bar, added onto, under their full name", () => {
+    const b = bondsOf([bond("Jaime", "Yvenna Hightower", 5), bond("Jaime Lannister", "Yvenna", 5), bond("Ser Jaime Lannister", "Yvenna Hightower", 5)]);
+    expect(b.map((x) => [x.from, x.to])).toEqual([["Jaime Lannister", "Yvenna Hightower"]]);
+    expect(b[0].score).toBeGreaterThan(60);
+    expect(b[0].history.length).toBe(3);
+  });
+
+  test("a bare first name two people share is neither of them", () => {
+    const b = bondsOf([bond("Jon Snow", "Arya Stark", 5), bond("Jon Arryn", "Arya Stark", -5), bond("Jon", "Arya Stark", 5)]);
+    expect(b.map((x) => x.from).sort()).toEqual(["Jon", "Jon Arryn", "Jon Snow"]);
+  });
+
+  test("a step is whole from the middle and smaller toward the ends: twenty warm moments are not a full bar", () => {
+    expect(bondsOf([bond("Jaime Lannister", "Yvenna Hightower", 5)])[0].score).toBe(55);
+    const many = bondsOf(Array.from({ length: 20 }, () => bond("Jaime Lannister", "Yvenna Hightower", 5)))[0].score;
+    expect(many).toBeGreaterThan(80);
+    expect(many).toBeLessThan(100);
+    // Set by hand is set exactly.
+    expect(bondsOf([bond("Jaime Lannister", "Yvenna Hightower", 45, { source: "user" })])[0].score).toBe(95);
+  });
+
+  test("the same moment read twice counts once", () => {
+    const b = bondsOf([bond("Jaime Lannister", "Yvenna Hightower", 5, { message_id: "m" }), bond("Jaime Lannister", "Yvenna Hightower", 5, { message_id: "m", source: "offstage" })]);
+    expect(b[0].score).toBe(55);
+  });
+});
