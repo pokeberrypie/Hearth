@@ -128,6 +128,21 @@ describe("a reply that was all thinking", () => {
     expect(said).toContain('No thinking');
     expect(replies()).toEqual([]);
   });
+
+  test("is asked once more with its thinking switched off, and the second asking's story is kept", async () => {
+    const bodies: any[] = [];
+    globalThis.fetch = (async (_u: any, init: any) => {
+      const b = JSON.parse(init.body);
+      bodies.push(b);
+      return bodies.length === 1 ? stream({ reasoning_content: "Let me think about Jaime and the road..." }) : stream({ content: "Jaime rode on." });
+    }) as any;
+    await (await send()).text();
+    expect(bodies).toHaveLength(2);
+    const off = (b: any) => JSON.stringify(b).includes("no_think") || b.chat_template_kwargs?.enable_thinking === false;
+    expect(off(bodies[0])).toBe(false);
+    expect(off(bodies[1])).toBe(true);
+    expect(replies()).toEqual(["Jaime rode on."]);
+  });
 });
 
 describe("Context size is everything sent, not the chat alone", () => {

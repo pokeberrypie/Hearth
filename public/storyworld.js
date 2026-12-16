@@ -1077,7 +1077,9 @@ function paintWorldChips() {
 async function paintWorldSettings() {
   if (GUEST.on) return;
   const s = await api("/settings").catch(() => null);
-  if (!s) return;
+  // A guest's page loads this before it knows it is a guest, and is refused the
+  // host's settings: a refusal is not a set of settings to paint.
+  if (!s || s.error || GUEST.on) return;
   W.enabled = s.story_world !== "0";
   const box = $("#worldSettings");
   if (box && !$("#story_world")) {

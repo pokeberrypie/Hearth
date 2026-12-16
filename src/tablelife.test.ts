@@ -86,6 +86,27 @@ describe("the Living World, at the table", () => {
     expect(told).not.toContain("Yvenna is dead");
   });
 
+  test("in a story with friends at the table, they are not the world's to move either — the story's own character is", async () => {
+    table();
+    setSettings({ mode: "story" });
+    // Everyone away from the scene, the guest's character with them: the old reading would then move him like anyone.
+    const plain = globalThis.fetch;
+    globalThis.fetch = (async (u: any, init: any) => {
+      const body = JSON.parse(init.body);
+      if (JSON.stringify(body.messages).includes("say who is physically there") || String(body.messages?.[0]?.content ?? "").includes("For each person in the list")) {
+        sent.push(body);
+        return Response.json({ choices: [{ message: { content: "AWAY | Cersei Lannister | the Red Keep\nAWAY | Bran | the Neck\nAWAY | Bran the Bold | the Neck" } }] });
+      }
+      return plain(u, init);
+    }) as any;
+    for (const who of ["The Gamekeeper", "Bran the Bold", "Bran", "Cersei Lannister"]) await send("/api/chats/ch/offstage/goal", "POST", { who, goal: "get north" });
+    await send("/api/chats/ch/offstage/run", "POST");
+    await send("/api/chats/ch/offstage/run", "POST");
+    const who = new Set(deciding());
+    expect(who.has("Cersei Lannister") || who.has("The Gamekeeper")).toBe(true);
+    for (const never of ["Bran the Bold", "Bran", "Yvenna Hightower"]) expect(who.has(never)).toBe(false);
+  });
+
   test("in a story it is as it was: protection is its own dial, and a threat can be asked about", async () => {
     table();
     setSettings({ mode: "story", offstage_protection: "fair" });

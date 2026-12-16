@@ -839,15 +839,19 @@ function speakerOf(m) {
      * table that reads as four turns by "You" — a transcript nobody can
      * follow, including the narrator, which is handed the same names.
      */
+    // At somebody else's table the host's turns are signed with the host's
+    // name, and the transcript a guest gets carries names but not faces, so
+    // the host's face comes from the table itself.
+    const host = GUEST.on ? GUEST.state?.host : null;
+    if (host && m.name && m.name === host.name) return { name: host.name, avatar: m.avatar || host.avatar || "" };
     if (m.name && m.name !== S.personaName) {
       // Signed with who wrote it: their own face, if they are one of your personas.
       return { name: m.name, avatar: m.avatar || personaCache.find((p) => p.name === m.name)?.avatar || "" };
     }
-    // At somebody else's table an unsigned turn is the host's, never this
-    // guest's: the host's own turns are saved without a name.
+    // An unsigned turn at somebody else's table is the host's, never this
+    // guest's: the host's turns were saved without a name until they were signed.
     if (GUEST.on) {
       if (m.name) return { name: m.name, avatar: m.avatar || "" };
-      const host = GUEST.state?.host;
       return { name: host?.name || "The host", avatar: host?.avatar || "" };
     }
     return { name: S.personaName, avatar: S.personaAvatar };
@@ -1393,6 +1397,14 @@ async function openChat(id) {
   // for the library. Before, only pressing Save in the chat's settings did this, and a reload went back to the
   // active persona — every one of your turns in the chat relabelled as someone else.
   await useChatPersona();
+  /*
+   * Listen to this chat's table, if it has one open. The host only subscribed
+   * when the drawer or the side panel was opened, so after the app restarted —
+   * on a phone, every time it is swiped away — a host could open the shared chat
+   * and never hear a guest: their turns sat there, unanswered and undrawn, with
+   * nothing on the host's screen to say anyone had spoken.
+   */
+  if (!GUEST.on) tgFollow(id).catch(() => {});
   applyChatWallpaper();
   applyChatRoom();
   refreshTaleNav();
@@ -1401,15 +1413,6 @@ async function openChat(id) {
   $("#chatMenuBtn").hidden = false;
   setMsgSelect(false);
   paintChatTitle();
-  // An open table follows the host to another branch of the same story.
-  if (!GUEST.on && TG.share && TG.share.chat_id !== id) {
-    api(`/shares/${TG.share.id}/chat`, {
-      method: "PUT", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ chat_id: id }),
-    }).then((r) => {
-      if (r?.ok && TG.share) { TG.share.chat_id = r.chat_id; renderTogether(); toast("The table came with you to this branch."); }
-    }).catch(() => {});
-  }
   // Whether this chat's table is waiting on somebody else.
   hostTurnGate();
   // In here the bar is a name, not a sign. See paintModeSwitch.
@@ -9768,6 +9771,25 @@ $("#tgDoor").onclick = async () => {
   renderTogether();
 };
 
+/**
+ * The host's side of an open table, on opening a chat: listen to it, and bring it along to this branch.
+ *
+ * In this order, and only after the tables are known. Following used to run only if the drawer had already
+ * loaded them, so after a restart the table stayed behind on the old branch; and a refresh landing after the
+ * move would put the old branch back on record, and the host's copy would then ignore every guest's turn as
+ * belonging to some other chat.
+ */
+async function tgFollow(id) {
+  await refreshTogether();
+  if (S.chatId !== id || !TG.share || TG.share.chat_id === id) { hostTurnGate(); return; }
+  const r = await api(`/shares/${TG.share.id}/chat`, {
+    method: "PUT", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ chat_id: id }),
+  }).catch(() => null);
+  if (r?.ok && TG.share) { TG.share.chat_id = r.chat_id; renderTogether(); toast("The table came with you to this branch."); }
+  hostTurnGate();
+}
+
 async function refreshTogether() {
   const [shares, chats] = await Promise.all([
     api("/shares").catch(() => []),
@@ -10532,6 +10554,27 @@ function guestListen() {
     if (evt.event === "moved") { guestSync(); return; }
 
     if (evt.event !== "frame") return;
+    /*
+     * The host's turn, saved the moment they sent it. It used to reach this
+     * screen only with the finished reply, so for the whole of a reply the
+     * narrator was visibly answering something nobody here could read. Drawn
+     * now, ahead of whatever of the reply has already arrived.
+     */
+    if (evt.userMessageId) {
+      const id = evt.userMessageId;
+      api("/table/state").then((state) => {
+        if (!state || state.error || !GUEST.state) return;
+        const have = new Set((GUEST.state.messages ?? []).map((m) => m.id));
+        for (const m of state.messages ?? []) {
+          if (have.has(m.id) || m.id !== id) continue;
+          GUEST.state.messages.push(m);
+          const el = messageEl(m);
+          if (streaming?.isConnected) streaming.before(el); else $("#thread").append(el);
+        }
+        stick(true);
+      }).catch(() => {});
+      return;
+    }
     // A generation frame: delta, then done.
     if (typeof evt.delta === "string") {
       if (!streaming) {
@@ -10543,6 +10586,19 @@ function guestListen() {
       // Same reason as the host path: this rewrites the whole body per delta.
       if (body) { body.classList.add("writing"); body.innerHTML = renderBody(streaming.dataset.raw, 2, 0); }
       stick(true);
+    }
+    /*
+     * A reply that failed or was stopped ends without "done", and the turn
+     * that asked for it — the host's, saved before the narrator started — had
+     * no other way onto this screen: it sat missing until some later reply
+     * happened to finish. Any ending fetches the thread again; whatever half
+     * a reply was drawn here goes with it, as it went on the host's screen.
+     */
+    if (!evt.done && (evt.error || evt.stopped)) {
+      streaming?.remove();
+      streaming = null;
+      guestSync();
+      return;
     }
     if (evt.done) {
       streaming?.querySelector(".body")?.classList.remove("writing");

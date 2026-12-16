@@ -1599,9 +1599,17 @@ api.post("/chats/:id/generate", async (c) => {
       const openShare = db
         .query("SELECT * FROM shares WHERE chat_id = ? AND open = 1 LIMIT 1")
         .get(chatId) as any;
-      const send = (o: unknown) => {
+      /*
+       * Not everything the host's screen is sent goes to the table. The model's thinking stays here: a thinking model
+       * restates its brief as it goes — the rumours, what someone secretly knows, who means whom harm — which is the
+       * Story World the table is never shown, arriving in every guest's browser whether or not their page draws it.
+       * Nor does an impersonation: that is the host's own turn, drafted for them to change or throw away, and nobody
+       * else's to watch being written.
+       */
+      const toTable = !!openShare && mode !== "impersonate";
+      const send = (o: any) => {
         push(`data: ${JSON.stringify(o)}\n\n`);
-        if (openShare) publish(openShare.id, "frame", o);
+        if (toTable && !(o && typeof o === "object" && "reasoning" in o)) publish(openShare.id, "frame", o);
       };
       // Bun drops an idle socket after idleTimeout seconds. A reasoning model
       // can go quiet for longer than that mid-reply, so a comment frame keeps
@@ -1659,7 +1667,11 @@ api.post("/chats/:id/generate", async (c) => {
           // own chat). Twice in a row is rare; once is not worth an error.
           if (!full.trim() && think.trim() && !ac.signal.aborted && mode !== "continue" && !rethought) {
             rethought = true;
-            console.log(`[reply] ${a.model} thought through the whole reply (${tokens || Math.round(think.length / 4)} tokens) and wrote nothing; asking again.`);
+            // Asked again *differently*: the same request again was the same coin tossed twice, and on an audit
+            // table GLM Flash came up empty both times on three replies in six. With its thinking switched off — in
+            // whatever words this model hears (see thinkingOffRequest) — the second asking is for the story itself.
+            sampling = { ...sampling, reasoningEffort: "off" };
+            console.log(`[reply] ${a.model} thought through the whole reply (${tokens || Math.round(think.length / 4)} tokens) and wrote nothing; asking again without thinking.`);
             think = "";
             tokens = 0;
             send({ notice: "The model thought through the whole reply without writing; asking it again." });
@@ -3469,7 +3481,8 @@ function assembleWith(
    * person is playing" and then handed exactly one name, with the host's
    * persona floating unattached somewhere above — which reads as one player
    * and one narrator, not two players. Whoever owns the chat is at the table
-   * too, and goes first, because they are the one whose turns arrive unsigned.
+   * too, and goes first. Their turns are signed like everyone's now; the oldest
+   * ones, from before that, arrive with no name, and those are theirs too.
    */
   const openTable = db
     .query("SELECT * FROM shares WHERE chat_id = ? AND open = 1 LIMIT 1")
@@ -3483,7 +3496,7 @@ function assembleWith(
       const party = [
         mine
           ? sheetForPrompt(me.name, mine)
-          : `${me.name} — whose chat this is. Their turns are the ones that arrive without a name in front of them.`,
+          : `${me.name} — whose chat this is. A turn with no name in front of it is theirs as well.`,
         ...seats.map((p) => {
           const sh = sheetFor(p.id);
           return sh ? sheetForPrompt(p.name, sh) : `${p.name} — at the table, no character sheet yet.`;
@@ -6984,13 +6997,21 @@ export function worldProtection(s: any): ReturnType<typeof protectionOf> {
 export function threatsAsk(s: any): boolean {
   return s.mode !== "tabletop" && s.offstage_threat_ask === "1";
 }
-/** At the table: the narrator and every player, the host's guests included. Elsewhere, nobody. */
+/**
+ * Who the world is not to move. Everyone sitting at the chat's table, in any mode: a guest is a person playing,
+ * whose turns, thoughts and plans are theirs — in a story with friends at the table, the Steward noting where Dan
+ * stood made him one of the cast, and the Offstage was free to decide his day, give him a private take on the scene
+ * and aims of his own, and pass him rumours. At the table (tabletop), the narrator too; in a story the founding
+ * character is the story's own, and stays in it.
+ */
 function outsideTheWorld(chat: any, s: any): Set<string> {
   const out = new Set<string>();
-  if (!chat || s.mode !== "tabletop") return out;
-  const founder = db.query("SELECT name FROM characters WHERE id = ?").get(chat.character_id) as any;
-  if (founder?.name) out.add(founder.name);
-  out.add(STARTER.name);
+  if (!chat) return out;
+  if (s.mode === "tabletop") {
+    const founder = db.query("SELECT name FROM characters WHERE id = ?").get(chat.character_id) as any;
+    if (founder?.name) out.add(founder.name);
+    out.add(STARTER.name);
+  }
   for (const p of db.query("SELECT p.name, p.persona_id FROM players p JOIN shares sh ON sh.id = p.share_id WHERE sh.chat_id = ?").all(chat.id) as any[]) {
     if (p.name) out.add(p.name);
     const per = p.persona_id ? db.query("SELECT name FROM personas WHERE id = ?").get(p.persona_id) as any : null;
@@ -10676,7 +10697,7 @@ function tableState(share: any, player: any) {
     ? (db.query("SELECT name, avatar FROM characters WHERE id = ?").get(chat.character_id) as any)
     : null;
   /*
-   * And who the host is. The host's own turns are saved unsigned — at home
+   * And who the host is. The host's older turns were saved unsigned — at home
    * an unsigned turn is "mine" — and a guest's page, given nothing else, drew
    * every one of them as "You", as though the guest had said them.
    */
