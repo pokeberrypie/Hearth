@@ -116,8 +116,11 @@ export function withoutSheets(text: string): string {
   return t.replace(SHEET_TAGS, "").replace(AT_BLOCK, "$1").replace(/\n{3,}/g, "\n\n").trim();
 }
 
+const HIDDEN_BLOCKS = /<(status|tracker|think|thinking)\b[^>]*>[\s\S]*?<\/\1\s*>/gi;
 export function storyOnly(text: string): string {
   return String(text ?? "")
+    // A sheet or a model's thinking is not story, and neither are its contents (I-D12).
+    .replace(HIDDEN_BLOCKS, " ")
     .replace(AT_BLOCK, "$1")
     .replace(SCAFFOLD, " ")
     .replace(/<\/?[a-z][\w-]*[^>]*>/gi, " ")

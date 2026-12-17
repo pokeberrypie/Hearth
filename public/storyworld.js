@@ -414,9 +414,19 @@ function timelineHtml(s, who) {
         <div class="wdrow" id="wdSetDate"></div>
         <div class="wdrow"><button type="button" class="ghost" id="wdHistory">Build from this chat's history</button></div>
         <p class="hint">Reads the whole chat from the start and writes down what it finds. On a long chat that is many calls to the Steward's model.</p>
+        ${takenBackHtml(s)}
         <details class="wdlog" id="wdLogBox"><summary>What the Steward has done here</summary><div id="wdLog"></div></details>
       </details>
     </div>`;
+}
+
+/** What was taken back by hand, to put back if it was a mistake (I-R2). */
+function takenBackHtml(s) {
+  const list = s?.takenBack ?? [];
+  if (!list.length) return "";
+  const what = (e) => e.kind === "status" ? `${e.subject ?? ""}: ${e.title}` : e.title || e.kind;
+  return `<details class="wdlog"><summary>Taken back (${list.length})</summary><ul class="wdtaken">${list.map((e) =>
+    `<li><span>${txt(what(e))}</span> <button type="button" class="linkish" data-putback="${e.id}">Put back</button></li>`).join("")}</ul></details>`;
 }
 
 const sourceWord = (e) => ({ steward: "the Steward", narrator: "the narrator", scene: "a scene played", user: "you" })[e.source] ?? "";
@@ -889,6 +899,7 @@ async function factionEditor(f) {
 function wireBody(who) {
   const body = $("#wdBody");
   for (const b of body.querySelectorAll("[data-undo]")) b.onclick = () => act(`/chronicle/${b.dataset.undo}/undo`);
+  for (const b of body.querySelectorAll("[data-putback]")) b.onclick = () => act(`/chronicle/${b.dataset.putback}/restore`);
   for (const b of body.querySelectorAll("[data-correct]")) b.onclick = async () => {
     const p = await api(`/chronicle/${b.dataset.correct}/correct?preview=1`, { method: "POST" }).catch((e) => ({ error: e?.message }));
     if (!p || p.error) return fail(p?.error ?? "That did not work.");
@@ -1014,9 +1025,9 @@ function paintSetDate() {
 const WORLD_KEYS = ["story_world", "steward_provider", "steward_model", "steward_on", "steward_every", "steward_ask_days", "tracker_source",
   "heraldry_contrast", "heraldry_style", "apocrypha_blind", "offstage_level", "offstage_protection", "offstage_per_day",
   "offstage_provider", "offstage_model", "gossip_level", "gossip_distortion", "gossip_misinfo", "gossip_decay",
-  "offstage_threat_ask", "show_trackers", "tracker_keep", "goal_archive", "news_reach", "news_wrong"];
+  "offstage_threat_ask", "show_trackers", "tracker_keep", "goal_archive", "news_reach", "news_wrong", "scene_takes"];
 const WORLD_CHECKS = new Set(["story_world", "steward_on", "heraldry_contrast", "apocrypha_blind", "gossip_misinfo",
-  "offstage_threat_ask", "show_trackers", "goal_archive", "news_wrong"]);
+  "offstage_threat_ask", "show_trackers", "goal_archive", "news_wrong", "scene_takes"]);
 
 /** Whether Story World is on at all; until the settings are read, it is. */
 const worldOn = () => W.enabled !== false;
@@ -1120,6 +1131,7 @@ async function paintWorldSettings() {
           ["sheltered", "Sheltered", "Only their name and standing can be harmed offstage."],
           ["fair", "Fair", "Anything — but harm to body or freedom always comes as a scene you can play."],
           ["grim", "Grim", "Injury can happen offstage; death and maiming are still always scenes."]])}</div>
+        ${swSwitch("scene_takes", "People react to what happens", "After a scene, those there form their own take on it, may feel differently about someone, and may take up something new to do.")}
         ${swSlider("offstage_per_day", "Most things done offstage in a day", 1, 6)}
         <div class="sw-storyonly">${swSwitch("offstage_threat_ask", "Ask me before danger comes in", "Off, a threat simply arrives in the next reply.")}</div>
         ${swSlider("news_reach", "How much news reaches you", 0, 100, 10)}

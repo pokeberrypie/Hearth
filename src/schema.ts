@@ -673,6 +673,8 @@ export const DEFAULTS: Record<string, string> = {
   // their people; 100, everything that works. And whether word can arrive wrong, as rumour does.
   news_reach: "50",
   news_wrong: "1",
+  // People there react to what a scene did: private takes, feelings, new aims (sceneTakes). Its own switch (I-D10, R10).
+  scene_takes: "1",
   offstage_provider: "",
   offstage_model: "",
   /**

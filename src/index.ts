@@ -2601,8 +2601,15 @@ api.get("/cast", (c) => {
                    parent_chat_id
             FROM chats WHERE deleted_at IS NULL ORDER BY updated_at DESC`)
     .all() as any[];
+  // A group chat counts for every member as well as its own character (I-R1): someone only ever in groups has chats.
+  const members = new Map<string, Set<string>>();
+  for (const m of db.query("SELECT chat_id, character_id FROM chat_members").all() as any[]) {
+    if (!members.has(m.character_id)) members.set(m.character_id, new Set());
+    members.get(m.character_id)!.add(m.chat_id);
+  }
   return c.json(
-    cast.map((ch) => ({ ...ch, chats: chats.filter((x) => x.character_id === ch.id) })),
+    cast.map((ch) => ({ ...ch, chats: chats.filter((x) => x.character_id === ch.id || members.get(ch.id)?.has(x.id))
+      .map((x) => x.character_id === ch.id ? x : { ...x, member: true }) })),
   );
 });
 
@@ -4751,6 +4758,12 @@ function chronicleState(chatId: string) {
     factions: factionsOf(entries).map(({ entry, ...f }) => f),
     // Loose ends: open first, then the settled.
     threads: threadsOf(entries),
+    // What the host took back by hand, newest first, to put back (I-R2). Not swiped-away takes (a swipe back restores
+    // those), nor questions answered no.
+    takenBack: (db.query(`SELECT id, kind, title, subject, undone_at FROM chronicle WHERE chat_id = ? AND undone_at IS NOT NULL
+        AND parked = 0 AND proposed = 0 AND json_valid(data) AND json_extract(data, '$.byHand') = 1
+        AND visibility != 'private' ORDER BY undone_at DESC LIMIT 30`).all(chatId) as any[])
+      .filter((e) => !OFFSTAGE_KINDS.has(e.kind)),
     // How the Steward is doing here: on or off, whether its last reading failed, and when it reads next —
     // so a calendar that is not moving says why instead of just not moving.
     steward: stewardHealth(chatId),
@@ -4939,6 +4952,13 @@ function undoEntry(id: string, undone: number | null): string | null {
     } else if (!undone && row.undone_at) {
       afterDeaths(row.chat_id, [{ who: row.subject, evidence: row.evidence || row.subject, message_id: row.message_id ?? null }]);
     }
+  }
+  // Taken back by hand, it is listed under "Taken back" so it can be put back (I-R2); readings the Steward replaces
+  // itself are not, or the list would fill with every superseded reading.
+  {
+    const d = (() => { try { return JSON.parse((db.query("SELECT data FROM chronicle WHERE id = ?").get(id) as any)?.data || "{}"); } catch { return {}; } })();
+    if (undone !== null) d.byHand = 1; else delete d.byHand;
+    db.query("UPDATE chronicle SET data = ? WHERE id = ?").run(JSON.stringify(d), id);
   }
   worldChanged(row.chat_id);
   return row.chat_id;
@@ -10777,8 +10797,12 @@ function publishTurn(shareId: string) {
 
 api.get("/shares", (c) => {
   const rows = db.query("SELECT * FROM shares WHERE open = 1 ORDER BY created_at DESC").all() as any[];
+  // With ?chat=, whether each table can follow the host to that chat: only within its own story (I-D8).
+  const here = c.req.query("chat");
+  const hereRoot = here ? rootOf(here) : null;
   return c.json(rows.map((r) => ({
     id: r.id, chat_id: r.chat_id, name: r.name, created_at: r.created_at,
+    ...(hereRoot ? { follows: rootOf(r.chat_id) === hereRoot } : {}),
     // The invitation, spelled out, because the host has to be able to send it.
     join: `/join/${r.token}`,
     players: playersAt(r.id),

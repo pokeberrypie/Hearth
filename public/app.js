@@ -1261,12 +1261,26 @@ function setSpeaker(el, avatar, name) {
 function preview(c, limit = 150) {
   const raw = (c.last_message ?? "").trim();
   if (!raw) return `<em>Nothing said yet</em>`;
-  const flat = raw
-    .replace(/\s+/g, " ")
-    .replace(/[*_`]/g, "")
-    .replace(/^["\u201c]|["\u201d]$/g, "");
+  const flat = previewText(raw);
+  if (!flat) return `<em>Nothing said yet</em>`;
   const who = c.last_role === "user" ? "You: " : "";
   return `<span class="who-tag">${who}</span>${esc(flat.slice(0, limit))}${flat.length > limit ? "…" : ""}`;
+}
+
+/** The words a list shows: no marks, sheets or tags. A roll keeps its total ("[[2d6+3: 4, 5 + 3 = 12]]" → "12"). (I-D9) */
+function previewText(raw) {
+  return String(raw ?? "")
+    .replace(/<(status|tracker|think|thinking)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ")
+    .replace(/<\/?[a-z][\w-]*[^>]*>/gi, " ")
+    .replace(/\[\[([^\]]*)\]\]/g, (_, inner) => {
+      if (!/^\s*\d*d\d+/i.test(inner)) return " ";
+      const total = inner.match(/=\s*(-?\d+)\s*$/) ?? inner.match(/:\s*(-?\d+)\s*$/);
+      return total ? total[1] : " ";
+    })
+    .replace(/\s+/g, " ")
+    .replace(/[*_`]/g, "")
+    .replace(/^["\u201c]|["\u201d]$/g, "")
+    .trim();
 }
 
 const ago = (t) => {
@@ -5705,7 +5719,7 @@ function renderCast() {
           `<span class="subtext">` +
           `<span class="t">${c.parent_chat_id ? `<span class="branchmark" title="A branch">${ICON.branch}</span>` : ""}${esc(c.title || "Untitled")}</span>` +
           `<span class="subpreview">${preview(c, 70)}</span></span>` +
-          `<span class="s">${c.turns} &middot; ${ago(c.updated_at)}</span>` +
+          `<span class="s">${c.member ? "in a group &middot; " : ""}${c.turns} &middot; ${ago(c.updated_at)}</span>` +
           `</button>` +
           `<button class="subdel" data-del-one="${c.id}" title="Delete this chat" aria-label="Delete chat">${ICON.del}</button>` +
           `</div>`).join("")
@@ -8676,6 +8690,16 @@ let themeVars = {};
 function applyTheme() {
   const r = document.documentElement.style;
   for (const [k, v] of Object.entries(themeVars)) if (v) r.setProperty(k, v);
+  // The header and composer's glass is the page's own background, not a fixed dark one, so a light palette's
+  // text stays readable on it (I-D3).
+  const bg = themeVars["--lumiverse-bg"];
+  if (bg && /^#[0-9a-f]{6}$/i.test(bg)) {
+    const { r: R, g: G, b: B } = hexRgb(bg);
+    r.setProperty("--lcs-glass-bg", `rgba(${R},${G},${B},0.86)`);
+    // Its deeper and hovered shades too, so wells and fields drawn in them follow a light palette.
+    r.setProperty("--lumiverse-bg-deep", `color-mix(in srgb, ${bg} 90%, black)`);
+    r.setProperty("--lumiverse-bg-hover", `color-mix(in srgb, ${bg} 88%, ${themeVars["--lumiverse-text"] || "gray"})`);
+  } else for (const k of ["--lcs-glass-bg", "--lumiverse-bg-deep", "--lumiverse-bg-hover"]) r.removeProperty(k);
   // Borders follow the accent so it never looks half-changed.
   const a = themeVars["--lumiverse-primary"];
   if (a) {
@@ -9886,7 +9910,8 @@ $("#tgDoor").onclick = async () => {
  */
 async function tgFollow(id) {
   await refreshTogether();
-  if (S.chatId !== id || !TG.share || TG.share.chat_id === id) { hostTurnGate(); return; }
+  // A table from another story stays where it is: following it here could only be refused (I-D8).
+  if (S.chatId !== id || !TG.share || TG.share.chat_id === id || TG.share.follows === false) { hostTurnGate(); return; }
   const r = await api(`/shares/${TG.share.id}/chat`, {
     method: "PUT", headers: { "content-type": "application/json" },
     body: JSON.stringify({ chat_id: id }),
@@ -9897,12 +9922,13 @@ async function tgFollow(id) {
 
 async function refreshTogether() {
   const [shares, chats] = await Promise.all([
-    api("/shares").catch(() => []),
+    api(S.chatId ? `/shares?chat=${encodeURIComponent(S.chatId)}` : "/shares").catch(() => []),
     api("/chats").catch(() => []),
   ]);
   if (!Array.isArray(shares)) return;
   TG.chats = Array.isArray(chats) ? chats : [];
-  TG.share = shares.find((s) => s.chat_id === S.chatId) ?? shares[0] ?? null;
+  // The table at this chat, else one of this story's (to follow along its branches), else any open one to show.
+  TG.share = shares.find((s) => s.chat_id === S.chatId) ?? shares.find((s) => s.follows) ?? shares[0] ?? null;
   if (!TG.door) await refreshDoor();
   if (!TG.host) await refreshHosting();
   renderTogether();

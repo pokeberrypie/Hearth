@@ -90,13 +90,13 @@
 
 | ID | Issue | Evidence | Status |
 |---|---|---|---|
-| **I-D3** | **A light palette makes the header unreadable** (1.72:1): the header and composer keep a hard-coded dark backdrop. Fix the hard-coded colours. This is not the redesign. | [Live] | planned |
-| **I-D8** | **The host page polls `/table/state` (403) and syncs a closed share** (`PUT /shares/:id/chat` → 400). Reconfirmed by the inventory crawl in every mode and size. | [Live] | planned |
-| **I-D9** | **Chat list previews show raw marks** ("[[scene: …"). | [Live] | planned |
-| **I-D10** | **Scene reactions can't be switched off on their own** (`scene_takes` has no control). R10 approves an independent toggle. | [Code] | planned |
-| **I-D12** | **`storyOnly()` keeps the contents of stripped tags**, so background readers read `<status>` blocks as story. Related to per-system regex (Phase 4). | [Code] | planned |
-| **I-R1** | **Group membership isn't counted in a character's "N chats"**, and home membership is wrong for group-only characters. | [Live] | planned |
-| **I-R2** | **No restore control for undone chronicle records.** The server route exists (`POST /chronicle/:id/restore`, 4814) and `storyworld.js` never calls it, so this is a page-only repair. | [Code] | planned |
+| **I-D3** | **A light palette makes the header unreadable** (1.72:1): the header and composer keep a hard-coded dark backdrop. Fix the hard-coded colours. This is not the redesign. | [Live] **Fix:** `applyTheme` derives the header/composer glass, `--lumiverse-bg-deep` and `--lumiverse-bg-hover` from the palette background. Browser, 390px, a light palette on a library copy: glass rgba(244,239,230,.86) under text rgb(42,33,24); the record dialog's fields and choices follow it. Other hard-coded surfaces (the presets/regex view buttons) are left for the redesign. | resolved (browser) |
+| **I-D8** | **The host page polls `/table/state` (403) and syncs a closed share** (`PUT /shares/:id/chat` → 400). Reconfirmed by the inventory crawl in every mode and size. | [Live] **Fix:** `GET /shares?chat=` marks which tables can follow the host to that chat (same story); the page prefers this story's table and never asks to move another story's. The boot probe of `/table/state` is one request by design (it is how the page tells a guest from the host), not a poll. | resolved (route; page by source) |
+| **I-D9** | **Chat list previews show raw marks** ("[[scene: …"). | [Live] **Fix:** `previewText` drops marks, sheets, thinking and tags; a roll keeps its total. `src/previews.test.ts`. | resolved (unit) |
+| **I-D10** | **Scene reactions can't be switched off on their own** (`scene_takes` has no control). R10 approves an independent toggle. | [Code] **Fix:** `scene_takes` default "1" and a switch in Living World ("People react to what happens"). Browser: renders, toggles, saves. | resolved (route, browser) |
+| **I-D12** | **`storyOnly()` keeps the contents of stripped tags**, so background readers read `<status>` blocks as story. Related to per-system regex (Phase 4). | [Code] **Fix:** `storyOnly` drops status, tracker and thinking blocks with their contents. `src/previews.test.ts`. | resolved (unit) |
+| **I-R1** | **Group membership isn't counted in a character's "N chats"**, and home membership is wrong for group-only characters. | [Live] **Fix:** `/cast` lists a group chat under each member too, marked `member` ("in a group" in the list). | resolved (route) |
+| **I-R2** | **No restore control for undone chronicle records.** The server route exists (`POST /chronicle/:id/restore`, 4814) and `storyworld.js` never calls it, so this is a page-only repair. | [Code] **Fix:** a hand undo marks the entry `data.byHand`; `chronicleState.takenBack` lists those (not swiped takes, not superseded readings, not answered questions); "Taken back" under Calendar and records, each with "Put back". Browser: listed, put back, gone from the list. | resolved (route, browser) |
 | **I-D11** | **No speech-to-text model picker.** Low priority (R10). | [Code] | deferred |
 
 ---

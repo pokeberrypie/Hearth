@@ -44,6 +44,8 @@ The crawl shows the state of one campaign (a group chat, a persona, five library
 | **Composer** | Bottom | `+` tray (guide, write my turn, continue, another reply, skip ahead in time, throw in a twist, select messages), call, dice, send, stop | Send with an empty box = a silent turn. |
 | **Scene card** ("The scene") | Side section | Where everyone is, who was met (cast), the fight tracker | Tabletop only today (audit §4). |
 | **"In stories"** (`#c_people`, character editor) | Card editor, when the card has or could have story people | Shows who this card is in which story; "Not them" unlinks; "Link" picks an unlinked person | Phase 2 (D-0019). Optional; Hearth links by itself. |
+| **"Taken back"** (chronicle, Calendar and records) | Story World page, when something was taken back by hand | "Put back" restores an entry (`POST /chronicle/:id/restore`) | Phase 3 (I-R2). |
+| **"People react to what happens"** (`scene_takes`) | Story World settings → Living World | Scene reactions on or off | Phase 3 (I-D10). |
 | **Apocrypha scene bar** | Above the composer when a chat follows a story | Previous scene / Scene done, next scene | |
 | **Carry-on prompt** | Above the composer on long chats | Sum up and carry on / Not now | |
 | **Chat tree** | Chat options → Where this story forked | Zoom out / fit / zoom in, drag, pinch, double-tap | |
