@@ -13,7 +13,7 @@ import { join } from "node:path";
 
 import "./test-support";
 import { ALTER_TABLES, CREATE_CHAT_MEMBERS, CREATE_KITS, CREATE_SHARES, CREATE_TABLES } from "./schema";
-import { SCHEMA_LEVEL, isSnapshot, migrationProblems, planOpen, readLevel, snapshotName } from "./upgrade";
+import { SCHEMA_LEVEL, SHAPE_AT_LEVEL, isSnapshot, migrationProblems, planOpen, readLevel, schemaShape, snapshotName } from "./upgrade";
 
 const { openLibrary } = await import("./db");
 
@@ -66,6 +66,16 @@ const levelOf = (d: Database) =>
   (d.query("SELECT value FROM settings WHERE key = 'schema_level'").get() as { value: string } | null)?.value;
 
 describe("the migrations", () => {
+  test("a schema change raises the level, so a copy of the library is taken before it", () => {
+    const shape = schemaShape([CREATE_TABLES, CREATE_CHAT_MEMBERS, CREATE_SHARES, CREATE_KITS], ALTER_TABLES);
+    // If this fails: raise SCHEMA_LEVEL in upgrade.ts, say what the level adds, and record SHAPE_AT_LEVEL[level] = shape.
+    expect({ level: SCHEMA_LEVEL, shape }).toEqual({ level: SCHEMA_LEVEL, shape: SHAPE_AT_LEVEL[SCHEMA_LEVEL] });
+  });
+
+  test("the shape counts migrations and created objects, and not words in comments", () => {
+    expect(schemaShape(["CREATE TABLE a (x); CREATE UNIQUE INDEX i ON a(x); -- CREATE nothing"], ["ALTER TABLE a ADD COLUMN y"])).toBe(3);
+  });
+
   test("never drop, rename, rewrite or delete — so the old Hearth can still open the result", () => {
     expect(migrationProblems([CREATE_TABLES, CREATE_CHAT_MEMBERS, CREATE_SHARES, CREATE_KITS, ...ALTER_TABLES]))
       .toEqual([]);

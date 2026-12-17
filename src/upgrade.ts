@@ -28,8 +28,26 @@
  *
  *   1  levels began
  *   2  the chronicle, and a calendar on each chat
+ *   3  voices, music, the offstage's and the Steward's clocks, Apocrypha steering, turn order — eight columns that
+ *      arrived while the level stayed at 2, so no copy was taken before them. Raised so one is taken before the
+ *      next; from here SHAPE_AT_LEVEL and its test make the bump impossible to forget.
  */
-export const SCHEMA_LEVEL = 2;
+export const SCHEMA_LEVEL = 3;
+
+/**
+ * How big the schema is at each level: migration statements plus the tables, indexes, views and triggers the
+ * schema creates (schemaShape). The test suite asserts the current schema matches the entry for SCHEMA_LEVEL, so a
+ * migration added without raising the level — which skips the copy above — fails the build instead of being
+ * remembered or not. Adding a migration: raise SCHEMA_LEVEL, add its line to the list above, and add the new shape
+ * here; the failing test prints it.
+ */
+export const SHAPE_AT_LEVEL: Record<number, number> = { 3: 89 };
+
+/** The size of a schema, for SHAPE_AT_LEVEL: every migration statement, and every object the CREATE text makes. */
+export function schemaShape(creates: string[], alters: string[]): number {
+  const made = creates.join("\n").match(/\bCREATE\s+(TABLE|(UNIQUE\s+)?INDEX|VIEW|TRIGGER)\b/gi) ?? [];
+  return alters.length + made.length;
+}
 
 const SNAPSHOT_PREFIX = "hearth.db.before-level-";
 
