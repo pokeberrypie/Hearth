@@ -8722,3 +8722,11 @@ body[data-msgstyle="portrait"] .think { overflow: hidden; }
 .wdtaken li { display: flex; justify-content: space-between; align-items: baseline; gap: .6rem; padding: .25rem 0; }
 .wdtaken li span { min-width: 0; flex: 1; overflow-wrap: anywhere; }
 .wdtaken li button { flex: none; white-space: nowrap; }
+
+/* Which model does what (Connection) */
+.modellist { list-style: none; margin: 0.4rem 0 0; padding: 0; display: grid; gap: 0.55rem; }
+.modellist li { display: grid; grid-template-columns: 1fr; gap: 0.1rem; padding: 0.5rem 0; border-bottom: 1px solid var(--lumiverse-border, rgba(255,255,255,.08)); }
+.modellist li:last-child { border-bottom: 0; }
+.modellist .mname { font-weight: 600; }
+.modellist .mwhat { overflow-wrap: anywhere; }
+.modellist .mfrom { opacity: 0.7; }

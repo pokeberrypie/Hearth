@@ -5595,7 +5595,7 @@ function pickPanel(tab) {
   if (tab === "cast") paintCastView();
   // Lives in Connection now: it is about reaching this Hearth, which is the
   // same question as the rest of that panel asked from the other side.
-  if (tab === "connection") paintSelfLinks();
+  if (tab === "connection") { paintSelfLinks(); paintModels(); }
 }
 for (const b of document.querySelectorAll(".chainlink, .raillink"))
   b.onclick = () => pickPanel(b.dataset.tab);
@@ -8754,7 +8754,7 @@ function buildSwatches() {
   }
 }
 
-const LORE_SETTINGS = ["lore_scan_depth", "lore_budget", "auto_lore_every", "auto_lore_scope",
+const LORE_SETTINGS = ["lore_scan_depth", "lore_budget", "auto_lore_every", "auto_lore_scope", "notes_provider", "notes_model",
                        "summary_at", "summary_size"];
 const LOOK = ["overlay_opacity", "glow_opacity", "font_scale", "avatar_size", "radius", "banner_width", "measure", "fade_start", "plate_blur", "plate_opacity"];
 const TOGGLES = ["bleed", "show_stats", "show_cutoff", "sound", "page_faces"];
@@ -10151,8 +10151,11 @@ async function loadSettings() {
   applyMode(s.mode);
   paintModeCard();
   LOOK.forEach((f) => ($("#" + f).value = s[f]));
+  // The notes' provider: the storyteller's unless one is chosen (A11).
+  $("#notes_provider").innerHTML = `<option value="">The same as the story</option>` +
+    Object.entries(s.providers ?? {}).map(([id, m]) => `<option value="${esc(id)}">${esc(m.label)}</option>`).join("");
   LORE_SETTINGS.forEach((f) => {
-    $("#" + f).value = s[f];
+    $("#" + f).value = s[f] ?? "";
     $("#" + f).oninput = () => { paintLoreSettings(); saveLoreSettings(); paintCarry(); };
   });
   paintLoreSettings();
@@ -12556,3 +12559,16 @@ for (const fold of document.querySelectorAll("details[data-fold]")) {
   try { if (localStorage.getItem(key) === "1") fold.open = true; } catch {}
   fold.addEventListener("toggle", () => { try { localStorage.setItem(key, fold.open ? "1" : "0"); } catch {} });
 }
+
+/* Which model does what (A11): read from the server, which resolves each one's fallback exactly as it calls it. */
+async function paintModels() {
+  const box = $("#modelsBody");
+  if (!box) return;
+  const r = await api("/model-overview").catch(() => null);
+  if (!r?.models) { box.innerHTML = ""; return; }
+  box.innerHTML = `<ul class="modellist">${r.models.map((m) => `<li>
+    <span class="mname">${esc(m.name)}</span>
+    <span class="mwhat">${esc(m.model || "no model set")} <small>· ${esc(m.providerLabel)}</small></span>
+    <small class="mfrom">${m.own ? "its own choice" : `as ${esc(m.inherits)}`}</small></li>`).join("")}</ul>`;
+}
+$("#modelsFold")?.addEventListener("toggle", (e) => { if (e.target.open) paintModels(); });

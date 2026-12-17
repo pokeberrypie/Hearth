@@ -395,3 +395,7 @@ They are all listed in the inventory with their handlers.
 ## Turned to (Phase 4, D-0027)
 
 `turnedTo(text, cast)` beside `addressed` and `calledOn` in `src/index.ts`; `nextSpeaker`'s named order tries addressed → turnedTo → calledOn on the player's message.
+
+## Model choice (Phase 4, D-0028)
+
+`stewardConnection`, `offstageConnection`, `takesConnection` (sceneTakes), `notesConnection` (takeNote) in `src/index.ts`; `modelsOverview` → `GET /api/model-overview`. Client: Story World `model()` pickers (steward, offstage, takes), Archives `#notes_provider`/`#notes_model`, Connection `#modelsFold` (`paintModels`).

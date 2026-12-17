@@ -693,6 +693,12 @@ export const DEFAULTS: Record<string, string> = {
   scene_takes: "1",
   offstage_provider: "",
   offstage_model: "",
+  // Scene reactions and auto-lore notes, each on its own model if chosen; empty inherits (A11): reactions the
+  // Offstage's, notes the storyteller's.
+  takes_provider: "",
+  takes_model: "",
+  notes_provider: "",
+  notes_model: "",
   /**
    * Whispers & Rumours (src/whispers.ts): how much people talk — off, natural,
    * court or chaotic; how much a rumour drifts with each telling; whether it

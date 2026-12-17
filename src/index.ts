@@ -1328,6 +1328,9 @@ api.post("/chats/:id/auto", async (c) => {
 });
 
 /** Who answers when the player sends: the quietest, down the list, or whoever the message names first. */
+/** Which model each part of Hearth uses, and whether it is its own choice or inherited (A11). */
+api.get("/model-overview", (c) => c.json({ models: modelsOverview(getSettings()) }));
+
 api.post("/chats/:id/turns", async (c) => {
   const b = await c.req.json().catch(() => ({}));
   const order = ["list", "named"].includes(b.order) ? b.order : "";
@@ -5316,6 +5319,38 @@ function offstageConnection(s: Record<string, string>) {
   return { ...connectionFrom(s, provider), model: s.offstage_model || s.steward_model || modelFor(s, provider) };
 }
 
+/** Scene reactions: their own model if chosen, else the Offstage's (A11). */
+function takesConnection(s: Record<string, string>) {
+  if (!s.takes_provider && !s.takes_model) return offstageConnection(s);
+  const provider = s.takes_provider || offstageConnection(s).provider;
+  return { ...connectionFrom(s, provider), model: s.takes_model || (s.takes_provider ? modelFor(s, provider) : offstageConnection(s).model) };
+}
+
+/** Auto-lore notes: their own model if chosen, else the storyteller's (A11). */
+function notesConnection(s: Record<string, string>) {
+  const provider = s.notes_provider || s.provider;
+  return { ...connectionFrom(s, provider), model: s.notes_model || modelFor(s, provider) };
+}
+
+/**
+ * Which model each part of Hearth uses, and where it comes from (A11's central overview): its own choice, or inherited
+ * from the one it falls back to. Read-only; each is changed where it is set.
+ */
+export function modelsOverview(s: Record<string, string>) {
+  const label = (p: string) => (PROVIDERS as any)[p]?.label ?? p;
+  const row = (id: string, name: string, c: { provider: string; model: string }, own: boolean, from: string) =>
+    ({ id, name, provider: c.provider, providerLabel: label(c.provider), model: c.model, own, inherits: own ? "" : from });
+  const story = { provider: s.provider, model: s.model };
+  return [
+    row("story", "The storyteller", story, true, ""),
+    row("steward", "The Steward", stewardConnection(s), !!(s.steward_provider || s.steward_model), "The storyteller"),
+    row("offstage", "The Offstage", offstageConnection(s), !!(s.offstage_provider || s.offstage_model), "The Steward"),
+    row("takes", "Scene reactions", takesConnection(s), !!(s.takes_provider || s.takes_model), "The Offstage"),
+    row("notes", "Auto-lore notes", notesConnection(s), !!(s.notes_provider || s.notes_model), "The storyteller"),
+    row("census", "Who the background names", stewardConnection(s), false, "The Steward"),
+  ];
+}
+
 const dataOf = (e: { data: string }): any => { try { return e.data ? JSON.parse(e.data) : {}; } catch { return {}; } };
 
 /** Goals, with how each stands now: a goal is its entry, and any later entry about it (`data.of`) changes its status. */
@@ -5812,7 +5847,7 @@ export async function sceneTakes(chatId: string): Promise<{ takes: number; error
     ].filter(Boolean);
     return `- ${who}${parts.length ? `\n  ${parts.join("\n  ")}` : ""}`;
   };
-  const conn = offstageConnection(s);
+  const conn = takesConnection(s);
   const fold = needsFoldedSystem(conn.model);
   const asOf = storyMark();
   const system = "You read a scene and say what each person who was there privately makes of what just happened: what they think, suspect, feel and mean to do about it, as themselves. You never continue the story and never explain yourself.";
@@ -8435,8 +8470,7 @@ export async function takeNote(chatId: string) {
 
   let said = "";
   for await (const chunk of generate({
-    ...connectionFrom(s),
-    model: s.model,
+    ...notesConnection(s),
     system: NOTE_SYSTEM,
     messages: [{ role: "user", content: notePrompt(picked.map((m: any, i: number) => ({ ...m, content: readAs("notes", m, picked.length - 1 - i) })), speaker?.name ?? "Character") }],
     // A note is a small structured answer, so: no streaming, no reasoning, and

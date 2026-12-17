@@ -1025,7 +1025,7 @@ function paintSetDate() {
  */
 const WORLD_KEYS = ["story_world", "steward_provider", "steward_model", "steward_on", "steward_every", "steward_ask_days", "tracker_source",
   "heraldry_contrast", "heraldry_style", "apocrypha_blind", "offstage_level", "offstage_protection", "offstage_per_day",
-  "offstage_provider", "offstage_model", "gossip_level", "gossip_distortion", "gossip_misinfo", "gossip_decay",
+  "offstage_provider", "offstage_model", "takes_provider", "takes_model", "gossip_level", "gossip_distortion", "gossip_misinfo", "gossip_decay",
   "offstage_threat_ask", "show_trackers", "tracker_keep", "goal_archive", "news_reach", "news_wrong", "scene_takes"];
 const WORLD_CHECKS = new Set(["story_world", "steward_on", "heraldry_contrast", "apocrypha_blind", "gossip_misinfo",
   "offstage_threat_ask", "show_trackers", "goal_archive", "news_wrong", "scene_takes"]);
@@ -1097,10 +1097,13 @@ async function paintWorldSettings() {
   if (box && !$("#story_world")) {
     const providers = (none) => `<option value="">${none}</option>` +
       Object.entries(s.providers ?? {}).map(([id, m]) => `<option value="${id}">${txt(m.label)}</option>`).join("");
-    const model = (who, fallback) => `<details class="swmore"><summary>${who}'s model</summary>
-      <label class="swplain">Provider <select id="${who === "The Steward" ? "steward" : "offstage"}_provider">${providers(fallback)}</select></label>
-      <label class="swplain">Model <input id="${who === "The Steward" ? "steward" : "offstage"}_model" type="text" autocomplete="off" spellcheck="false" placeholder="${fallback}"></label>
-      <small class="swsays">${who === "The Steward" ? "Something cheaper than the storyteller is fine — it only takes notes." : "It makes decisions, so a little more thought pays off here."} Uses the key saved for that provider in Connection.</small></details>`;
+    const SAYS = { steward: "Something cheaper than the storyteller is fine — it only takes notes.",
+      offstage: "It makes decisions, so a little more thought pays off here.",
+      takes: "It speaks for each person in their own voice; the Offstage's model is used unless you choose one." };
+    const model = (who, fallback, id = who === "The Steward" ? "steward" : "offstage", title = `${who}'s model`) => `<details class="swmore"><summary>${title}</summary>
+      <label class="swplain">Provider <select id="${id}_provider">${providers(fallback)}</select></label>
+      <label class="swplain">Model <input id="${id}_model" type="text" autocomplete="off" spellcheck="false" placeholder="${fallback}"></label>
+      <small class="swsays">${SAYS[id]} Uses the key saved for that provider in Connection.</small></details>`;
     box.innerHTML = `
       <div class="swhero">
         <span class="swbadge big">${swIcon("world")}</span>
@@ -1138,7 +1141,8 @@ async function paintWorldSettings() {
         ${swSlider("news_reach", "How much news reaches you", 0, 100, 10)}
         ${swSwitch("news_wrong", "News can be wrong", "As word travels, a telling may be exaggerated, mistaken in a detail, or laid at the wrong door — never at your character's.")}
         ${swSwitch("goal_archive", "Put finished goals away", "Three days after a goal ends: one that came to pass becomes a lorebook entry in this chat's book — which the narrator can then read — and the rest are cleared from the ledger.")}
-        ${model("The Offstage", "The same as the Steward")}`)}
+        ${model("The Offstage", "The same as the Steward")}
+        ${model("Scene reactions", "The same as the Offstage", "takes", "Scene reactions' model")}`)}
       ${swCard("whispers", "Whispers &amp; Rumours", "Who saw what, and who told whom", `
         ${swPills("gossip_level", "How much people talk", [
           ["off", "Off", "What someone knows stays with them."],

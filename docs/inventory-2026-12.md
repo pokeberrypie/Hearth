@@ -316,6 +316,8 @@ There is **no long-press and no right-click menu** anywhere in the app.
 - summary · The Offstage's model
 - select#offstage_provider · Provider The same as the Steward OpenRouter NanoGPT Google AI Studio A
 - input:text#offstage_model · Model
+- select#takes_provider · Provider (Scene reactions' model)
+- input:text#takes_model · Model (Scene reactions' model)
 - summary · Whispers & Rumours Who saw what, and who told whom Natural
 - button · Off · v=off
 - button · Natural · v=natural
@@ -721,6 +723,8 @@ Includes controls in dialogs and hidden sections the crawl could not open: the c
   - `input:range` #lore_budget Text budget
   - `input:range` #auto_lore_every Notes taken every
   - `select` #auto_lore_scope Each note covers Everything since the last note Only the most recent messages — options: Everything since the last note, Only the most recent messages
+  - `select` #notes_provider Notes are written by — options: The same as the story, then each provider
+  - `input:text` #notes_model Notes' model
 
 #### Panel: look
 
@@ -1352,6 +1356,10 @@ Everything else that looks like a menu is a sheet or dialog (chat options, the `
 | `news_wrong` | `1` | yes | set from app.js |
 | `offstage_provider` | `` | yes | set from app.js |
 | `offstage_model` | `` | yes | set from app.js |
+| `takes_provider` | `` | yes | Story World settings (A11) |
+| `takes_model` | `` | yes | Story World settings (A11) |
+| `notes_provider` | `` | yes | control #notes_provider (A11) |
+| `notes_model` | `` | yes | control #notes_model (A11) |
 | `gossip_level` | `natural` | yes | set from app.js |
 | `offstage_threat_ask` | `0` | yes | set from app.js |
 | `goal_archive` | `1` | yes | set from app.js |
@@ -1402,7 +1410,7 @@ Keys the server reads that are not in DEFAULTS (2): `host_key`, `scene_takes`
 - **wallpapers** (2): `POST /api/wallpapers/delete`, `GET /api/wallpapers`
 - **search** (1): `GET /api/search`
 - **recent** (1): `GET /api/recent`
-- **models** (1): `GET /api/models`
+- **models** (2): `GET /api/models` (a provider's model list), `GET /api/model-overview` (which model each system uses, A11)
 - **personas** (10): `POST /api/personas/delete`, `GET /api/personas/:id/export`, `GET /api/personas`, `GET /api/personas/elsewhere`, `PUT /api/personas/:id/world`, `POST /api/personas`, `PUT /api/personas/:id`, `POST /api/personas/:id/activate`, `DELETE /api/personas/:id`, `POST /api/personas/:id/avatar`
 - **undo** (1): `POST /api/undo`
 - **bin** (2): `GET /api/bin`, `POST /api/bin/purge`

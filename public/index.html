@@ -672,6 +672,12 @@
                 <option value="window">Only the most recent messages</option>
               </select>
             </label>
+            <label>Notes are written by
+              <select id="notes_provider"></select>
+            </label>
+            <label>Notes' model
+              <input id="notes_model" type="text" autocomplete="off" spellcheck="false" placeholder="The same as the story">
+            </label>
           </div>
         </details>
         </div><!-- archivesWing -->
@@ -1135,6 +1141,16 @@
             <label class="check"><input type="checkbox" id="voice_interrupt"> Speaking over a reply stops it &mdash; best with headphones</label>
             <button type="button" class="ghost wide" id="voiceTest">Hear the voice</button>
             <p class="hint" id="voiceHint"></p>
+          </div>
+          </details>
+
+          <details class="fold confold" data-fold="models" id="modelsFold">
+          <summary><span>Which model does what</span><small class="foldsub">The storyteller, and what works in the background</small></summary>
+          <div class="foldbody">
+          <p class="hint">Each uses its own model if one is chosen for it, and otherwise the one it falls back to. The
+            Steward, the Offstage and scene reactions are chosen in Story World's settings, auto-lore notes under
+            Archives.</p>
+          <div id="modelsBody"></div>
           </div>
           </details>
 
