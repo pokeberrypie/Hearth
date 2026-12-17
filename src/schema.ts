@@ -256,6 +256,8 @@ export const ALTER_TABLES: string[] = [
   ...["apocrypha", "tracks", "sheets"].map((t) => `ALTER TABLE ${t} ADD COLUMN deleted_at INTEGER`),
   // The census's fingerprints of the sources it has read, by source (src/census.ts): it reads only what changed.
   "ALTER TABLE chats ADD COLUMN census TEXT NOT NULL DEFAULT '{}'",
+  // What a shared table hears, by the host's choice (src/tablemedia.ts): music, ambience, voice. '{}' is the defaults.
+  "ALTER TABLE shares ADD COLUMN sharing TEXT NOT NULL DEFAULT '{}'",
 
   ...[
     "parent_chat_id TEXT",

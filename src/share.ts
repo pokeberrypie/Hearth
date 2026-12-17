@@ -122,6 +122,11 @@ const GUEST_ROUTES: { method: string; re: RegExp }[] = [
   // Your character, to carry away or to bring with you.
   { method: "GET",  re: /^\/api\/table\/passport$/ },
   { method: "POST", re: /^\/api\/table\/passport$/ },
+  // What the table hears, when the host shares it (src/tablemedia.ts). Each route checks the host's choice and keeps
+  // to the table: a track of this chat's playlist, a line of this chat's replies.
+  { method: "GET",  re: /^\/api\/table\/music\/[^/]+\/play$/ },
+  { method: "POST", re: /^\/api\/table\/voice\/lines$/ },
+  { method: "POST", re: /^\/api\/table\/voice\/speak$/ },
 ];
 
 /** Whether a guest may make this request at all. */

@@ -482,26 +482,40 @@
       a.play().catch(() => end("error"));
     });
   }
-  async function readAloud(btn, text, characterId, mine = false) {
+  /** At a shared table: a line of a reply, by its place, spoken on the host's key (tableMedia). The text stays on the server. */
+  function fetchTableLine(messageId, i) {
+    return fetch("/api/table/voice/speak", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message_id: messageId, line: i }) })
+      .then(async (r) => (r.ok && /audio/.test(r.headers.get("content-type") || "") ? { blob: await r.blob() } : { error: (await r.json().catch(() => ({}))).error || `Hearth answered ${r.status}.` }))
+      .catch(() => ({ error: "Could not reach the table to speak." }));
+  }
+
+  async function readAloud(btn, text, characterId, mine = false, messageId = "") {
     if (R.btn === btn) { readingStopped(); return; }
     readingStopped();
+    const table = typeof GUEST !== "undefined" && GUEST.on;
     if (C.on) { toast("A call is on: it is already reading the replies."); return; }
-    if (!C.status?.ready) C.status = await api("/voice/status").catch(() => null);
-    if (!C.status?.ready) { toast("Add an ElevenLabs key under Connection → Voice to hear messages read aloud."); return; }
+    if (!table) {
+      if (!C.status?.ready) C.status = await api("/voice/status").catch(() => null);
+      if (!C.status?.ready) { toast("Add an ElevenLabs key under Connection → Voice to hear messages read aloud."); return; }
+    }
     const run = R.run;
     R.btn = btn;
     btn.innerHTML = ICON.hush; btn.classList.add("on"); btn.title = "Stop reading"; btn.setAttribute("aria-label", "Stop reading");
-    const r = await api("/voice/lines", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) }).catch(() => null);
+    const r = table
+      ? await api("/table/voice/lines", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message_id: messageId }) }).catch(() => null)
+      : await api("/voice/lines", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) }).catch(() => null);
+    if (table && r?.error) { readingStopped(); toast(r.error); return; }
     // Your own message is all yours, telling and all: in your voice, not the narrator's.
     const lines = (r?.lines ?? []).map((l, i, all) => ({ text: l.text, who: mine ? "user" : l.who, character_id: characterId || "",
       chat_id: S.chatId || "", previous: i ? all[i - 1].text : "" }));
     if (run !== R.run) return;
     if (!lines.length) { readingStopped(); toast("Nothing in that message to read aloud."); return; }
-    let next = fetchLine(lines[0]);
+    const line = (i) => (table ? fetchTableLine(messageId, i) : fetchLine(lines[i]));
+    let next = line(0);
     for (let i = 0; i < lines.length; i++) {
       const got = await next;
       if (run !== R.run) return;
-      next = i + 1 < lines.length ? fetchLine(lines[i + 1]) : null;
+      next = i + 1 < lines.length ? line(i + 1) : null;
       if (got.error) { readingStopped(); toast(got.error); return; }
       const why = await playOnce(got.blob, run);
       if (why === "cut") return;
@@ -572,5 +586,5 @@
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
   window.hearthCall = { start: startCall, end: endCall, state: () => C.state };
-  window.hearthReadAloud = (btn, text, characterId, mine) => readAloud(btn, text, characterId, mine).catch(() => readingStopped());
+  window.hearthReadAloud = (btn, text, characterId, mine, messageId) => readAloud(btn, text, characterId, mine, messageId).catch(() => readingStopped());
 })();

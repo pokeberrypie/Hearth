@@ -27,6 +27,8 @@
     ducked: 0,           // how many voices are speaking over it
     fade: 0,
     errors: 0,
+    base: "/api/music/",  // where a track is played from: a guest's page plays through the table (tableMedia)
+    amb: null,           // at a shared table, the host's ambience, if shared
   };
   M.audio.preload = "auto";
 
@@ -60,7 +62,7 @@
 
   function load(id, start) {
     if (!id) return;
-    M.audio.src = `/api/music/${encodeURIComponent(id)}/play`;
+    M.audio.src = `${M.base}${encodeURIComponent(id)}/play`;
     M.audio.volume = start ? 0 : level();
     if (M.playing) M.audio.play().then(() => { M.errors = 0; if (start) rampTo(level(), 900); }).catch(() => {});
     paint();
@@ -125,7 +127,8 @@
     const btn = el("musicBtn");
     if (!btn) return;
     const chatHas = M.chat && M.queue.length;
-    btn.hidden = (typeof GUEST !== "undefined" && GUEST.on) || !(chatHas || M.playing);
+    const guest = typeof GUEST !== "undefined" && GUEST.on;
+    btn.hidden = guest ? !(M.queue.length || M.amb) : !(chatHas || M.playing);
     btn.classList.toggle("on", M.playing);
     btn.setAttribute("aria-label", M.playing ? `Music: ${titleOf(current())}` : "Music");
     const pop = el("musicPop");
@@ -134,6 +137,61 @@
     el("musicPlay").innerHTML = M.playing ? PAUSE : ICON.say;
     el("musicPlay").setAttribute("aria-label", M.playing ? "Pause" : "Play");
     el("musicVol").value = String(Math.round(M.volume * 100));
+    // A guest: the music only if the host shares it, the ambience row only if that is shared, and no editing.
+    const has = !!M.queue.length;
+    for (const id of ["musicPrev", "musicPlay", "musicNext"]) el(id).hidden = !has;
+    el("musicVol").closest("label").hidden = !has;
+    pop.querySelector(".mnow").hidden = !has;
+    el("musicEdit").hidden = guest;
+    el("musicAmbRow").hidden = !M.amb;
+    if (M.amb) {
+      el("musicAmbName").textContent = `Ambience · ${typeof AMBIENCE !== "undefined" ? (AMBIENCE[M.amb]?.label ?? M.amb) : M.amb}`;
+      el("musicAmb").checked = tableAmbienceOn();
+    }
+  }
+
+  /** A guest's own choice about the host's ambience: on unless they switched it off, on this device. */
+  const AMB_KEY = "hearth.table.ambience";
+  const tableAmbienceOn = () => read(AMB_KEY, "on") !== "off";
+
+  /** The host's ambience, as this guest wants it: playing if shared and not switched off, once a press allows sound. */
+  function tableAmbience(pressed = false) {
+    if (typeof ambience === "undefined") return;
+    if (!M.amb || !tableAmbienceOn()) { ambience.stop(); return; }
+    if (ambience.current === M.amb) return;
+    if (pressed || ambience.awake) { ambience.play(M.amb); return; }
+    // A browser makes no sound before a press: the next one, anywhere, starts it. Armed once, however often asked.
+    if (M.armed) return;
+    M.armed = true;
+    document.addEventListener("pointerdown", () => { M.armed = false; tableAmbience(true); }, { once: true, capture: true });
+  }
+
+  /**
+   * At a shared table, what the host shares (tableMedia on the server): the chat's playlist, played through the
+   * table's own route, and its ambience. Nothing starts here: music waits for this guest's play, as it does at home.
+   */
+  function guest(media) {
+    M.amb = media?.ambience || null;
+    const mu = media?.music;
+    M.base = "/api/table/music/";
+    if (mu?.tracks?.length) {
+      M.tracks = mu.tracks;
+      const ids = mu.tracks.map((t) => t.id);
+      const same = ids.length === M.queue.length && [...ids].sort().join() === [...M.queue].sort().join();
+      if (!same) {
+        M.queue = mu.shuffle ? shuffled(ids) : ids;
+        M.at = 0;
+        if (M.playing) rampTo(0, 700, () => load(current(), true));
+        else { M.audio.removeAttribute("src"); M.audio.load(); }
+      }
+      M.chat = "table";
+    } else {
+      if (M.playing) pause();
+      M.queue = []; M.tracks = []; M.chat = null;
+      M.audio.removeAttribute("src"); M.audio.load();
+    }
+    tableAmbience();
+    paint();
   }
 
   function togglePop(open) {
@@ -184,6 +242,7 @@
       cancelAnimationFrame(M.fade);
       M.audio.volume = level();
     });
+    el("musicAmb").addEventListener("change", (e) => { keep(AMB_KEY, e.target.checked ? "on" : "off"); tableAmbience(true); });
     el("musicEdit").addEventListener("click", () => { togglePop(false); if (typeof openScene === "function") openScene().then(() => el("sceneMusic")?.scrollIntoView({ block: "center" })); });
     // Outside the panel, it closes. Asked of the path the tap took, not of where its target is now: Play redraws its
     // own icon, and the icon tapped is no longer in the panel by the time this runs.
@@ -254,5 +313,5 @@
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", wire); else wire();
-  window.hearthMusic = { follow, duck, paintPicker, play, pause, refresh: () => library(true), state: () => ({ playing: M.playing, queue: [...M.queue], at: M.at, title: titleOf(current()), volume: M.audio.volume }) };
+  window.hearthMusic = { follow, guest, duck, paintPicker, play, pause, refresh: () => library(true), state: () => ({ playing: M.playing, queue: [...M.queue], at: M.at, title: titleOf(current()), volume: M.audio.volume }) };
 })();

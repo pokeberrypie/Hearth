@@ -186,6 +186,8 @@
         <button type="button" class="bico" id="musicNext" aria-label="Next"><svg viewBox="0 0 24 24"><path d="m6 6 9 6-9 6z"/><path d="M18 6v12"/></svg></button>
       </div>
       <label class="mvol">Volume<input type="range" id="musicVol" min="0" max="100" step="1"></label>
+      <!-- At a shared table: the host's ambience, which each guest may switch off for themselves. -->
+      <label class="check mamb" id="musicAmbRow" hidden><input type="checkbox" id="musicAmb"> <span id="musicAmbName">Ambience</span></label>
       <button type="button" class="linkish" id="musicEdit">This chat's music &rsaquo;</button>
     </div>
 
@@ -1057,6 +1059,13 @@
             <p class="hint">For a VPN, your own tunnel, or a forwarded port. Whatever is in here
               wins over the door above.</p>
           </details>
+
+          <h3>What they hear</h3>
+          <!-- Each the host's to share, per table (src/tablemedia.ts). Each guest plays what is shared with their own controls. -->
+          <label class="check"><input type="checkbox" id="tgAmbience"> The scene's ambience</label>
+          <label class="check"><input type="checkbox" id="tgMusic"> This chat's music</label>
+          <label class="check"><input type="checkbox" id="tgVoice"> Voices, read aloud</label>
+          <p class="hint" id="tgHearState"></p>
 
           <h3>Who is here</h3>
           <!-- A rotation, when a table wants one. Off by default: most evenings

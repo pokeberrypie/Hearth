@@ -51,6 +51,7 @@ import { LEVELS, difficultyForPrompt } from "./difficulty";
 import { bookIsUsable, seedFromBook } from "./frombook";
 import { readPassport, writePassport } from "./passport";
 import { soundFor, wallpaperFor } from "./scenery";
+import { LineCache, sharingOf, withSharing } from "./tablemedia";
 import { applyRace, looksWritten as kitWritten, normaliseKit, raceForPrompt, type Kit } from "./kits";
 import { closeDoor, doorState, openDoor } from "./door";
 import { hostingState, setHosting } from "./hosting";
@@ -529,15 +530,21 @@ api.post("/voice/lines", async (c) => {
 api.post("/voice/speak", async (c) => {
   if (!elevenKey()) return c.json(NO_VOICE_KEY, 400);
   const b = await c.req.json().catch(() => ({}));
-  const s = getSettings();
   const said = text(b.text).trim().slice(0, 2000);
   if (!said) return c.json({ error: "Nothing to say." }, 400);
   const voice = text(b.voice) || voiceFor(b.who, b.character_id, b.chat_id);
   if (!voice) return c.json({ error: "Choose a voice under Connection → Voice, or one for this character." }, 400);
-  const model = text(b.model) || s.voice_tts_model || "eleven_flash_v2_5";
+  return elevenSpeak(said, voice, { model: text(b.model), stability: b.stability, previous: typeof b.previous === "string" ? b.previous : "" }, c.req.raw.signal);
+});
+
+/** One line through ElevenLabs, as streamed audio, or a JSON error saying why not. Used by /voice/speak and the table's voice. */
+async function elevenSpeak(said: string, voice: string, o: { model?: string; stability?: unknown; previous?: string }, signal?: AbortSignal): Promise<Response> {
+  const s = getSettings();
+  const json = (v: unknown, status: number) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json" } });
+  const model = o.model || s.voice_tts_model || "eleven_flash_v2_5";
   // How steady the voice is, when chosen: lower varies more from line to line, higher keeps it even. Left unchosen,
   // the voice's own setting on ElevenLabs stands. Eleven v3 takes only three steps of it.
-  const steady = voiceSteadiness(model, b.stability ?? s.voice_stability);
+  const steady = voiceSteadiness(model, o.stability ?? s.voice_stability);
   let res: Response;
   try {
     res = await fetch(`${voiceBase()}/v1/text-to-speech/${encodeURIComponent(voice)}/stream?output_format=mp3_44100_64`, {
@@ -546,15 +553,15 @@ api.post("/voice/speak", async (c) => {
       // Flash reads numbers well only with normalisation on (ElevenLabs' models page).
       body: JSON.stringify({ text: said, model_id: model, apply_text_normalization: model.startsWith("eleven_flash") ? "on" : "auto",
         ...(steady === null ? {} : { voice_settings: { stability: steady } }),
-        ...(typeof b.previous === "string" && b.previous ? { previous_text: b.previous.slice(-600) } : {}) }),
-      signal: c.req.raw.signal,
+        ...(o.previous ? { previous_text: o.previous.slice(-600) } : {}) }),
+      signal,
     });
   } catch (e: any) {
-    return c.json({ error: `ElevenLabs could not be reached (${e?.message ?? "no connection"}).` }, 502);
+    return json({ error: `ElevenLabs could not be reached (${e?.message ?? "no connection"}).` }, 502);
   }
-  if (!res.ok || !res.body) return c.json({ error: elevenTrouble(res.status, await res.text().catch(() => "")) }, 502);
+  if (!res.ok || !res.body) return json({ error: elevenTrouble(res.status, await res.text().catch(() => "")) }, 502);
   return new Response(res.body, { headers: { "content-type": res.headers.get("content-type") || "audio/mpeg", "cache-control": "no-store" } });
-});
+}
 
 /** What was said into the microphone, as words: the recording goes to ElevenLabs and its transcript comes back. */
 api.post("/voice/hear", async (c) => {
@@ -851,6 +858,7 @@ api.put("/chats/:id", async (c) => {
     b.ambience !== undefined ? String(b.ambience).slice(0, 20) : cur.ambience,
     cur.id,
   );
+  if (b.ambience !== undefined && String(b.ambience).slice(0, 20) !== (cur.ambience ?? "")) mediaChanged(cur.id);
   return c.json({ ok: true });
 });
 
@@ -2335,6 +2343,11 @@ api.delete("/music/:id", (c) => {
 /** The sound itself: the whole file, or the part a player asks for. */
 api.get("/music/:id/play", (c) => {
   const row = db.query("SELECT file, type FROM tracks WHERE id = ? AND deleted_at IS NULL").get(c.req.param("id")) as any;
+  return streamTrack(c, row);
+});
+
+/** A track's bytes, whole or the range asked for. Shared by the host's player and a guest's (tableMedia). */
+function streamTrack(c: any, row: any): Response {
   const path = row ? join(MUSIC, row.file) : "";
   let size = 0;
   try { size = row ? statSync(path).size : 0; } catch {}
@@ -2350,7 +2363,7 @@ api.get("/music/:id/play", (c) => {
     status: want ? 206 : 200,
     headers: { ...head, "content-length": String(bytes.length), ...(want ? { "content-range": `bytes ${start}-${end}/${size}` } : {}) },
   });
-});
+}
 
 /** A chat's playlist: which of your tracks play under it, and whether shuffled. Tracks that are not yours are left out. */
 api.put("/chats/:id/music", async (c) => {
@@ -2360,6 +2373,7 @@ api.put("/chats/:id/music", async (c) => {
   const known = new Set((db.query("SELECT id FROM tracks").all() as any[]).map((t) => t.id));
   const kept = { tracks: p.tracks.filter((t) => known.has(t)), shuffle: p.shuffle };
   const r = db.query("UPDATE chats SET music = ? WHERE id = ?").run(JSON.stringify(kept), c.req.param("id"));
+  if (r.changes) mediaChanged(c.req.param("id"));
   return r.changes ? c.json(kept) : c.json({ error: "No such chat." }, 404);
 });
 
@@ -9191,7 +9205,7 @@ function dressTheScene(chatId: string, where: string) {
   if (s.scene_follows !== "1") return;
 
   const sound = soundFor(where);
-  if (sound) db.query("UPDATE chats SET ambience = ? WHERE id = ?").run(sound, chatId);
+  if (sound) { db.query("UPDATE chats SET ambience = ? WHERE id = ?").run(sound, chatId); mediaChanged(chatId); }
 
   let files: string[] = [];
   try {
@@ -11133,6 +11147,8 @@ api.get("/shares", (c) => {
     players: playersAt(r.id),
     // So the panel can draw the rotation without a second round trip.
     turn: turnAt(r),
+    // And what the table hears (src/tablemedia.ts).
+    sharing: sharingOf(r.sharing),
   })));
 });
 
@@ -11422,8 +11438,104 @@ function tableState(share: any, player: any) {
     fight: fightIn(share.chat_id),
     // Story World, in a line: the full view is fetched only when opened.
     world: worldSummary(share.chat_id),
+    // What the table hears, as far as the host shares it (src/tablemedia.ts).
+    media: tableMedia(share, chat),
   };
 }
+
+/**
+ * What a guest's page may play: the chat's ambience, its playlist (ids and titles, nothing else of the library), and
+ * whether ▶ will read replies aloud. Each is null or false unless the host shares it.
+ */
+function tableMedia(share: any, chat: any) {
+  const on = sharingOf(share?.sharing);
+  let music: { tracks: { id: string; title: string }[]; shuffle: boolean } | null = null;
+  if (on.music && chat) {
+    const p = playlistOf((() => { try { return JSON.parse(chat.music || "{}"); } catch { return {}; } })());
+    const known = new Map((db.query("SELECT id, title FROM tracks WHERE deleted_at IS NULL").all() as any[]).map((t) => [t.id, t.title]));
+    const tracks = p.tracks.filter((id) => known.has(id)).map((id) => ({ id, title: String(known.get(id)) }));
+    music = tracks.length ? { tracks, shuffle: p.shuffle } : null;
+  }
+  return {
+    ambience: on.ambience ? (chat?.ambience || null) : null,
+    music,
+    voice: on.voice && !!elevenKey(),
+  };
+}
+
+/** Anyone at this chat's table is told what it now hears: after the host changes the sharing, the ambience or the playlist. */
+function mediaChanged(chatId: string) {
+  const share = db.query("SELECT * FROM shares WHERE chat_id = ? AND open = 1 LIMIT 1").get(chatId) as any;
+  if (!share) return;
+  const chat = db.query("SELECT * FROM chats WHERE id = ?").get(chatId) as any;
+  publish(share.id, "media", { media: tableMedia(share, chat) });
+}
+
+/** The host's choice of what the table hears. Host-only: not on the guest allow-list. */
+api.put("/shares/:id/sharing", async (c) => {
+  const row = shareOf(c.req.param("id"));
+  if (!row) return c.json({ error: "No such table." }, 404);
+  const next = withSharing(row.sharing, await c.req.json().catch(() => ({})));
+  db.query("UPDATE shares SET sharing = ? WHERE id = ?").run(JSON.stringify(next), row.id);
+  mediaChanged(row.chat_id);
+  return c.json({ ok: true, sharing: next });
+});
+
+/** A track of this table's playlist, when the host shares music. Any other track in the library is not here. */
+api.get("/table/music/:id/play", (c) => {
+  const g = guestOf(c);
+  if (!g) return c.json({ error: "Not a seat at this table." }, 403);
+  const chat = db.query("SELECT * FROM chats WHERE id = ?").get(g.share.chat_id) as any;
+  const m = tableMedia(g.share, chat).music;
+  const id = c.req.param("id");
+  if (!m || !m.tracks.some((t) => t.id === id)) return c.json({ error: "That is not playing at this table." }, 404);
+  return streamTrack(c, db.query("SELECT file, type FROM tracks WHERE id = ? AND deleted_at IS NULL").get(id));
+});
+
+/** A reply at this table, cut into the lines ▶ reads. Only the table's own replies: a guest's text never reaches the key. */
+function tableReply(g: any, messageId: unknown) {
+  if (!sharingOf(g.share.sharing).voice || !elevenKey()) return { error: "The host is not sharing voice at this table.", status: 403 as const };
+  const m = db.query("SELECT id, role, content, character_id FROM messages WHERE id = ? AND chat_id = ?")
+    .get(String(messageId ?? ""), g.share.chat_id) as any;
+  if (!m || m.role !== "assistant") return { error: "Only the story's replies are read aloud here.", status: 404 as const };
+  const reads = getSettings().voice_reads === "all" ? "all" : "speech";
+  return { m, lines: linesOf(String(m.content ?? "").slice(0, 60_000), reads) };
+}
+
+api.post("/table/voice/lines", async (c) => {
+  const g = guestOf(c);
+  if (!g) return c.json({ error: "Not a seat at this table." }, 403);
+  const { message_id } = await c.req.json().catch(() => ({}));
+  const r = tableReply(g, message_id);
+  if ("error" in r) return c.json({ error: r.error }, r.status);
+  return c.json({ lines: r.lines.map((l) => ({ text: l.text })) });
+});
+
+/** Spoken lines, shared between the guests, so one line asked for by four people is paid for once. */
+const tableLines = new LineCache();
+
+api.post("/table/voice/speak", async (c) => {
+  const g = guestOf(c);
+  if (!g) return c.json({ error: "Not a seat at this table." }, 403);
+  const { message_id, line } = await c.req.json().catch(() => ({}));
+  const r = tableReply(g, message_id);
+  if ("error" in r) return c.json({ error: r.error }, r.status);
+  const i = Number(line);
+  const l = Number.isInteger(i) && i >= 0 ? r.lines[i] : undefined;
+  if (!l) return c.json({ error: "No such line." }, 400);
+  const key = LineCache.key(r.m.id, String(r.m.content ?? ""), i);
+  const kept = tableLines.get(key);
+  const head = (type: string) => ({ "content-type": type, "cache-control": "no-store" });
+  if (kept) return new Response(kept.bytes as unknown as BodyInit, { headers: head(kept.type) });
+  const voice = voiceFor(l.who, r.m.character_id || "", g.share.chat_id);
+  if (!voice) return c.json({ error: "The host has not chosen a voice for this." }, 400);
+  const res = await elevenSpeak(l.text.trim().slice(0, 2000), voice, { previous: i ? r.lines[i - 1].text : "" }, c.req.raw.signal);
+  if (!res.ok || !/audio/.test(res.headers.get("content-type") || "")) return res;
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  const type = res.headers.get("content-type") || "audio/mpeg";
+  tableLines.set(key, { type, bytes });
+  return new Response(bytes as unknown as BodyInit, { headers: head(type) });
+});
 
 /** Story World for a seat at the table, seen from that seat's character. */
 api.get("/table/world", (c) => {

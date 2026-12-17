@@ -418,6 +418,9 @@ There is **no long-press and no right-click menu** anywhere in the app.
 - input:checkbox#tgHost · Answer the network directly
 - summary · Use my own address instead
 - input:text#tgBase · Address
+- input:checkbox#tgAmbience · The scene's ambience
+- input:checkbox#tgMusic · This chat's music
+- input:checkbox#tgVoice · Voices, read aloud
 - input:checkbox#tgTurns · Take it in turns
 - button · Remove <img src=x onerror=window.__pwn=9>
 - button#tgClose · Close the table
@@ -592,7 +595,8 @@ Includes controls in dialogs and hidden sections the crawl could not open: the c
   - `button` #musicPlay Play
   - `button` #musicNext Next
   - `input:range` #musicVol Volume
-  - `button` #musicEdit This chat's music ›
+  - `input:checkbox` #musicAmb Ambience · (name). Guest only, when the host shares ambience; remembered per device.
+  - `button` #musicEdit This chat's music › (hidden for guests)
 - **Who are you sitting with?**
   - `button` #emptyAction Bring in a character
 - **Pick up where you left off**
@@ -847,6 +851,10 @@ Includes controls in dialogs and hidden sections the crawl could not open: the c
   - `input:checkbox` #tgHost Answer the network directly
   - `summary`  Use my own address instead
   - `input:text` #tgBase https://something.trycloudflare.com
+- **What they hear**
+  - `input:checkbox` #tgAmbience The scene's ambience (on by default)
+  - `input:checkbox` #tgMusic This chat's music (off by default)
+  - `input:checkbox` #tgVoice Voices, read aloud (off by default)
 - **Who is here**
   - `input:checkbox` #tgTurns Take it in turns
   - `button` #tgClose Close the table
@@ -1432,11 +1440,11 @@ Keys the server reads that are not in DEFAULTS (2): `host_key`, `scene_takes`
 - **extensions** (6): `GET /api/extensions`, `POST /api/extensions`, `PUT /api/extensions/:id`, `POST /api/extensions/install`, `DELETE /api/extensions/:id`, `POST /api/extensions/delete`
 - **regex** (13): `GET /api/regex`, `POST /api/regex/import`, `POST /api/regex`, `PUT /api/regex/:id`, `POST /api/regex/:id/duplicate`, `POST /api/regex/reorder`, `POST /api/regex/enable`, `POST /api/regex/assign`, `GET /api/regex/export`, `POST /api/regex/test`, `POST /api/regex/:id/toggle`, `DELETE /api/regex/:id`, `POST /api/regex/delete`
 - **fs** (2): `GET /api/fs/list`, `GET /api/fs/places`
-- **shares** (7): `GET /api/shares`, `POST /api/shares`, `PUT /api/shares/:id/turns`, `PUT /api/shares/:id/chat`, `DELETE /api/shares/:id`, `GET /api/shares/:id/live`, `DELETE /api/shares/:id/players/:pid`
+- **shares** (8): `GET /api/shares`, `POST /api/shares`, `PUT /api/shares/:id/turns`, `PUT /api/shares/:id/sharing`, `PUT /api/shares/:id/chat`, `DELETE /api/shares/:id`, `GET /api/shares/:id/live`, `DELETE /api/shares/:id/players/:pid`
 - **host-link** (1): `GET /api/host-link`
 - **hosting** (2): `GET /api/hosting`, `PUT /api/hosting`
 - **door** (3): `GET /api/door`, `POST /api/door`, `DELETE /api/door`
-- **table** (15): `GET /api/table/world`, `GET /api/table/state`, `PUT /api/table/me`, `GET /api/table/me`, `POST /api/table/leave`, `POST /api/table/say`, `POST /api/table/pass`, `GET /api/table/classes`, `GET /api/table/races`, `POST /api/table/roll-sheet`, `PUT /api/table/sheet`, `GET /api/table/passport`, `POST /api/table/passport`, `POST /api/table/roll`, `GET /api/table/live`
+- **table** (18): `GET /api/table/music/:id/play`, `POST /api/table/voice/lines`, `POST /api/table/voice/speak`, `GET /api/table/world`, `GET /api/table/state`, `PUT /api/table/me`, `GET /api/table/me`, `POST /api/table/leave`, `POST /api/table/say`, `POST /api/table/pass`, `GET /api/table/classes`, `GET /api/table/races`, `POST /api/table/roll-sheet`, `PUT /api/table/sheet`, `GET /api/table/passport`, `POST /api/table/passport`, `POST /api/table/roll`, `GET /api/table/live`
 - **(outside /api) join** (1): `GET /join/:token`
 - **pair** (2): `POST /api/pair/start`, `DELETE /api/pair`
 - **(outside /api) pair** (1): `POST /pair`

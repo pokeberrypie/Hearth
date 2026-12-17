@@ -6740,7 +6740,9 @@ kbd {
 
 /* A guest has no business with the host's controls, and the gate would refuse
    them anyway — so they are not drawn rather than drawn and then denied. */
-body.guest .tools,
+body.guest:not(.voiceshared) .tools,
+body.guest .msg.mine .tools,
+body.guest .tools > :not([data-say]),
 body.guest .swipes,
 body.guest .rowtools,
 body.guest #guideBtn { display: none !important; }
@@ -7498,6 +7500,8 @@ dialog.fulledit::before, dialog.fulledit::after { content: none; }
 }
 
 /* The row menu: the panel menu's look, fixed to the screen. */
+/* A guest's own say over the host's ambience, in the ♪ panel. */
+.musicpop .mamb { margin: 0.4rem 0 0; }
 .moremenu.popmenu { position: fixed; top: 0; right: 0; z-index: 90; max-width: calc(100vw - 16px); }
 .popmenu .morerow { min-height: 44px; border: 0; background: none; font: inherit; cursor: pointer; }
 .popmenu .morerow svg { stroke: currentColor; fill: none; stroke-width: 1.7; }
@@ -8619,6 +8623,8 @@ body[data-mode="tabletop"] .sw-storyonly { display: none; }
 /* Read aloud: only with an ElevenLabs key saved, and never for a guest, whose voice and key are the host's. */
 .tools [data-say] { display: none; }
 body.voice-ready:not(.guest) .tools [data-say] { display: grid; }
+/* At a shared table whose host shares voice: ▶ on the story's replies, read on the host's key (src/tablemedia.ts). */
+body.guest.voiceshared .msg:not(.mine) .tools [data-say] { display: grid; }
 .tools [data-say].on { color: var(--lumiverse-primary); }
 
 /* Connection's folds: voice and the computer, kept below the writing model. */

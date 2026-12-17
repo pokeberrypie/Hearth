@@ -271,7 +271,7 @@ Reads `/chats/:id/chronicle` and related routes; shows time, events, statuses, b
 | | |
 |---|---|
 | Files | `src/share.ts` (shares, seats, what a guest may touch), `src/door.ts` (cloudflared quick tunnel), `src/hosting.ts` (network listener), `src/passport.ts` (a seat carried across tunnel addresses), `src/lean.ts` (compression for guests), `index.ts` gate at ~255–345 |
-| Tables | `shares` (`open`, `taking_turns`, `turn_player_id`), `players` (seat tokens) |
+| Tables | `shares` (`open`, `taking_turns`, `turn_player_id`, `sharing`), `players` (seat tokens) |
 
 **The gate:**
 - A request is **public** if it arrived on the tunnel's or the network listener's socket (`markPublic`, 154). This is not a header check.
@@ -283,7 +283,7 @@ Reads `/chats/:id/chronicle` and related routes; shows time, events, statuses, b
 - **`/uploads/*`** (~338) requires the same open seat, and serves a guest only `tablePictures(share)`: the founder card, the group members and the host persona. Those are the only faces a guest page draws.
 - The host page's `/table/state` probe (403) and its closed-table sync (400) are I-D8.
 
-**Tests:** `share`, `multiplayer`, `sharedtable`, `passport`, `pairing`, `hosting`, `hostkey`, `lean`, `signals`.
+**Tests:** `share`, `multiplayer`, `sharedtable`, `passport`, `pairing`, `hosting`, `hostkey`, `lean`, `signals`, `tablemedia`.
 
 ---
 
@@ -291,7 +291,10 @@ Reads `/chats/:id/chronicle` and related routes; shows time, events, statuses, b
 - `src/voice.ts`: what a reply says aloud (no thinking, markup or marks). ElevenLabs TTS and STT via `/voice/*`. The page side is `public/call.js` (hands-free call). Keys are injected through settings.
 - `src/music.ts` + `public/music.js`: the user's own files in the `tracks` table, a playlist per chat (`chats.music`), ranged serving.
 - `src/scenery.ts`: matches `[[scene:]]` text to ambience and wallpaper (`chats.ambience`).
-- **Multiplayer atmosphere and paid voice:** host-configurable sharing is approved (ruling 11) and not built. Phase 4.
+- **Multiplayer atmosphere and paid voice (D-0030):** `src/tablemedia.ts`. `shares.sharing` holds the host's three choices (defaults: ambience on, music and voice off), set by `PUT /api/shares/:id/sharing` from Together → What they hear. `tableMedia(share, chat)` gives the guest `{ ambience, music: { tracks: [{id, title}], shuffle } | null, voice }` in `/table/state`, and `mediaChanged(chatId)` publishes a `media` event when the sharing, the ambience (chat PUT, `dressTheScene`) or the playlist changes. Guest routes:
+  - `GET /table/music/:id/play` streams only a track in this chat's playlist (`streamTrack`, shared with `/music/:id/play`).
+  - `POST /table/voice/lines` and `/table/voice/speak` take a message id and line number, never text. They read only this chat's assistant replies through `elevenSpeak` (shared with `/voice/speak`), and keep spoken lines in a `LineCache` (48, keyed by message, content hash and line), so a line asked for by several guests is paid for once.
+  - Page: `guestMedia()` (app.js) hands the media to `hearthMusic.guest()`, which plays the music through `/api/table/music/` with the guest's own ♪ controls and plays the ambience from the first press unless switched off (`hearth.table.ambience`). `body.voiceshared` shows ▶ on replies only; `readAloud(…, messageId)` uses `fetchTableLine`.
 
 **Tests:** `voice`, `music`, `scenery`.
 

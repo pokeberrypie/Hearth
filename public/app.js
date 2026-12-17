@@ -4366,7 +4366,7 @@ $("#thread").addEventListener("click", async (e) => {
   }
 
   if (e.target.closest("[data-say]")) {
-    window.hearthReadAloud?.(e.target.closest("[data-say]"), msg.dataset.raw || "", msg.dataset.voiceOf || "", msg.classList.contains("mine"));
+    window.hearthReadAloud?.(e.target.closest("[data-say]"), msg.dataset.raw || "", msg.dataset.voiceOf || "", msg.classList.contains("mine"), msg.dataset.id || "");
     return;
   }
 
@@ -9737,6 +9737,19 @@ function renderTogether() {
    * keep the override: any seat can be handed the turn from here, their own
    * included.
    */
+  // What they hear: the host's three switches, per table.
+  const hear = TG.share.sharing ?? { music: false, ambience: true, voice: false };
+  for (const [id, k] of [["#tgAmbience", "ambience"], ["#tgMusic", "music"], ["#tgVoice", "voice"]]) {
+    const box = $(id);
+    if (box) box.checked = !!hear[k];
+  }
+  const heard = $("#tgHearState");
+  if (heard) {
+    heard.textContent = hear.voice
+      ? "Each guest plays what you share with their own controls. Voices are read on your ElevenLabs key when a guest presses ▶; a line two guests ask for is paid for once."
+      : "Each guest plays what you share with their own controls. Nothing starts until they press something.";
+  }
+
   const turn = TG.share.turn ?? { on: false, player: null };
   const seats = people;
   const box = $("#tgTurns");
@@ -9839,6 +9852,21 @@ async function setTurns(patch) {
 }
 
 $("#tgTurns").onchange = (e) => setTurns({ on: e.target.checked });
+
+/** What the table hears (src/tablemedia.ts): one switch each, saved as it changes. */
+async function setSharing(patch) {
+  if (!TG.share) return;
+  const r = await api(`/shares/${TG.share.id}/sharing`, {
+    method: "PUT", headers: { "content-type": "application/json" },
+    body: JSON.stringify(patch),
+  }).catch(() => null);
+  if (!r || r.error) { fail(r?.error ?? "Could not change what the table hears."); renderTogether(); return; }
+  TG.share.sharing = r.sharing;
+  renderTogether();
+}
+$("#tgAmbience").onchange = (e) => setSharing({ ambience: e.target.checked });
+$("#tgMusic").onchange = (e) => setSharing({ music: e.target.checked });
+$("#tgVoice").onchange = (e) => setSharing({ voice: e.target.checked });
 
 /**
  * The door, from the panel.
@@ -10445,6 +10473,7 @@ async function guestBoot(state) {
   $("#thread").hidden = false;
 
   guestPaint();
+  guestMedia(state.media);
   guestListen();
 
   // Somebody who has been here before, or been at another table, gets
@@ -10709,6 +10738,11 @@ function guestListen() {
       return;
     }
     if (evt.event === "closed") { guestClosed(); return; }
+    if (evt.event === "media") {
+      GUEST.state.media = evt.media;
+      guestMedia(evt.media);
+      return;
+    }
     if (evt.event === "world") {
       GUEST.state.world = evt.world;
       if (typeof paintGuestWorldLine === "function") paintGuestWorldLine(evt.world);
@@ -11001,6 +11035,16 @@ async function guestSync() {
   S.charName = state.chat?.character_name ?? S.charName;
   S.charAvatar = state.chat?.character_avatar ?? S.charAvatar;
   guestPaint();
+  guestMedia(state.media);
+}
+
+/**
+ * What this table hears, as far as the host shares it: music and ambience go to the ♪ (music.js), each played with
+ * this guest's own controls; voice puts ▶ on the story's replies, read on the host's key through the table's routes.
+ */
+function guestMedia(media) {
+  window.hearthMusic?.guest(media ?? null);
+  document.body.classList.toggle("voiceshared", !!media?.voice);
 }
 
 function guestClosed() {
