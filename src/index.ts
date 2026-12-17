@@ -1,4 +1,5 @@
 import { reconcileBrief } from "./reconcile";
+import { HORIZON_RULE, HORIZON_WORDS, horizonOf } from "./horizon";
 import { decide as decideIdentity, type Story } from "./identity";
 import { CENSUS_SYSTEM, censusPrompt, changed as censusChanged, fingerprint, readCensus, unknownNamesIn, type Source as CensusSource } from "./census";
 import { Hono } from "hono";
@@ -5289,7 +5290,7 @@ const dataOf = (e: { data: string }): any => { try { return e.data ? JSON.parse(
 
 /** Goals, with how each stands now: a goal is its entry, and any later entry about it (`data.of`) changes its status. */
 function agendasOf(entries: ChronicleEntry[]) {
-  const out = new Map<string, Agenda & { status: string; since: number; source: string; ended: number | null; how: string }>();
+  const out = new Map<string, Agenda & { status: string; since: number; source: string; ended: number | null; how: string; horizon: string }>();
   for (const e of liveEntries(entries)) {
     if (e.kind !== "agenda") continue;
     const d = dataOf(e);
@@ -5300,7 +5301,8 @@ function agendasOf(entries: ChronicleEntry[]) {
       if (g) { g.status = String(d.status || g.status); g.ended = g.status === "active" ? null : e.day ?? g.since; g.how = String(d.how ?? ""); }
       continue;
     }
-    out.set(e.id, { id: e.id, who: e.subject ?? "", goal: e.title, why: e.body, status: "active", since: e.day ?? 0, source: e.source, ended: null, how: "" });
+    out.set(e.id, { id: e.id, who: e.subject ?? "", goal: e.title, why: e.body, status: "active", since: e.day ?? 0, source: e.source, ended: null, how: "",
+      horizon: horizonOf(String(d.horizon ?? "")) ?? "goal" });
   }
   return [...out.values()];
 }
@@ -5624,7 +5626,7 @@ function logOffstage(chatId: string, kind: string, r: { acted?: number; quiet?: 
  * the cast who were away but had no aim waited behind everyone who had one. One reading of the whole cast: for each,
  * whether what they wanted has come to pass or is lost, and, for anyone with nothing to want now, what they do.
  */
-async function castWantsOf(chatId: string): Promise<{ goals: number; ended: number; note?: string; error?: string }> {
+export async function castWantsOf(chatId: string): Promise<{ goals: number; ended: number; note?: string; error?: string }> {
   const s = getSettings();
   const chat = db.query("SELECT * FROM chats WHERE id = ?").get(chatId) as any;
   if (!chat) return { goals: 0, ended: 0, error: "No such chat." };
@@ -5652,7 +5654,7 @@ async function castWantsOf(chatId: string): Promise<{ goals: number; ended: numb
     const card = String(m.description ?? "").replace(/\s+/g, " ").slice(0, 240);
     // In the scene as Story World tells it (see inScene): "in the scene with her" for Emeric at the Eyrie shaped
     // what he was given to want around a room he was not in.
-    return `- ${m.name} — ${m.muted || !isHere(m.name) ? "away from the scene" : `in the scene with ${player || "the player"}`}${where ? `, at ${where}` : ""}${card ? `. ${card}` : ""}\n  Wants now: ${theirs.length ? theirs.map((g) => g.goal).join("; ") : "nothing yet"}`;
+    return `- ${m.name} — ${m.muted || !isHere(m.name) ? "away from the scene" : `in the scene with ${player || "the player"}`}${where ? `, at ${where}` : ""}${card ? `. ${card}` : ""}\n  Wants now: ${theirs.length ? theirs.map((g) => `${g.goal} (${g.horizon})`).join("; ") : "nothing yet"}`;
   };
   const system = "You read a story and say what each of its people wants: the aims they are working toward over days, from who they are and where they stand. You never continue the story and never explain yourself.";
   const prompt = [
@@ -5661,6 +5663,7 @@ async function castWantsOf(chatId: string): Promise<{ goals: number; ended: numb
     `The player's character: ${player || "the player"} — never someone you choose for.`,
     `The people:\n${members.map(lineFor).join("\n")}`,
     "For each person, as the story now stands:",
+    HORIZON_RULE,
     "- If what they want has come to pass in the story: DONE | their name | what they wanted, as listed | how it came about",
     "- If it can no longer happen, or they have plainly given it up: DROPPED | their name | what they wanted, as listed | why",
     "- If they want nothing now, or what they wanted is over: GOAL | their name | what they want now, in a few words | why, from where they stand",
@@ -5688,9 +5691,12 @@ async function castWantsOf(chatId: string): Promise<{ goals: number; ended: numb
     // the only aim he had.
     const said = new Set(m[3].toLowerCase().split(/[^a-z0-9']+/).filter((w) => w.length > 3));
     const shares = (goal: string) => goal.toLowerCase().split(/[^a-z0-9']+/).some((w) => w.length > 3 && said.has(w));
-    const g = theirs.find((x) => same(x.goal, m[3]) || x.goal.toLowerCase().includes(m[3].toLowerCase().trim().slice(0, 24)))
+    const named = m[3].replace(/\s*\((soon|promise|goal|lifelong)\)\s*$/i, "");
+    const g = theirs.find((x) => same(x.goal, named) || x.goal.toLowerCase().includes(named.toLowerCase().trim().slice(0, 24)))
       ?? (theirs.length === 1 && shares(theirs[0].goal) && m[3].split(/\s+/).length <= 40 ? theirs[0] : undefined);
     if (!g) continue;
+    // A lifelong ambition is not ended without the story's reason given for it.
+    if (g.horizon === "lifelong" && !(m[4] ?? "").trim()) continue;
     ending.add(g.id);
     add.push(normaliseChronicleEntry({ id: uid(), kind: "agenda", subject: g.who, title: "", source: "offstage", visibility: "private",
       message_id: from, day: at.day, minute: at.minute, created_at: t++,
@@ -5788,7 +5794,7 @@ export async function sceneTakes(chatId: string): Promise<{ takes: number; error
     "For each person it touches — skip anyone it would not, given who they are:",
     "- TAKE | their name | what they privately make of it, in one or two sentences, as they would think it: their voice, their values, their pride and their blind spots. Not a summary of what happened, and nothing they could not have seen or known. Something new since their last thought — if this changes nothing for them, leave them out rather than say it again.",
     "- FEEL | their name | whom | warmer or colder | why, in a few words — only when it truly moves how they feel about someone",
-    "- AIM | their name | what they now mean to do about it, over the coming days, in a few words | why — only when it gives them something new to pursue",
+    `- AIM | their name | what they now mean to do about it, in a few words | how far ahead it looks: ${HORIZON_WORDS} | why — only when it gives them something new to pursue`,
     "Each from their own personality and where they stand, never a stock reaction: the same moment wounds one, amuses another, is leverage to a third, and means nothing to a fourth. Someone who would not care stays out. Someone set on something already reads it in that light. Nothing for the player's character. Nothing else.",
   ].join("\n\n");
   let said = "", thought_ = "", stop = "";
@@ -5839,8 +5845,12 @@ export async function sceneTakes(chatId: string): Promise<{ takes: number; error
       if (!who || aimed.has(who) || goal.length < 6 || goals.filter((g) => g.who === who).length >= 3) continue;
       if (goals.some((g) => g.who === who && alike(g.goal, goal))) continue;
       aimed.add(who);
-      add.push(normaliseChronicleEntry({ ...base, id: uid(), kind: "agenda", subject: who, title: goal, body: clip(m[3] ?? "", 300), visibility: "private",
-        created_at: t++, data: { cast: true, from: "scene" } }));
+      // The horizon, if given, comes before the why; an answer in the old form (no horizon) is still read.
+      const rest = String(m[3] ?? "").split("|").map((x) => x.trim());
+      const horizon = horizonOf(rest[0]);
+      const why = horizon ? rest.slice(1).join(" ") : rest.join(" ");
+      add.push(normaliseChronicleEntry({ ...base, id: uid(), kind: "agenda", subject: who, title: goal, body: clip(why, 300), visibility: "private",
+        created_at: t++, data: { cast: true, from: "scene", horizon: horizon ?? "goal" } }));
     }
   }
   copyChronicle(add, chatId);
@@ -6566,7 +6576,9 @@ export function witnessScene(chat: any, written: ChronicleEntry[], s: Record<str
     const named = listed.map((n) => cast.find((c) => c.toLowerCase() === n.trim().toLowerCase() || meansPerson(n, c))).filter(Boolean) as string[];
     const doer = [player, ...cast].filter(Boolean).map((p) => ({ p, at: firstMention(e.title, p) })).filter((x) => x.at >= 0).sort((a, b) => a.at - b.at)[0];
     const by = doer ? [doer.p] : [];
-    for (const w of new Set([...present, ...named])) {
+    // Who saw it: those the event itself names, and whoever did it (R8). Being in the room is not having seen
+    // everything: someone present but not named is unknown, and unknown stays unknown, so they are given nothing.
+    for (const w of new Set([...named, ...by].filter((p) => p !== player && (present.includes(p) || named.includes(p))))) {
       add.push(knowingEntry({ holder: w, version: e.title, of: e.id, source: "saw", from: "", distortion: 0, blames: "",
         spreads: willSpread(w, by, g, { rng: Math.random, closeness }), day: e.day ?? 0, by, scene: true },
         { message_id: e.message_id, day: e.day, minute: e.minute, source: "steward", visibility: "private" }, t++));

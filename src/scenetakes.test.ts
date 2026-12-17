@@ -103,6 +103,19 @@ describe("what happens in the scene is seen, and talked about", () => {
     expect(locke).toMatchObject({ source: "saw", of: "e2", by: ["Locke"], spreads: false, scene: true });
   });
 
+  test("I-W7 (R8): being in the room is not having seen it; someone present but not named is left unknown", () => {
+    seed();
+    db.query(`INSERT INTO chronicle (id, chat_id, message_id, kind, title, body, source, visibility, created_at)
+      VALUES ('e3', 'ch', 'm1', 'event', 'Locke pockets the steward''s purse', 'With Locke.', 'steward', 'table', 7),
+             ('e4', 'ch', 'm1', 'event', 'A cup is knocked over', '', 'steward', 'table', 8)`).run();
+    const chat = db.query("SELECT * FROM chats WHERE id = 'ch'").get();
+    const rows = (db.query("SELECT * FROM chronicle WHERE id IN ('e3','e4') ORDER BY created_at").all() as any[]).map((e) => ({ ...e, proposed: false, data: "{}" }));
+    witnessScene(chat, rows, { ...getSettings(), gossip_level: "court" });
+    const knows = db.query("SELECT subject, json_extract(data, '$.of') AS of FROM chronicle WHERE kind = 'knows' AND undone_at IS NULL").all() as any[];
+    // Jaime is in the hall, but neither event says he saw it: he is given nothing. Nobody is named for the cup.
+    expect(knows).toEqual([{ subject: "Locke", of: "e3" }]);
+  });
+
   test("I-W9: the same thought again is not kept as a new take; an aim already held, in other words, is not added", async () => {
     seed();
     answers = ["TAKE | Locke | She will pay for that slap, in coin or in blood.\nAIM | Locke | make Yvenna regret the slap | pride"];

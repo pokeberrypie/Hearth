@@ -379,3 +379,7 @@ They are all listed in the inventory with their handlers.
 ## World facts in Story (Phase 4, D-0023)
 
 `stewardSystem`/`checkAnswer` (`src/steward.ts`) take `world: true` outside tabletop and add `standing` and `place` claims. `stewardTurn` writes a `standing` chronicle entry (source steward, message-tied) and `chats.location` plus `dressTheScene`. `worldBrief` adds "Where the scene is" (Story) and "How the factions regard …" (both modes). `public/storyworld.js` `factionDetail` shows standing in Story when it is non-zero.
+
+## Horizons and witnesses (Phase 4, D-0024)
+
+`src/horizon.ts` (`horizonOf`, `HORIZON_RULE`). Scene takes' AIM writes `data.horizon`; `agendasOf` returns `horizon` (default goal); `castWantsOf` lists "aim (horizon)" and the rule, and refuses a reasonless end of a lifelong aim. `witnessScene` grants "saw" to the event's named people and doer only.
