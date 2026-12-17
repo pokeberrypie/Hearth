@@ -180,6 +180,11 @@ The rulings themselves, in full, are in [`design-intent.md`](design-intent.md). 
 - **The book is the live bound book, not the stored one.** Edits made on the shelf must leave with the card; a book the user deleted must not come back on export.
 - **Whether the book came in is a column, `characters.card_book_at` (level 4).** Traced first: the only existing record was the `character` link, which the shelf's unbind control and the bin's purge both delete, after which the card would offer its book again (a duplicate) and export its original over the user's choice. No existing field records it, and `raw_card` must stay the untouched original. Books bound before the column are marked at start (`markCardBooksIn`); a data fix is not allowed in `ALTER_TABLES` (the additive-migrations test).
 - **A book left behind by older imports is offered, not added.** Bringing lore into an existing character silently would change what a campaign under way is told (R7's spirit: lore is not altered behind the author's back). The offer is a line in the character editor; it disappears once taken or once a bound book has been deleted. No setting and no reimport.
+
+### D-0017 · Preset framing and post-history follow SillyTavern's override rules · Implementation (I-D1, R10)
+- **Chosen:** the preset's Main Prompt and Post-History Instructions are sent; a card's own system prompt / PHI replaces them as SillyTavern's defaults do (`prefer_character_*` on unless the file says otherwise; `forbid_overrides` respected; `{{original}}` expanded). This is "respecting override behaviour" in R10, read as SillyTavern's behaviour because the presets come from there.
+- **Hearth keeps its orchestration:** with no preset text, Hearth's framing is used (SillyTavern would send nothing). The PHI stays after the transcript, as before, wherever the list puts it. Flagged: if the author wants an empty Main in an imported preset to mean "no framing", that is a one-line change in `mainOf`.
+- **No new setting:** the override switches are read from the imported file; a preset made in Hearth has none, so the card's own text wins, as it always has.
 - **Deferred:** the visual redesign (Phase 6). Its direction: ornate immersive fantasy, elven tavern plus Art Deco, not a minimal dashboard.
 
 ---

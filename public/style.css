@@ -3340,6 +3340,8 @@ body[data-msgstyle="portrait"] .msg.mine .plate {
   font-size: 0.92rem;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+/* In the inspector: whose text a section is (the card's, the preset's, Hearth's own). */
+.efrom { font-family: var(--lumiverse-font-body, inherit); font-size: 0.78rem; color: var(--lumiverse-text-hint); }
 .ekeys {
   flex: 0 1 auto;
   min-width: 0;

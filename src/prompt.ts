@@ -81,6 +81,49 @@ export const DEFAULT_PARTS: PartId[] = [
   "scenario", "personaDescription", "dialogueExamples", "worldInfoAfter",
 ];
 
+/** Where a piece of framing came from, for the inspector: the card, the preset, Hearth's own, or nowhere. */
+export type FromWhere = "card" | "preset" | "hearth" | "";
+
+/** Hearth's own framing: used only when neither the card nor the preset brings one. */
+export const hearthFraming = (name: string, personaName: string) =>
+  `You are ${name} in an ongoing collaborative roleplay with ${personaName}. ` +
+  `Stay in character. Write ${name}'s dialogue, actions and inner life only — ` +
+  `never speak or act for ${personaName}. Narration in past tense, dialogue in quotes. ` +
+  `End on a beat that leaves ${personaName} something to respond to.`;
+
+/**
+ * The framing (SillyTavern's Main Prompt), as SillyTavern decides it.
+ *
+ * The preset's own text is the framing. A card that carries a system prompt replaces it, unless the preset forbids
+ * that (`prefer_character_prompt` off, or `forbid_overrides` on its main prompt: the caller passes the answer); and
+ * `{{original}}` in the card's text stands for what it replaced. With no preset text, Hearth's own framing is the
+ * original. The preset's text used to be read in, shown in the editor as text to write, and never sent (I-D1).
+ */
+export function mainOf(char: Character, personaName: string, presetText = "", cardMayOverride = true): { text: string; from: FromWhere } {
+  const m = (s: string) => macros(s, char.name, personaName).trim();
+  const original = presetText.trim() ? presetText : hearthFraming(char.name, personaName);
+  if (cardMayOverride && char.system_prompt?.trim()) {
+    const text = m(char.system_prompt.replace(/\{\{original\}\}/gi, original));
+    return { text, from: text ? "card" : "" };
+  }
+  return { text: m(original), from: presetText.trim() ? "preset" : "hearth" };
+}
+
+/**
+ * The instructions after the history (SillyTavern's Post-History Instructions, `jailbreak`), the same way: the
+ * preset's text, replaced by the card's own unless the preset forbids it, with `{{original}}` for the preset's.
+ * Hearth has no text of its own here; nothing from either is nothing.
+ */
+export function postHistoryOf(char: Character, personaName: string, presetText = "", cardMayOverride = true): { text: string; from: FromWhere } {
+  const m = (s: string) => macros(s, char.name, personaName).trim();
+  if (cardMayOverride && char.post_history?.trim()) {
+    const text = m(char.post_history.replace(/\{\{original\}\}/gi, presetText));
+    return { text, from: text ? "card" : "" };
+  }
+  const text = m(presetText);
+  return { text, from: text ? "preset" : "" };
+}
+
 export function buildParts(
   char: Character,
   personaName: string,
@@ -88,13 +131,8 @@ export function buildParts(
 ): Record<PartId, string> {
   const m = (s: string) => macros(s, char.name, personaName).trim();
   return {
-    // A card may carry its own framing. When it does, honour it instead of ours.
-    main: char.system_prompt?.trim()
-      ? m(char.system_prompt)
-      : `You are ${char.name} in an ongoing collaborative roleplay with ${personaName}. ` +
-        `Stay in character. Write ${char.name}'s dialogue, actions and inner life only — ` +
-        `never speak or act for ${personaName}. Narration in past tense, dialogue in quotes. ` +
-        `End on a beat that leaves ${personaName} something to respond to.`,
+    // With no preset: the card's own framing if it has one, otherwise Hearth's.
+    main: mainOf(char, personaName).text,
     worldInfoBefore: "",
     charDescription: char.description ? `# ${char.name}\n${m(char.description)}` : "",
     charPersonality: char.personality ? `# Personality\n${m(char.personality)}` : "",
@@ -123,9 +161,7 @@ export function buildSystem(
  * more weight than anything in the opening system block.
  */
 export function buildPostHistory(char: Character, personaName: string): string {
-  return char.post_history?.trim()
-    ? macros(char.post_history, char.name, personaName).trim()
-    : "";
+  return postHistoryOf(char, personaName).text;
 }
 
 /**

@@ -33,7 +33,7 @@ function connectionFrom(s: Record<string, string>, provider = s.provider) {
 }
 import { dirname, join } from "node:path";
 import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { buildParts, buildMessages, buildPostHistory, estimateTokens, macros, stripSpeakerLabel, windowOf, type Character } from "./prompt";
+import { buildParts, buildMessages, estimateTokens, macros, mainOf, postHistoryOf, stripSpeakerLabel, windowOf, type Character, type FromWhere } from "./prompt";
 import { namedIn, recall, recallBrief, related } from "./recall";
 import { active as stillGoing, gossipDay, gossipOf, holderName, isRole, juiceOf, kin, listenerWeight, told as knowingTold, willSpread, type Knowing } from "./whispers";
 import { entryFromNote, freshCount, isDue, messagesForNote, notePrompt, parseNote, NOTE_SYSTEM, type Scope } from "./autolore";
@@ -3354,8 +3354,9 @@ function assembleWith(
   const others = cast.filter((m) => m.id !== (char as any).id);
   const me = whoAmI(chat.persona_id);
   const sections: Assembled["sections"] = [];
-  const note = (label: string, content: string) => {
-    if (content?.trim()) sections.push({ label, content, chars: content.length });
+  /** `from`: whose text a section is, where that can differ (the framing, the instructions after the history). */
+  const note = (label: string, content: string, from?: FromWhere) => {
+    if (content?.trim()) sections.push({ label, content, chars: content.length, ...(from ? { from } : {}) });
   };
 
   let history = db
@@ -3432,6 +3433,7 @@ function assembleWith(
    * after it become turns appended to the conversation.
    */
   const declared = allBlocks();
+  const cardMay = cardMayOverride();
   /**
    * Card markers the preset never mentions at all are put back.
    *
@@ -3518,6 +3520,12 @@ function assembleWith(
         note("Author's notes", noteText);
       }
       notePlaced = true;
+      continue;
+    }
+    // The framing is the preset's text, the card's, or Hearth's own: mainOf decides, as SillyTavern would.
+    if (b.marker === "main") {
+      const f = mainOf(char, me.name, b.content, cardMay.main);
+      if (f.text) { pieces.push(f.text); note(PART_LABEL.main, f.text, f.from); }
       continue;
     }
     if (b.marker) {
@@ -3677,12 +3685,15 @@ function assembleWith(
   // that lists `jailbreak` and turns it off is asking for them to be dropped.
   const suppressTail =
     declared.some((b) => b.marker === "jailbreak") && !on.some((b) => b.marker === "jailbreak");
-  const tail = suppressTail ? "" : buildPostHistory(char, me.name);
+  // Whose they are — the preset's, or the card's in their place — is postHistoryOf's call, as for the framing.
+  const after_ = suppressTail ? { text: "", from: "" as FromWhere }
+    : postHistoryOf(char, me.name, on.find((b) => b.marker === "jailbreak")?.content ?? "", cardMay.jailbreak);
+  const tail = after_.text;
   if (tail) {
     const last = messages[messages.length - 1];
     if (last?.role === "user") last.content += `\n\n[${tail}]`;
     else messages.push({ role: "user", content: `[${tail}]` });
-    note("Card instructions after the history", tail);
+    note("Instructions after the history", tail, after_.from);
   }
 
   /*
@@ -9752,6 +9763,22 @@ export function allBlocks(): PromptBlock[] {
   if (tablePresetOn(getSettings())) return normaliseBlocks(TABLE_PRESET.blocks);
   const d = readActivePreset();
   return d ? normaliseBlocks(d.blocks) : [];
+}
+
+/**
+ * Whether a card's own system prompt and post-history instructions may take the place of the preset's, as the
+ * preset says in SillyTavern's terms: `prefer_character_prompt` / `prefer_character_jailbreak` (on unless the file
+ * turns them off, as in SillyTavern), and `forbid_overrides` on the prompt itself. A preset made in Hearth carries
+ * neither, so the card's own text wins, as it always has.
+ */
+export function cardMayOverride(): { main: boolean; jailbreak: boolean } {
+  const st = tablePresetOn(getSettings()) ? null : readActivePreset()?.st;
+  const prompts: any[] = Array.isArray(st?.prompts) ? st.prompts : [];
+  const forbidden = (id: string) => prompts.some((p) => p?.identifier === id && p.forbid_overrides === true);
+  return {
+    main: st?.prefer_character_prompt !== false && !forbidden("main"),
+    jailbreak: st?.prefer_character_jailbreak !== false && !forbidden("jailbreak"),
+  };
 }
 
 api.get("/presets", (c) =>

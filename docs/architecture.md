@@ -105,14 +105,14 @@ sequenceDiagram
 
 **`assemble()`** (`index.ts` 3203) builds the request:
 1. **Parts** from the card (`buildParts`, `prompt.ts` 92):
-   - `main` is the card's `system_prompt`, or Hearth's framing;
+   - `main` with no preset: the card's `system_prompt`, or Hearth's framing (`mainOf`);
    - description, personality, scenario, persona, examples;
    - lore before and after. Lore is activated from the transcript by `lore.ts` `activate`/`place`.
 2. **The active preset's block list orders everything** (3311–3415). `chatHistory` is the seam: blocks before it form the system prompt, blocks after it follow the transcript. Marker blocks stand in for the parts. Custom blocks are inserted as written.
-   - **Known defect I-D1:** the preset's own `main` content and its `jailbreak`/PHI content are ignored. `main` always comes from the card or Hearth, and PHI from `buildPostHistory(char)`.
+   - **Framing and post-history (I-D1):** a `main` block is `mainOf(char, persona, block.content, cardMay.main)` and the instructions after the history are `postHistoryOf(…, jailbreak.content, cardMay.jailbreak)` (`prompt.ts`). SillyTavern's rules: the preset's text; the card's own system prompt / PHI replaces it unless `cardMayOverride()` says no (`prefer_character_prompt` / `prefer_character_jailbreak` off, or `forbid_overrides` on that prompt); `{{original}}` in the card's text is what it replaced. With no preset text, the framing is Hearth's own; PHI is nothing. A switched-off block sends neither its text nor the card's. The PHI stays after the transcript wherever the list puts it. The inspector marks each with `from` (card / preset / hearth).
 3. **The transcript**, with model-facing regex applied to narrator history only (`liveScripts`/`applyScripts`, ~3458), depth-positioned lore spliced in, and author's notes.
 4. **After the transcript:**
-   - card post-history instructions;
+   - post-history instructions (the preset's, or the card's in their place);
    - the dice brief;
    - then **one block**:
      - at the table: "The table" (sheets, party, fight, tale);

@@ -74,6 +74,8 @@ export const ST_MAPPED = new Set([
   "openai_max_tokens", "genamt", "max_length", "max_tokens",
   "openai_max_context", "max_context", "truncation_length",
   "stream_openai", "reasoning_effort", "prompts", "prompt_order", "extensions", "name",
+  // Whether a card's own system prompt / post-history instructions replace the preset's (index.ts, cardMayOverride).
+  "prefer_character_prompt", "prefer_character_jailbreak",
 ]);
 
 /** Accepts our shape or a SillyTavern prompt entry. Empty blocks are dropped. */

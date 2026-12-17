@@ -5056,10 +5056,13 @@ async function openInspect() {
   const sorted = [...r.sections].sort((a, b) => b.chars - a.chars);
   $("#i_sections").innerHTML = sorted.map((sec) =>
     `<details class="entry"><summary>` +
-    `<span class="etitle">${esc(sec.label)}</span>` +
+    // Whose text it is, where that can vary: the framing and the instructions after the history.
+    `<span class="etitle">${esc(sec.label)}${sec.from ? ` <em class="efrom">· ${esc(FROM_WHOM[sec.from] || sec.from)}</em>` : ""}</span>` +
     `<span class="ekeys">${sec.chars.toLocaleString()} chars &middot; ${Math.round(sec.chars / r.chars * 100)}%</span>` +
     `</summary><div class="ebody"><pre class="rawtext">${esc(sec.content)}</pre></div></details>`).join("");
 }
+
+const FROM_WHOM = { card: "the card's", preset: "the preset's", hearth: "Hearth's own" };
 
 $("#i_close").onclick = () => $("#inspectDialog").close();
 
@@ -7389,7 +7392,11 @@ function openBlock(i) {
   $("#bd_marker").hidden = !b.marker;
   $("#bd_marker").textContent = fixed
     ? `${MARKER_LABEL[b.marker] || b.marker}: Hearth fills this in from the chat. It has no text of its own — only a place in the list and a switch.`
-    : `${MARKER_LABEL[b.marker] || b.marker}: a block SillyTavern knows by name, with text you write.`;
+    : b.marker === "main"
+      ? `${MARKER_LABEL.main}: SillyTavern's Main Prompt, with text you write. Left empty, Hearth's own framing is sent. ` +
+        `A card with its own system prompt takes its place, unless this preset says otherwise.`
+      : `${MARKER_LABEL.jailbreak}: SillyTavern's Post-History Instructions, with text you write, sent after the conversation. ` +
+        `A card with its own post-history instructions takes its place, unless this preset says otherwise.`;
   const st = stPromptFor(b.id);
   const injected = st && Number(st.injection_position) === 1;
   $("#bd_inject").hidden = !injected;
