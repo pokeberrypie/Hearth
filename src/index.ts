@@ -2923,15 +2923,26 @@ api.post("/chats/:id/carry-on", async (c) => {
 
 // ---- the bin --------------------------------------------------------------
 
-const BIN_TABLES = ["characters", "chats", "personas", "presets"] as const;
+/**
+ * Everything that goes to the bin rather than away (R9). Lorebooks, regex scripts, classes and races, and extensions
+ * were always only hidden (`deleted_at`), but outside this list, so nothing showed them or could put them back.
+ */
+const BIN_TABLES = ["characters", "chats", "personas", "presets", "lorebooks", "regex_scripts", "kits", "extensions"] as const;
 type BinTable = (typeof BIN_TABLES)[number];
+
+/**
+ * A built-in class or race deleted for good. Its row stays as a marker with `deleted_at` of -1, out of the bin and of
+ * every list: seedKits brings back any built-in this database has never seen, so without the row it would return at
+ * the next start. Reset-to-built-in is the way back.
+ */
+const KIT_GONE = -1;
 
 /** Hides rows and hands back a ticket the caller can undo with. */
 function softDelete(table: BinTable, ids: string[]) {
   const at = now();
   const stmt = db.query(`UPDATE ${table} SET deleted_at = ? WHERE id = ?`);
   db.transaction((list: string[]) => { for (const id of list) stmt.run(at, id); })(ids);
-  return Response.json({ deleted: ids.length, undo: { table, ids } });
+  return Response.json({ ok: true, deleted: ids.length, undo: { table, ids } });
 }
 
 /**
@@ -3036,7 +3047,7 @@ api.post("/undo", async (c) => {
   const { table, ids } = await c.req.json();
   if (!BIN_TABLES.includes(table)) return c.json({ error: "Unknown table." }, 400);
   if (!Array.isArray(ids) || !ids.length) return c.json({ error: "Nothing to restore." }, 400);
-  const stmt = db.query(`UPDATE ${table} SET deleted_at = NULL WHERE id = ?`);
+  const stmt = db.query(`UPDATE ${table} SET deleted_at = NULL WHERE id = ? AND deleted_at > 0`);
   db.transaction((list: string[]) => { for (const id of list) stmt.run(id); })(ids);
   ensureActivePersona();
   return c.json({ restored: ids.length });
@@ -3046,10 +3057,12 @@ api.get("/bin", (c) => {
   const out: any[] = [];
   for (const t of BIN_TABLES) {
     const label = t === "chats" ? "title" : "name";
+    const extra = t === "kits" ? ", kind" : "";
     const rows = db
-      .query(`SELECT id, ${label} AS label, deleted_at FROM ${t} WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC`)
+      .query(`SELECT id, ${label} AS label, deleted_at${extra} FROM ${t} WHERE deleted_at > 0 ORDER BY deleted_at DESC`)
       .all() as any[];
-    for (const r of rows) out.push({ ...r, table: t });
+    // A class or race that came with Hearth can also be put back as it came.
+    for (const r of rows) out.push({ ...r, table: t, ...(t === "kits" && builtinKit(r.id) ? { resettable: true } : {}) });
   }
   out.sort((a, b) => b.deleted_at - a.deleted_at);
   return c.json(out);
@@ -3079,16 +3092,27 @@ api.post("/bin/purge", async (c) => {
     }
   }
 
-  if (all) {
-    for (const t of BIN_TABLES) {
-      const r = db.query(`DELETE FROM ${t} WHERE deleted_at IS NOT NULL`).run();
-      n += r.changes;
+  /*
+   * A built-in class or race is kept as a marker rather than deleted (KIT_GONE); everything else goes. Links to a
+   * lorebook go with it (the database's own rule, and dropOrphans where that rule is off, on the phone).
+   */
+  const gone = (t: BinTable, id: string): number => {
+    if (t === "kits" && builtinKit(id)) {
+      return db.query("UPDATE kits SET deleted_at = ?, data = '{}' WHERE id = ? AND deleted_at > 0").run(KIT_GONE, id).changes;
     }
+    return db.query(`DELETE FROM ${t} WHERE id = ? AND deleted_at > 0`).run(id).changes;
+  };
+  if (all) {
+    db.transaction(() => {
+      for (const t of BIN_TABLES) {
+        for (const r of db.query(`SELECT id FROM ${t} WHERE deleted_at > 0`).all() as { id: string }[]) n += gone(t, r.id);
+      }
+    })();
   } else {
     if (!BIN_TABLES.includes(table)) return c.json({ error: "Unknown table." }, 400);
-    const stmt = db.query(`DELETE FROM ${table} WHERE id = ? AND deleted_at IS NOT NULL`);
-    db.transaction((list: string[]) => { for (const id of list) n += stmt.run(id).changes; })(ids ?? []);
+    db.transaction((list: string[]) => { for (const id of list) n += gone(table, id); })(Array.isArray(ids) ? ids : []);
   }
+  if (n) dropOrphans();
   return c.json({ purged: n });
 });
 
@@ -7934,10 +7958,7 @@ api.put("/lorebooks/:id", async (c) => {
   return c.json({ ok: true });
 });
 
-api.delete("/lorebooks/:id", (c) => {
-  db.query("UPDATE lorebooks SET deleted_at = ? WHERE id = ?").run(now(), c.req.param("id"));
-  return c.json({ ok: true });
-});
+api.delete("/lorebooks/:id", (c) => softDelete("lorebooks", [c.req.param("id")]));
 
 /**
  * Several at once. An import brings in dozens of books, and clearing them one
@@ -7948,10 +7969,7 @@ api.post("/lorebooks/delete", async (c) => {
   const { ids } = await c.req.json().catch(() => ({ ids: [] }));
   const list: string[] = Array.isArray(ids) ? ids.filter((x) => typeof x === "string") : [];
   if (!list.length) return c.json({ error: "Nothing to delete." }, 400);
-  const at = now();
-  const stmt = db.query("UPDATE lorebooks SET deleted_at = ? WHERE id = ?");
-  db.transaction((rows: string[]) => { for (const id of rows) stmt.run(at, id); })(list);
-  return c.json({ deleted: list.length });
+  return softDelete("lorebooks", list);
 });
 
 /* ---- notes the story keeps on itself --------------------------------------
@@ -8484,6 +8502,17 @@ const RACES_ON_FIRST_RUN = [
              "The bargain was not theirs. Everyone assumes it was."] },
 ];
 
+/** The definition of a built-in class or race, by id, as Hearth ships it; null for anything else. */
+function builtinKit(id: string): Kit | null {
+  for (const [kind, source] of [["class", CLASSES], ["race", RACES_ON_FIRST_RUN]] as const) {
+    for (const raw of source) {
+      const kit = normaliseKit({ ...raw, kind, builtin: true });
+      if (kit.id === id) return kit;
+    }
+  }
+  return null;
+}
+
 function seedKits() {
   /*
    * One at a time, and only ones this database has never heard of.
@@ -8571,8 +8600,24 @@ api.put("/kits/:id", async (c) => {
 api.delete("/kits/:id", (c) => {
   const kit = kitById(c.req.param("id"));
   if (!kit) return c.json({ error: "No such class or race." }, 404);
-  db.query("UPDATE kits SET deleted_at = ? WHERE id = ?").run(now(), kit.id);
-  return c.json({ ok: true });
+  return softDelete("kits", [kit.id]);
+});
+
+/**
+ * Back as it came with Hearth: a built-in class or race, edited, binned, or deleted for good. Anyone already playing
+ * it keeps the sheet they have, as with an edit.
+ */
+api.post("/kits/:id/reset", (c) => {
+  const original = builtinKit(c.req.param("id"));
+  if (!original) return c.json({ error: "That one did not come with Hearth." }, 404);
+  const row = db.query("SELECT id FROM kits WHERE id = ?").get(original.id);
+  if (row) {
+    db.query("UPDATE kits SET name = ?, data = ?, builtin = 1, deleted_at = NULL WHERE id = ?")
+      .run(original.name, JSON.stringify(original), original.id);
+  } else {
+    seedKits();
+  }
+  return c.json(original);
 });
 
 /**
@@ -9520,19 +9565,13 @@ api.post("/extensions/install", async (c) => {
   return c.json(e);
 });
 
-api.delete("/extensions/:id", (c) => {
-  db.query("UPDATE extensions SET deleted_at = ? WHERE id = ?").run(now(), c.req.param("id"));
-  return c.json({ ok: true });
-});
+api.delete("/extensions/:id", (c) => softDelete("extensions", [c.req.param("id")]));
 
 api.post("/extensions/delete", async (c) => {
   const { ids } = await c.req.json().catch(() => ({ ids: [] }));
   const list: string[] = Array.isArray(ids) ? ids.filter((x) => typeof x === "string") : [];
   if (!list.length) return c.json({ error: "Nothing to delete." }, 400);
-  const at = now();
-  const stmt = db.query("UPDATE extensions SET deleted_at = ? WHERE id = ?");
-  db.transaction((rows: string[]) => { for (const id of rows) stmt.run(at, id); })(list);
-  return c.json({ deleted: list.length });
+  return softDelete("extensions", list);
 });
 
 api.get("/regex", (c) => c.json(liveScripts()));
@@ -9719,19 +9758,13 @@ api.post("/regex/:id/toggle", (c) => {
   return c.json({ enabled: !!row?.enabled });
 });
 
-api.delete("/regex/:id", (c) => {
-  db.query("UPDATE regex_scripts SET deleted_at = ? WHERE id = ?").run(now(), c.req.param("id"));
-  return c.json({ ok: true });
-});
+api.delete("/regex/:id", (c) => softDelete("regex_scripts", [c.req.param("id")]));
 
 api.post("/regex/delete", async (c) => {
   const { ids } = await c.req.json().catch(() => ({ ids: [] }));
   const list: string[] = Array.isArray(ids) ? ids.filter((x) => typeof x === "string") : [];
   if (!list.length) return c.json({ error: "Nothing to delete." }, 400);
-  const at = now();
-  const stmt = db.query("UPDATE regex_scripts SET deleted_at = ? WHERE id = ?");
-  db.transaction((rows: string[]) => { for (const id of rows) stmt.run(at, id); })(list);
-  return c.json({ deleted: list.length });
+  return softDelete("regex_scripts", list);
 });
 
 // ---- presets --------------------------------------------------------------

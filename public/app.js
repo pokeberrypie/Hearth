@@ -120,8 +120,7 @@ function toast(text, undo) {
       headers: { "content-type": "application/json" },
       body: JSON.stringify(undo),
     });
-    await Promise.all([refreshCast(), refreshPersonas(), refreshPresets(), refreshChats()]);
-    await showSplash();
+    await refreshAfterRestore();
     refreshBin();
     toast("Put back.");
   };
@@ -3554,9 +3553,10 @@ function paintExtensions() {
     };
     row.querySelector("[data-edit]").onclick = () => editExtension(e);
     row.querySelector("[data-del]").onclick = async () => {
-      if (!(await ask(`Remove ${e.name}?`, "Its code goes with it."))) return;
-      await api(`/extensions/${e.id}`, { method: "DELETE" });
+      if (!(await ask(`Remove ${e.name}?`, "It goes to the bin, code and all, and can be put back from there."))) return;
+      const r = await api(`/extensions/${e.id}`, { method: "DELETE" });
       await refreshExtensions();
+      offerUndo(r, "extension");
     };
     list.appendChild(row);
   }
@@ -4736,9 +4736,10 @@ async function loreRowClick(e, b) {
   }
   if (e.target.closest("[data-del]")) {
     if (!(await ask(`Delete the lorebook "${b.name}"?`))) return;
-    await api("/lorebooks/" + b.id, { method: "DELETE" });
+    const r = await api("/lorebooks/" + b.id, { method: "DELETE" });
     if (pulledBook === b.id) pulledBook = null;
-    return refreshLore();
+    await refreshLore();
+    return offerUndo(r, "lorebook");
   }
   if (e.target.closest("[data-edit]")) openBook(b);
 }
@@ -6449,7 +6450,7 @@ function makeSelectable(listId, prefix, endpoint, refresh, noun) {
   $("#" + prefix + "Delete").onclick = async () => {
     const ids = chosen();
     if (!ids.length) return;
-    if (!(await ask(`Delete ${ids.length} ${noun}${ids.length > 1 ? "s" : ""}? This cannot be undone.`))) return;
+    if (!(await ask(`Delete ${ids.length} ${noun}${ids.length > 1 ? "s" : ""}? They go to the bin, in Data, and can be put back from there.`))) return;
     const r = await api(endpoint, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -6689,9 +6690,10 @@ function spellMenu(anchor, r) {
     { label: "Export for SillyTavern", icon: ICON.down, run: () => exportScripts([r.id]) },
     { label: "Delete", icon: ICON.del, danger: true, run: async () => {
       if (!(await ask(`Delete the spell "${r.name}"?`))) return;
-      await api("/regex/" + encodeURIComponent(r.id), { method: "DELETE" });
+      const gone = await api("/regex/" + encodeURIComponent(r.id), { method: "DELETE" });
       await refreshRegex();
       rescript();
+      offerUndo(gone, "spell");
     } },
   ]);
 }
@@ -8225,32 +8227,71 @@ $("#looseImport").onchange = (e) => {
 
 // ---- the bin ------------------------------------------------------------
 
-const BIN_NOUN = { characters: "Character", chats: "Chat", personas: "Persona", presets: "Preset" };
+const BIN_NOUN = {
+  characters: "Character", chats: "Chat", personas: "Persona", presets: "Preset",
+  lorebooks: "Lorebook", regex_scripts: "Spell", extensions: "Extension",
+};
+const binNoun = (r) => r.table === "kits" ? (r.kind === "race" ? "Race" : "Class") : BIN_NOUN[r.table] || r.table;
 
+/** Every list a put-back row can reappear in. Each is cheap, and missing one leaves a restored thing invisible. */
+async function refreshAfterRestore() {
+  await Promise.all([refreshCast(), refreshPersonas(), refreshPresets(), refreshChats(),
+    refreshLore(), refreshRegex(), refreshKits(), refreshExtensions()].map((p) => p?.catch?.(() => {})));
+  try { rescript(); } catch {}
+  await showSplash();
+}
+
+/*
+ * Three ways out of the bin (R9): put it back as it was; for a class or race that came with Hearth, put back the
+ * original instead; or delete it for good, which is the only one with no way back and asks first.
+ */
 async function refreshBin() {
   const rows = await api("/bin").catch(() => []);
   const el = $("#binList");
   $("#binPurge").hidden = !rows.length;
   el.innerHTML = rows.length ? "" : `<p class="hint">Nothing deleted recently.</p>`;
   rows.slice(0, 60).forEach((r) => {
-    const b = document.createElement("button");
-    b.className = "item";
-    b.innerHTML =
+    const row = document.createElement("div");
+    row.className = "item";
+    row.innerHTML =
       `<span class="meta"><span class="t">${esc(r.label || "Untitled")}</span>` +
-      `<span class="s">${BIN_NOUN[r.table]} &middot; ${ago(r.deleted_at)}</span></span>` +
-      `<span class="rowtools"><span class="linkish">Restore</span></span>`;
-    b.onclick = async () => {
+      `<span class="s">${esc(binNoun(r))} &middot; ${ago(r.deleted_at)}</span></span>` +
+      `<span class="rowtools">` +
+      `<button type="button" class="linkish" data-restore>Restore</button>` +
+      (r.resettable ? `<button type="button" class="linkish" data-reset>As it came</button>` : "") +
+      `<button type="button" class="linkish danger" data-purge>Delete for good</button></span>`;
+    row.querySelector("[data-restore]").onclick = async () => {
       await api("/undo", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ table: r.table, ids: [r.id] }),
       });
-      await Promise.all([refreshCast(), refreshPersonas(), refreshPresets(), refreshChats()]);
-      await showSplash();
+      await refreshAfterRestore();
       refreshBin();
       toast("Put back.");
     };
-    el.appendChild(b);
+    const reset = row.querySelector("[data-reset]");
+    if (reset) reset.onclick = async () => {
+      await api(`/kits/${encodeURIComponent(r.id)}/reset`, { method: "POST" });
+      await refreshAfterRestore();
+      refreshBin();
+      toast(`${r.label} is back as it came with Hearth.`);
+    };
+    row.querySelector("[data-purge]").onclick = async () => {
+      if (!(await askDialog({
+        title: `Delete ${r.label || "this"} for good?`,
+        text: "This cannot be undone.",
+        confirmLabel: "Delete for good",
+      }))) return;
+      await api("/bin/purge", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ table: r.table, ids: [r.id] }),
+      });
+      refreshBin();
+      toast("Deleted for good.");
+    };
+    el.appendChild(row);
   });
 }
 
@@ -9343,15 +9384,16 @@ function kitCard(k) {
   del.onclick = async () => {
     const sure = await askDialog({
       title: `Delete ${k.name}?`,
-      text: k.builtin
-        ? "This one came with Hearth. Deleting it removes it from this copy; anyone already " +
-          "playing it keeps the sheet they have."
-        : "Anyone already playing it keeps the sheet they have.",
+      text: (k.builtin
+        ? "This one came with Hearth. It goes to the bin, where it can be put back as it was or as it came; anyone " +
+          "already playing it keeps the sheet they have."
+        : "It goes to the bin. Anyone already playing it keeps the sheet they have."),
       confirmLabel: "Delete",
     });
     if (!sure) return;
-    await api(`/kits/${k.id}`, { method: "DELETE" });
-    refreshKits();
+    const r = await api(`/kits/${k.id}`, { method: "DELETE" });
+    await refreshKits();
+    offerUndo(r, k.kind === "race" ? "race" : "class");
   };
 
   tools.append(edit, del);

@@ -230,4 +230,4 @@ It was built on `wip/world-cast` as the last fallback in `cardOf`. It must be re
 Only those not settled by R1–R12. Do not re-ask settled ones.
 
 - **Q-1:** Exactly how reselecting a swipe restores effects: re-activating undone rows, or keeping per-swipe derived state. This is a design choice inside D-0008, for the Phase 2/4 review.
-- **Q-2:** How restoring a binned item should restore references to it (for example, a restored lorebook's links). R9 says "investigate"; to be reported in Phase 1.
+- **Q-2 (answered, I-D5):** soft delete keeps references, so restore brings back a book's links and a script's preset binding; delete-for-good drops a book's links. No extra mechanism needed.

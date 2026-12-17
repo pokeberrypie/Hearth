@@ -2701,8 +2701,11 @@ body[data-msgstyle="page"] .tools {
 }
 
 /* Restore links in the bin read as an action, not a label. */
-#binList .rowtools .linkish { pointer-events: none; }
-#binList .item:hover .linkish { color: var(--lumiverse-primary); }
+/* Each row: put back, put back as it came (built-in classes and races), or delete for good. */
+#binList .item { cursor: default; }
+#binList .rowtools { display: flex; flex-wrap: wrap; gap: 0.3rem 0.9rem; justify-content: flex-end; }
+#binList .rowtools .linkish:hover { color: var(--lumiverse-primary); }
+#binList .rowtools .linkish.danger:hover { color: var(--lumiverse-danger, #c0574a); }
 
 /* ---- portrait: its own corner -------------------------------------------
    Banner centres the name, which leaves the top-left free for the controls.

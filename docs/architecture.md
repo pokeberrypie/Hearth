@@ -316,7 +316,7 @@ Reads `/chats/:id/chronicle` and related routes; shows time, events, statuses, b
 
 | | |
 |---|---|
-| Bin | `BIN_TABLES = ["characters","chats","personas","presets"]` (`index.ts` 2846). `deleted_at` is set on delete; restore clears it (2942). Kits, lorebooks and regex scripts are deleted **outside** the bin (Phase 1: ruling 9). |
+| Bin | `BIN_TABLES`: characters, chats, personas, presets, lorebooks, regex_scripts, kits, extensions. `deleted_at` is set on delete; `/undo` clears it; `/bin/purge` deletes for good (a built-in kit stays as a `deleted_at = -1` marker; `POST /kits/:id/reset` restores the original). Links and preset bindings survive the bin. |
 | Backup | `GET /backup/export` streams a zip of `hearth.db` + `uploads/`. **Default: without credentials.** It streams a scrubbed copy (`scrubbedCopy` in `db.ts` / `db.mobile.ts`, running `SCRUB_SECRETS` from `backup.ts`, then VACUUM) and leaves out `SECRET_FILES`. `?credentials=1` streams the live file plus `SECRET_FILES` (`…-WITH-KEYS.zip`). Restore (`POST /import/backup` → `mergeDatabase`) merges rows with INSERT OR REPLACE, so secrets are left out of the copy as rows, never blanked. |
 | Import | SillyTavern folders or archives (`localfs.ts`, `backup.ts`), cards (`cards.ts`), presets (`presets.ts`), regex. |
 | Export | Chat (`/chats/:id/export`), card (round trip, §3), backup. |
