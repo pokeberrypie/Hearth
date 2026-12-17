@@ -280,7 +280,8 @@ Reads `/chats/:id/chronicle` and related routes; shows time, events, statuses, b
   - a share that exists and is open (`share.open === 1`);
   - a constant-time token match;
   - and then `guestMayTouch(method, path)`, an **allow-list**.
-- **`/uploads/*`** (~338) checks the player token but **not** `share.open`, and not whether the file belongs to this table (I-D2; Phase 1). `/table/state` and the closed-table sync answer 400 after closing (I-D8).
+- **`/uploads/*`** (~338) requires the same open seat, and serves a guest only `tablePictures(share)`: the founder card, the group members and the host persona. Those are the only faces a guest page draws.
+- The host page's `/table/state` probe (403) and its closed-table sync (400) are I-D8.
 
 **Tests:** `share`, `multiplayer`, `sharedtable`, `passport`, `pairing`, `hosting`, `hostkey`, `lean`, `signals`.
 

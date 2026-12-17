@@ -269,4 +269,66 @@ describe("the uploads folder", () => {
     const res = await ask("/uploads/anything.png", {}, AWAY);
     expect(res.status).toBe(403);
   });
+
+  /*
+   * A guest may fetch the faces their table shows, and nothing else, and only while the table is open. The app under
+   * test has no static files mounted (serve.ts adds them), so a request the gate lets through ends in 404 and one it
+   * refuses in 403: "not 403" is "the gate said yes".
+   */
+  function faces() {
+    seed();
+    const t = Date.now();
+    db.query("UPDATE characters SET avatar = '/uploads/gamekeeper.png' WHERE id = 'c1'").run();
+    db.query("INSERT INTO characters (id, name, avatar, created_at) VALUES ('c2','The Poacher','/uploads/poacher.png',?)").run(t);
+    db.query("INSERT INTO characters (id, name, avatar, created_at) VALUES ('c3','Never At This Table','/uploads/stranger.png',?)").run(t);
+    db.query("INSERT INTO chat_members (id, chat_id, character_id, position) VALUES ('cm1','chat1','c1',0), ('cm2','chat1','c2',1)").run();
+    db.query("INSERT INTO personas (id, name, avatar, created_at) VALUES ('p1','Bingus','/uploads/host.png',?)").run(t);
+    db.query("INSERT INTO personas (id, name, avatar, created_at) VALUES ('p2','Someone Else','/uploads/other-persona.png',?)").run(t);
+    db.query("UPDATE chats SET persona_id = 'p1' WHERE id = 'chat1'").run();
+  }
+  const TABLE = ["/uploads/gamekeeper.png", "/uploads/poacher.png", "/uploads/host.png"];
+  const ELSEWHERE = ["/uploads/stranger.png", "/uploads/other-persona.png", "/uploads/wallpaper-anything.jpg"];
+  const status = (path: string, cookie?: string) =>
+    Promise.resolve(ask(path, cookie ? { headers: { cookie } } : {}, AWAY)).then((r) => r.status);
+
+  test("before joining: nothing", async () => {
+    faces();
+    await openTable();
+    for (const p of [...TABLE, ...ELSEWHERE]) expect(await status(p)).toBe(403);
+  });
+
+  test("at the table: its own faces — the card, the group's members, the host — and nothing else in the library", async () => {
+    faces();
+    const seat = await join((await openTable()).join);
+    for (const p of TABLE) expect({ p, s: await status(p, seat.cookie) }).toEqual({ p, s: 404 });
+    for (const p of ELSEWHERE) expect({ p, s: await status(p, seat.cookie) }).toEqual({ p, s: 403 });
+    // Spelling the name differently is still the same name.
+    expect(await status("/uploads/%67amekeeper.png", seat.cookie)).toBe(404);
+    expect(await status("/uploads/%73tranger.png", seat.cookie)).toBe(403);
+  });
+
+  test("removed from the table: nothing", async () => {
+    faces();
+    const share = await openTable();
+    const seat = await join(share.join);
+    const pid = (db.query("SELECT id FROM players WHERE token = ?").get(seat.token) as any).id;
+    expect((await ask(`/api/shares/${share.id}/players/${pid}`, { method: "DELETE" }, HOME)).status).toBe(200);
+    for (const p of TABLE) expect(await status(p, seat.cookie)).toBe(403);
+  });
+
+  test("after the table is closed: nothing, though the seat's row is kept for the transcript", async () => {
+    faces();
+    const share = await openTable();
+    const seat = await join(share.join);
+    expect(await status(TABLE[0], seat.cookie)).toBe(404);
+    await ask(`/api/shares/${share.id}`, { method: "DELETE" }, HOME);
+    expect(db.query("SELECT id FROM players WHERE token = ?").get(seat.token)).toBeTruthy();
+    for (const p of TABLE) expect(await status(p, seat.cookie)).toBe(403);
+  });
+
+  test("the host, at home, still sees every picture", async () => {
+    faces();
+    await openTable();
+    for (const p of [...TABLE, ...ELSEWHERE]) expect((await ask(p, {}, HOME)).status).toBe(404);
+  });
 });

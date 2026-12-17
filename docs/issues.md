@@ -43,10 +43,10 @@
 
 | ID | Issue | Evidence | Status |
 |---|---|---|---|
-| **I-D2** | **`/uploads/*` is served to a guest of a closed table.** It checks that the player token exists, not that the share is open (`index.ts` ~338). **To test:** before joining, during, after removal and after closure, and whether an active guest can fetch unrelated host library files (avatars of characters not at the table, wallpapers). | [Live + Code] | planned, Phase 1 |
+| **I-D2** | **`/uploads/*` was served to a guest of a closed table, and any upload to any seated guest.** The gate checked only that the player token existed. **Now:** an open share is required (as for the API), and a guest gets only the table's own faces: the founder card, the group members and the host persona (`tablePictures`). | [Live + Test] before join / seated / removed / closed / host, in `multiplayer.test.ts` (the seated-unrelated and closed cases fail on the old gate). Integration: real server, public listener, real files. | **merged** (not built) |
 | **I-S1** | **Backups carry every secret.** `/backup/export` (3056) zips the whole `hearth.db`, which holds the provider and ElevenLabs keys (`KEY_FIELDS`) and the host key, plus `.env` and `lumiverse.identity` when present. R11: the default backup excludes secrets; an explained option includes them. | [Code] | planned, Phase 1 |
 | **I-S2** | **Secret storage not audited as a whole.** Known: `settings` (`key_*`), host key, `.env`, `lumiverse.identity`, player tokens and passports. Masking to the page holds (`__saved__`, 358). Not yet checked: logs, inspect output, extension access, error messages, the Android data folder. | [Code, partial] | planned, Phase 1 |
-| **I-S3** | **A valid invitation must not reach unrelated library content or private host information** (R11). The guest API is an allow-list (`guestMayTouch`), which held in live tests. `/uploads` (I-D2) is the known exception. | [Live, partial] | planned, Phase 1 (with I-D2) |
+| **I-S3** | **A valid invitation must not reach unrelated library content or private host information** (R11). The guest API is an allow-list (`guestMayTouch`); `/uploads` is now limited to the table's faces (I-D2). **Still to check:** what `/table/state`, `/table/world` and the live frames carry about the host beyond the shared chat (e.g. the host persona's name, which is intended). | [Live + Test, partial] | open, Phase 1 |
 
 ---
 

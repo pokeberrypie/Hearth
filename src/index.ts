@@ -345,11 +345,40 @@ app.use("/uploads/*", async (c, next) => {
   const player = token
     ? (db.query("SELECT * FROM players WHERE token = ?").get(token) as any)
     : null;
-  if (!player || !sameToken(player.token, token)) {
+  const share = player ? shareOf(player.share_id) : null;
+  // The same test the API makes: a seat at a table that is still open. A closed table's seats used to keep the
+  // pictures, because this checked only that the token existed.
+  if (!player || !share || share.open !== 1 || !sameToken(player.token, token)) {
     return c.text("Not a seat at this table.", 403);
   }
+  // And only this table's pictures. The folder is the whole library's; a guest who learned the name of any other
+  // file — a character never at this table, a wallpaper — had it.
+  let asked = "";
+  try { asked = decodeURIComponent(c.req.path); } catch {}
+  if (!tablePictures(share).has(asked)) return c.text("Not a picture at this table.", 403);
   return next();
 });
+
+/**
+ * The pictures a guest's page shows, and so the only ones a guest may fetch: the faces of the people in the shared
+ * chat. That is the card it was started from, its group members (whose faces arrive as each one speaks), and the
+ * host's persona. Seats show no pictures of their own (publicPlayer carries none), and the table's Story World shows
+ * no faces. Read on every request, so moving the table to another chat moves the pictures with it.
+ */
+function tablePictures(share: any): Set<string> {
+  const chat = db.query("SELECT character_id, persona_id FROM chats WHERE id = ?").get(share.chat_id) as any;
+  if (!chat) return new Set();
+  const faces = db.query(
+    `SELECT avatar FROM characters WHERE id = ?
+     UNION SELECT characters.avatar FROM chat_members JOIN characters ON characters.id = chat_members.character_id
+           WHERE chat_members.chat_id = ?`,
+  ).all(chat.character_id, share.chat_id) as { avatar: string | null }[];
+  const out = new Set<string>();
+  for (const a of [...faces.map((f) => f.avatar), whoAmI(chat.persona_id).avatar]) {
+    if (a && a.startsWith("/uploads/")) out.add(a.split("?")[0]);
+  }
+  return out;
+}
 
 // ---- settings -------------------------------------------------------------
 
