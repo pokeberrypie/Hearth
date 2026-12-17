@@ -4696,6 +4696,13 @@ function worldBrief(chat: any, s: Record<string, string>, history?: { id: string
     // to a narrator as people in the room, and a narrator told so brings them in.
     if (away.length) add(6, "Elsewhere, as far as the record shows — where they are and how, for reference; not in this scene unless the story has them here:", ...away.map((p) => line(p.name)));
   }
+  // Where the scene is, in Story (at the table the table's block says it): the one place the Steward's PLACE and the
+  // narrator's [[scene:]] both set (R1, one state).
+  if (s.mode !== "tabletop" && chat.location) add(1, `Where the scene is: ${String(chat.location).slice(0, 200)}`);
+  // How the factions regard the player, where it has moved: in both modes, from the one record of standing.
+  const stood = factionsOf(entries).filter((f) => f.standing);
+  if (stood.length) add(4, `How the factions regard ${whoAmI(chat.persona_id)?.name || "the player"} (-100 to 100):`,
+    ...stood.slice(0, 6).map((f) => `- ${f.name}: ${f.standing > 0 ? "+" : ""}${f.standing}`));
   // Loose ends the story has left open, so they are not forgotten — a handful,
   // newest first; each a possibility to return to, not something to force.
   const open = threadsOf(entries).filter((t) => t.open).slice(0, 8);
@@ -7588,7 +7595,7 @@ async function stewardRun(chat: any, rows: any[], s: Record<string, string>) {
     : undefined;
   const conn = stewardConnection(s);
   const start = clockOf(cal, before);
-  const req = stewardRequest(conn.model, people, formatDate(cal, start), passages, { tracking, factions: groups, threads, surfacing, scene });
+  const req = stewardRequest(conn.model, people, formatDate(cal, start), passages, { tracking, factions: groups, threads, surfacing, scene, world: getSettings().mode !== "tabletop" });
 
   let said = "";
   let thought = "";
@@ -7633,7 +7640,7 @@ async function stewardRun(chat: any, rows: any[], s: Record<string, string>) {
   };
   const checked = problem
     ? { claims: [] as Claim[], dropped: [], none: false, noise: 0 }
-    : checkAnswer(said, passages, people, cal, start, limits, { tracking, factions: groups, threads, surfacing, scene });
+    : checkAnswer(said, passages, people, cal, start, limits, { tracking, factions: groups, threads, surfacing, scene, world: getSettings().mode !== "tabletop" });
   if (!problem && !checked.claims.length && !checked.none) problem = "Nothing in the answer could be used.";
   // A reading that failed has not read these messages: they are read again next time, not skipped for good.
   if (problem) db.query("UPDATE chats SET steward_at = ? WHERE id = ? AND steward_at = ?").run(readFrom, chat.id, upTo);
@@ -7657,13 +7664,29 @@ async function stewardRun(chat: any, rows: any[], s: Record<string, string>) {
     const timed = new Set(liveEntries(chronicleOf(chat.id))
       .filter((e) => e.kind === "time" && e.source !== "steward" && e.message_id).map((e) => e.message_id));
     // In story order, and within one message: time first, then what happened, then how everyone is after it.
-    const rank = { time: 0, person: 1, event: 1, status: 2, death: 2, bond: 3, faction: 4, thread: 5, scene: 6 } as const;
+    const rank = { time: 0, person: 1, event: 1, status: 2, death: 2, bond: 3, faction: 4, standing: 4, thread: 5, scene: 6, place: 7 } as const;
     const story = [...checked.claims].filter((c) => !(c.kind === "time" && timed.has(c.message_id))).sort((a, b) =>
       order.get(a.message_id)! - order.get(b.message_id)! || rank[a.kind] - rank[b.kind]);
     let at = start;
     let t = now();
     const entries: ChronicleEntry[] = [];
     for (const claim of story) {
+      if (claim.kind === "standing") {
+        // The same record the table's [[standing:]] mark makes, tied to its message so a swipe takes it back.
+        const f = factionsOf(chronicleOf(chat.id)).find((x) => groupKey(x.name) === groupKey(claim.faction));
+        if (f) entries.push(normaliseChronicleEntry({
+          id: uid(), kind: "standing", message_id: claim.message_id, day: at.day, minute: at.minute,
+          subject: f.key, amount: claim.step * STANDING_STEP, title: f.name,
+          evidence: claim.evidence, source: "steward", created_at: t++,
+        }));
+        continue;
+      }
+      if (claim.kind === "place") {
+        // The same place the table's [[scene:]] mark sets, and the scene's ambience follows it the same way.
+        db.query("UPDATE chats SET location = ? WHERE id = ?").run(claim.where, chat.id);
+        dressTheScene(chat.id, claim.where);
+        continue;
+      }
       if (claim.kind === "time") {
         entries.push(normaliseChronicleEntry({
           id: uid(), kind: "time", message_id: claim.message_id, span: claim.span, title: claim.said,

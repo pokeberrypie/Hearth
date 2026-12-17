@@ -60,7 +60,11 @@ export type Claim =
   | { kind: "thread"; name: string; open: boolean; evidence: string; message_id: string }
   | { kind: "scene"; evidence: string; message_id: string; to?: string }
   | { kind: "death"; subject: string; evidence: string; message_id: string }
-  | { kind: "person"; name: string; who: string; here: boolean; evidence: string; message_id: string };
+  | { kind: "person"; name: string; who: string; here: boolean; evidence: string; message_id: string }
+  /** The party rose or fell in a known faction's eyes: one step (Story mode; at the table the narrator marks it). */
+  | { kind: "standing"; faction: string; step: 1 | -1; evidence: string; message_id: string }
+  /** Where the scene now is (Story mode; at the table the narrator marks it). */
+  | { kind: "place"; where: string; evidence: string; message_id: string };
 
 export type Dropped = { line: string; why: string };
 
@@ -85,6 +89,11 @@ export type Options = {
    * story has already moved on into one of them.
    */
   scene?: { title: string; ending: string; ahead?: { id: string; title: string; setting?: string }[] };
+  /**
+   * Story mode: the Steward also keeps the world facts the table's narrator marks keep there (R1, one state):
+   * where the scene is, and the party's standing with the factions already known.
+   */
+  world?: boolean;
 };
 
 /**
@@ -143,6 +152,8 @@ export function stewardSystem(o: Options = { tracking: true }): string {
     'BOND | person number | person number | + or - | what they are to each other now | "the exact words from the story that show it"',
     'FACTION | its name | what it is, in a few words | one word for its emblem, if the story gives one | "the exact words from the story that show it"',
     'THREAD | open or settled | a short name for it | "the exact words from the story that show it"',
+    ...(o.world ? ['PLACE | where the scene is now, in a few words | "the exact words from the story that show it"'] : []),
+    ...(o.world && o.factions?.length ? ['STANDING | a faction already known | + or - | "the exact words from the story that show it"'] : []),
     ...(o.scene ? ['SCENE | done | "the exact words from the story that show the planned scene has reached its end"'] : []),
     ...(o.scene?.ahead?.length ? ['SCENE | number of a scene planned later | "the exact words from the story that show the story is now in that scene"'] : []),
     "",
@@ -159,6 +170,8 @@ export function stewardSystem(o: Options = { tracking: true }): string {
     "- BOND when how the first person feels about the second changes: + warmer, - colder. It goes one way: write it twice if both change.",
     "- FACTION only for a group the story names — a house, guild, order, company — that is not already listed. Leave the emblem empty if the story gives none.",
     "- THREAD open for something the story leaves hanging that should come back: a promise, a secret, a debt, a question, a letter not yet answered. THREAD settled when one of the open threads listed is resolved here — use its name exactly as listed.",
+    ...(o.world ? ["- PLACE only when the scene moves somewhere new, or first shows where it is: the place the player is now, not somewhere only spoken of. One line at most."] : []),
+    ...(o.world && o.factions?.length ? ["- STANDING when the player's own deeds or words clearly raise (+) or lower (-) how a listed faction regards them: a favour done, an insult given, a promise to it kept or broken. Not other people's standing, not mere feelings of one member."] : []),
     ...(o.scene ? ["- SCENE done only when this part of the story actually reaches the end of the planned scene given below. Not when it is merely heading there. If reaching it also settles one of the open threads, write that THREAD settled line too, with its own quote."] : []),
     ...(o.scene?.ahead?.length ? ["- SCENE with a number only when the story has clearly already moved into one of the scenes planned later — its people, its place and what it is about are happening now."] : []),
     "- At most three TIME lines and five EVENT lines.",
@@ -227,7 +240,9 @@ export function stewardRequest(model: string, people: Person[], nowText: string,
 
 // ---- reading the answer ---------------------------------------------------
 
-const KIND_WORDS: Record<string, "time" | "event" | "status" | "bond" | "faction" | "thread" | "scene" | "death" | "person" | "none"> = {
+const KIND_WORDS: Record<string, "time" | "event" | "status" | "bond" | "faction" | "thread" | "scene" | "death" | "person" | "standing" | "place" | "none"> = {
+  STANDING: "standing", REPUTATION: "standing",
+  PLACE: "place", LOCATION: "place", SETTING: "place",
   PERSON: "person", NEWPERSON: "person", CHARACTER: "person", NPC: "person", NEWCHARACTER: "person",
   DEATH: "death", DIED: "death", DEAD: "death", DIES: "death", KILLED: "death", SLAIN: "death",
   SCENE: "scene", SCENEDONE: "scene",
@@ -280,6 +295,8 @@ export type Parsed = {
   scene: { state: string; evidence: string }[];
   deaths: { who: string; evidence: string }[];
   people: { name: string; who: string; here: boolean; evidence: string }[];
+  standing: { faction: string; way: string; evidence: string }[];
+  place: { where: string; evidence: string }[];
   none: boolean;
   dropped: Dropped[];
   /** Lines that were not findings at all — chatter, headings — counted, not judged. */
@@ -288,7 +305,7 @@ export type Parsed = {
 
 /** The answer as lines, before anything is checked against the story. */
 export function parseAnswer(raw: string): Parsed {
-  const out: Parsed = { time: [], events: [], status: [], bonds: [], factions: [], threads: [], scene: [], deaths: [], people: [], none: false, dropped: [], noise: 0 };
+  const out: Parsed = { time: [], events: [], status: [], bonds: [], factions: [], threads: [], scene: [], deaths: [], people: [], standing: [], place: [], none: false, dropped: [], noise: 0 };
   const text = fielded(withoutThinking(raw).replace(/```[a-z]*\n?/gi, ""));
   for (const original of text.split(/\r?\n/)) {
     const line = tidyLine(original);
@@ -328,6 +345,11 @@ export function parseAnswer(raw: string): Parsed {
     } else if (kind === "status") {
       if (parts.length < 5) { out.dropped.push({ line: original.trim(), why: "a STATUS line needs who, what, how and a quote" }); continue; }
       out.status.push({ who: first, field: unquote(parts[2]), value: unquote(parts.slice(3, -1).join(" | ")), evidence });
+    } else if (kind === "standing") {
+      if (parts.length < 4) { out.dropped.push({ line: original.trim(), why: "a STANDING line needs a faction, + or -, and a quote" }); continue; }
+      out.standing.push({ faction: first, way: unquote(parts[2]), evidence });
+    } else if (kind === "place") {
+      out.place.push({ where: first, evidence });
     } else if (kind === "time") out.time.push({ said: first, evidence });
     else out.events.push({ title: first, people: parts.length > 3 ? parts.slice(2, -1).join(",") : "", evidence });
   }
@@ -539,6 +561,39 @@ export function checkAnswer(
     named.add(key);
     claims.push({ kind: "faction", name, description: f.description.replace(/\s+/g, " ").slice(0, 200),
       symbol: f.symbol.slice(0, 40), evidence: f.evidence, message_id: at });
+  }
+
+  // Story mode's world facts. A standing only with a faction already known, one step, once per faction; one place,
+  // the latest the story shows.
+  if (o.world) {
+    const stood = new Set<string>();
+    for (const s of p.standing) {
+      const line = `STANDING | ${s.faction} | ${s.way} | "${s.evidence}"`;
+      const f = (o.factions ?? []).find((x) => groupKey(x) === groupKey(s.faction));
+      if (!f) { dropped.push({ line, why: "not a faction already known" }); continue; }
+      const w = s.way.trim();
+      const step = /^(\+|up|rises?|raised?|higher|better|warmer|gains?|improves?)/i.test(w) ? 1
+        : /^(-|−|–|down|falls?|fell|lower|worse|colder|loses?|drops?)/i.test(w) ? -1 : 0;
+      if (!step) { dropped.push({ line, why: "neither + nor -" }); continue; }
+      if (stood.has(groupKey(f)) || stood.size >= 2) { dropped.push({ line, why: "more standing than allowed in one go" }); continue; }
+      const at = findEvidence(s.evidence, passages);
+      if (!at) { dropped.push({ line, why: "the quote is not in the story" }); continue; }
+      stood.add(groupKey(f));
+      claims.push({ kind: "standing", faction: f, step: step as 1 | -1, evidence: s.evidence, message_id: at });
+    }
+    let place: Claim | null = null;
+    for (const pl of p.place) {
+      const line = `PLACE | ${pl.where} | "${pl.evidence}"`;
+      const where = pl.where.replace(/\s+/g, " ").trim().slice(0, 80);
+      const at = findEvidence(pl.evidence, passages);
+      if (!at || !where) { dropped.push({ line, why: "the quote is not in the story" }); continue; }
+      if (place) dropped.push({ line: `PLACE | ${(place as any).where}`, why: "a later place was given" });
+      place = { kind: "place", where, evidence: pl.evidence, message_id: at };
+    }
+    if (place) claims.push(place);
+  } else {
+    for (const s of p.standing) dropped.push({ line: `STANDING | ${s.faction} | ${s.way}`, why: "kept by the narrator here" });
+    for (const pl of p.place) dropped.push({ line: `PLACE | ${pl.where}`, why: "kept by the narrator here" });
   }
 
   // Threads: a new one opened, or one already open settled — by its listed name.

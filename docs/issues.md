@@ -82,7 +82,7 @@
 | **I-W9** | **Takes repeat** (§2.7): a person's previous take isn't shown to them. | [Live] **Fix:** the take prompt asks for something new or nothing; a take `alike` the person's last is not kept. `scenetakes.test.ts`. | resolved (route) |
 | **I-W10** | **Aims pile up** (§2.6): exact-match dedupe only, broken grammar ("wants Watch the column"), no horizons. Phase 3 does dedupe and grammar; horizons are Phase 4. Significant objectives are **not** retired on scene end (D-0103). | [Live] **Phase 3 part fixed:** aims dedupe with `alike` (scene AIM, cast GOAL, Offstage goal); the brief reads "X's aim: …", so "Watch the column" no longer becomes "wants Watch the column". Horizons and retiring stale aims stay Phase 4. | Phase 3 part resolved (route); horizons Phase 4 |
 | **I-W11** | **The Steward files a status under the wrong person** (§2.8). | [Live] · cause [Hypothesis] | open; needs a fixture reproduction before any fix |
-| **I-W12** | **Faction standing is shown only at the table** (§2.9). R1: mode-neutral world features work in both modes. | [Code] | Phase 4 |
+| **I-W12** | **Faction standing is shown only at the table** (§2.9). R1: mode-neutral world features work in both modes. | [Code] **Fix (D-0023):** in Story the Steward keeps STANDING and PLACE into the same records the table's marks keep; the world brief carries both in either mode; the faction card shows "Your standing" in Story when it has moved. | resolved: unit/route (`storyfacts.test.ts`), live (PLACE, 1 run), browser at 390px |
 
 ---
 
@@ -106,7 +106,7 @@
 All of these are approved in principle by R1–R12. Each still needs its design reviewed before it is built, if it goes beyond the ruling.
 - Discovery (census, D-0006). **Implemented and tested (D-0021):** `src/census.ts`, `census.test.ts` (unit/route); live check on a disposable library copy added Senelle and Ser Barristan Selmy from a card description and skipped incidental names. Also fixed: a branch copied people set aside with a swiped-away take (`worldcast.test.ts`).
 - Identity and fact reconciliation (D-0005, D-0007).
-- Mode-neutral marks; scene and location persistence; faction standing in Story.
+- Mode-neutral marks; scene and location persistence; faction standing in Story. **Implemented (D-0023).**
 - Witness certainty; objective horizons.
 - Auto-lore supersession (I-AL1).
 - Per-system regex.

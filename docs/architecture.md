@@ -375,3 +375,7 @@ They are all listed in the inventory with their handlers.
 ## Reconciliation (Phase 4, D-0022)
 
 `src/reconcile.ts`, called from `castPerson` (Steward) and the narrator's npc marks in `applyVerbs`, with `authoritativeText(chatId)` (the census sources minus relation lines). Writes only `npcs.brief`.
+
+## World facts in Story (Phase 4, D-0023)
+
+`stewardSystem`/`checkAnswer` (`src/steward.ts`) take `world: true` outside tabletop and add `standing` and `place` claims. `stewardTurn` writes a `standing` chronicle entry (source steward, message-tied) and `chats.location` plus `dressTheScene`. `worldBrief` adds "Where the scene is" (Story) and "How the factions regard …" (both modes). `public/storyworld.js` `factionDetail` shows standing in Story when it is non-zero.

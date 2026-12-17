@@ -782,7 +782,7 @@ function factionDetail(key, who) {
     <h3>${txt(f.name)}</h3>
     ${f.description ? `<p>${txt(f.description)}</p>` : ""}
     ${f.members?.length ? `<p class="wdwhen">${f.members.map(txt).join(" · ")}</p>` : ""}
-    ${table ? `<p class="wdstanding ${f.standing < 0 ? "down" : "up"}">The party's standing: <b>${f.standing > 0 ? "+" : ""}${f.standing}</b></p>` : ""}
+    ${table || f.standing ? `<p class="wdstanding ${f.standing < 0 ? "down" : "up"}">${table ? "The party's" : "Your"} standing: <b>${f.standing > 0 ? "+" : ""}${f.standing}</b></p>` : ""}
     ${who === "host" ? `<div class="wdrow"><button type="button" class="ghost" data-edit="${f.key}">Edit</button>
       ${table ? `<button type="button" class="wdround" data-stand="${f.key}" data-amount="10" aria-label="Standing up">+</button>
       <button type="button" class="wdround" data-stand="${f.key}" data-amount="-10" aria-label="Standing down">−</button>` : ""}</div>` : ""}
