@@ -78,7 +78,7 @@ import { readZip, planBackup, eachZipEntry, SCRUB_SECRETS, SECRET_FILES, type En
 import { listDir, collect, places, isWanted } from "./localfs";
 import { audioKind, playlistOf, rangeOf, titleOf } from "./music";
 import { A_PERSON, NOT_A_PERSON, nonPeople } from "./persons";
-import { normaliseBook, normaliseEntry, activate, place, stampEntries, recencyOf, toCharacterBook, type LoreEntry } from "./lore";
+import { normaliseBook, normaliseEntry, activate, place, stampEntries, recencyOf, toCharacterBook, supersedeNotes, restoreNotes, type LoreEntry } from "./lore";
 import {
   PRESET_FIELDS, DEFAULT_BLOCKS, fromHearth, fromSillyTavern, isHearthPreset, keptOnly, normaliseBlocks,
   toSillyTavernPreset, type PresetData, type PromptBlock,
@@ -1952,6 +1952,7 @@ api.post("/messages/:id/swipe", async (c) => {
   db.query("UPDATE messages SET content = ?, swipe_index = ? WHERE id = ?")
     .run(list[index], index, m.id);
   if (back) { unparkTake(m.id, index); worldChanged(m.chat_id); }
+  if (index !== m.swipe_index) bringNotesBack(m.id, index);
   // The take chosen opens on its own time — "Two days later" — read as a new reply's is.
   if (index !== m.swipe_index && m.role === "assistant") openingTime(m.chat_id, m.id, String(list[index] ?? ""));
   return c.json({ ok: true, content: list[index] });
@@ -7449,8 +7450,39 @@ const takeParked = (id: string, at: number) =>
   !!(db.query("SELECT 1 FROM chronicle WHERE message_id = ? AND parked = 1 AND swipe = ? LIMIT 1").get(id, at)
     || db.query("SELECT 1 FROM npcs WHERE message_id = ? AND parked = 1 AND swipe = ? LIMIT 1").get(id, at));
 
+/**
+ * R7: auto-lore notes go with the takes they were written from. Swiped away, a take's notes are set aside (switched
+ * off, marked why); deleted, every take of the message is gone; chosen again, they come back. Never a typo's edit.
+ */
+function setNotesAside(messageId: string, swipe: number | null) {
+  const chat = (db.query("SELECT chat_id FROM messages WHERE id = ?").get(messageId) as any)?.chat_id;
+  const bookId = chat ? notesBookOf(chat) : null;
+  if (!bookId) return;
+  const gone = (ref: string) => swipe === null ? ref.startsWith(`${messageId}@`) : ref === `${messageId}@${swipe}`;
+  const book = db.query("SELECT entries FROM lorebooks WHERE id = ?").get(bookId) as any;
+  const entries = readEntries(book);
+  if (supersedeNotes(entries, gone, swipe === null ? "its message was deleted" : "its take was swiped away"))
+    db.query("UPDATE lorebooks SET entries = ? WHERE id = ?").run(JSON.stringify(entries), bookId);
+}
+
+function bringNotesBack(messageId: string, swipe: number) {
+  const chat = (db.query("SELECT chat_id FROM messages WHERE id = ?").get(messageId) as any)?.chat_id;
+  const bookId = chat ? notesBookOf(chat) : null;
+  if (!bookId) return;
+  // Gone still: a note's other take that is no longer the chosen one, or whose message is no more.
+  const current = new Map((db.query("SELECT id, swipe_index FROM messages WHERE chat_id = ?").all(chat) as any[]).map((m) => [m.id, Number(m.swipe_index ?? 0)]));
+  const stillGone = (ref: string) => { const [id, n] = [ref.slice(0, ref.lastIndexOf("@")), Number(ref.slice(ref.lastIndexOf("@") + 1))];
+    return id === messageId ? n !== swipe : !current.has(id) || current.get(id) !== n; };
+  const book = db.query("SELECT entries FROM lorebooks WHERE id = ?").get(bookId) as any;
+  const entries = readEntries(book);
+  if (restoreNotes(entries, (ref) => ref === `${messageId}@${swipe}`, stillGone))
+    db.query("UPDATE lorebooks SET entries = ? WHERE id = ?").run(JSON.stringify(entries), bookId);
+}
+
 function forgetSteward(messageIds: string[], reread = true, narrator = true, take?: { from: number }) {
   const t = now();
+  // Only a change to the words — a swipe, a regeneration, a delete — not the Steward reading them again, nor an edit.
+  if (narrator) for (const id of messageIds) setNotesAside(String(id), take && messageIds.length === 1 ? take.from : null);
   if (take && messageIds.length === 1) parkTake(String(messageIds[0]), take.from, t);
   // The Steward reading the same words again replaces its own; only a change to the words moves the story on.
   if (narrator) for (const id of messageIds) changedAt.set(String(id), ++storyChanges);
@@ -8341,7 +8373,7 @@ function attachToChat(bookId: string, chatId: string) {
  * says nothing. A note is a nicety, and nothing about a roleplay should break
  * because the note-taker had a bad day.
  */
-async function takeNote(chatId: string) {
+export async function takeNote(chatId: string) {
   const bookId = notesBookOf(chatId);
   if (!bookId) return;
   const chat = db.query("SELECT * FROM chats WHERE id = ?").get(chatId) as any;
@@ -8352,7 +8384,7 @@ async function takeNote(chatId: string) {
   const scope: Scope = s.auto_lore_scope === "window" ? "window" : "since";
 
   const all = db
-    .query("SELECT role, name, content, created_at FROM messages WHERE chat_id = ? ORDER BY created_at, rowid")
+    .query("SELECT id, swipe_index, role, name, content, created_at FROM messages WHERE chat_id = ? ORDER BY created_at, rowid")
     .all(chatId) as any[];
   if (!isDue(freshCount(all, chat.auto_lore_at ?? 0), every)) return;
 
@@ -8399,7 +8431,7 @@ async function takeNote(chatId: string) {
 
   const entries = readEntries(book);
   db.query("UPDATE lorebooks SET entries = ? WHERE id = ?")
-    .run(JSON.stringify(stampEntries(entries, [...entries, entryFromNote(note)], now())), book.id);
+    .run(JSON.stringify(stampEntries(entries, [...entries, entryFromNote(note, picked.map((m: any) => `${m.id}@${m.swipe_index ?? 0}`))], now())), book.id);
 }
 
 /**

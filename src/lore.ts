@@ -31,6 +31,10 @@ export type LoreEntry = {
   recap: boolean;         // a recap of where the story stands, not a fact: only the latest is how things are now
   added_at: number;       // when it was first saved here; 0 for entries from before this was kept, or imported
   changed_at: number;     // when what it says last changed; 0 likewise
+  /** A note's provenance: the takes it was written from, as "messageId@swipe" (R7). Empty for anything else. */
+  from: string[];
+  /** Why a note was switched off automatically: the take it came from was swiped away or deleted. "" otherwise. */
+  superseded: string;
 };
 
 const ST_LOGIC: Record<number, Logic> = {
@@ -97,7 +101,26 @@ export function normaliseEntry(raw: any): LoreEntry {
     recap: raw.recap !== undefined ? !!raw.recap : looksLikeRecap(String(raw.comment ?? raw.title ?? ""), String(raw.content ?? "")),
     added_at: num(raw.added_at, 0),
     changed_at: num(raw.changed_at, 0),
+    from: Array.isArray(raw.from) ? raw.from.map(String).slice(0, 200) : [],
+    superseded: typeof raw.superseded === "string" ? raw.superseded : "",
   };
+}
+
+/**
+ * R7: notes whose take is gone are set aside, not destroyed. `gone(ref)` says whether a "messageId@swipe" is gone.
+ * Only notes that are on are set aside (a note the user switched off stays theirs); returns how many changed.
+ */
+export function supersedeNotes(entries: LoreEntry[], gone: (ref: string) => boolean, why: string): number {
+  let n = 0;
+  for (const e of entries) if (e.enabled && !e.superseded && e.from.some(gone)) { e.enabled = false; e.superseded = why; n++; }
+  return n;
+}
+
+/** The take is back: notes set aside for it, and for nothing else still gone, are on again. */
+export function restoreNotes(entries: LoreEntry[], back: (ref: string) => boolean, stillGone: (ref: string) => boolean): number {
+  let n = 0;
+  for (const e of entries) if (e.superseded && e.from.some(back) && !e.from.some(stillGone)) { e.enabled = true; e.superseded = ""; n++; }
+  return n;
 }
 
 /**

@@ -161,8 +161,9 @@ export function parseNote(raw: string): Note | null {
  * own notes sit after the hand-written setting material they are commentary
  * on.
  */
-export function entryFromNote(note: Note): LoreEntry {
+export function entryFromNote(note: Note, from: string[] = []): LoreEntry {
   return normaliseEntry({
+    from,
     keys: note.keys,
     content: note.content,
     comment: note.comment,

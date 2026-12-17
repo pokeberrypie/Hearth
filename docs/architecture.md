@@ -383,3 +383,7 @@ They are all listed in the inventory with their handlers.
 ## Horizons and witnesses (Phase 4, D-0024)
 
 `src/horizon.ts` (`horizonOf`, `HORIZON_RULE`). Scene takes' AIM writes `data.horizon`; `agendasOf` returns `horizon` (default goal); `castWantsOf` lists "aim (horizon)" and the rule, and refuses a reasonless end of a lifelong aim. `witnessScene` grants "saw" to the event's named people and doer only.
+
+## Auto-lore provenance (Phase 4, D-0025)
+
+`LoreEntry.from` and `.superseded` (`src/lore.ts`, with `supersedeNotes`/`restoreNotes`). `takeNote` stamps `from`. `setNotesAside` runs from `forgetSteward` when the words change (swipe, regenerate, delete); `bringNotesBack` runs from the swipe route. Writes only the chat's notes book (`notesBookOf`).
