@@ -196,3 +196,19 @@ describe("the request that goes out", () => {
     expect(last.content).toContain("[PRESET PHI: never speak for Wren.]");
   });
 });
+
+describe("always-sent blocks a preset leaves out (I-D14)", () => {
+  test("go where the default order puts them among the preset's, not in front of its framing", async () => {
+    seed();
+    db.query("UPDATE characters SET personality = 'Proud and careful.' WHERE id = 'c1'").run();
+    db.query("UPDATE personas SET description = 'A wandering scribe.' WHERE id = 'p1'").run();
+    await usePreset(ST());
+    const r = await inspect();
+    const at = (s: string) => r.system.indexOf(s);
+    expect(at("PRESET MAIN")).toBeGreaterThan(-1);
+    // The preset's own order (framing, then the card) stands; personality and persona follow, not lead.
+    expect(at("PRESET MAIN")).toBeLessThan(at("Lady of Old Oak."));
+    expect(at("Proud and careful.")).toBeGreaterThan(at("PRESET MAIN"));
+    expect(at("A wandering scribe.")).toBeGreaterThan(at("Proud and careful."));
+  });
+});

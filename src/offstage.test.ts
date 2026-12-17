@@ -1712,7 +1712,7 @@ describe("everyone at the table wants something", () => {
     await send("/api/chats/ch/offstage/run", "POST");
     const told = await narrator();
     expect(told).toContain("What drives the people in the scene");
-    expect(told).toContain("Locke wants deliver both captives to Lord Bolton for the best price");
+    expect(told).toContain("Locke's aim: deliver both captives to Lord Bolton for the best price");
     expect(told).toContain("never state it in the telling");
     expect(told).not.toContain("win back his aunt's favour");
   });

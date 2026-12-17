@@ -63,7 +63,7 @@ import { STARTER, libraryIsEmpty, narratorMissing } from "./starter";
 import { WRITE_APOC_SYSTEM, catchUpTo, steeringOf, advance, apocFieldPrompt, apocWritePrompt, cleanField, briefFor, jumpTo, normaliseChapters, readBookmark, readImport, readOutline, scenesOf, startBookmark, toOutline, type Apocryphon, type Bookmark } from "./apocrypha";
 import { BUILTINS, UNDATED, builtin, format as formatDate, fromParts, later, minutesPerDay, normaliseCalendar, partOf, readSpan, type Calendar } from "./calendar";
 import { armsFromName, chargeFor, drawArms, normaliseBlazon, uploadProblem, UPLOAD_GUIDE, withContrast, type Blazon } from "./heraldry";
-import { BOND_START, BOND_STEP, STATUS_FIELDS, clip, bondsOf, clockOf, factionsOf, threadsOf, live as liveEntries, forBranch, forCarryOn, fallen, DEPENDENT as DEPENDENT_KINDS, messageRefs, normaliseEntry as normaliseChronicleEntry, pending, statusOf, view as chronicleView, type Entry as ChronicleEntry } from "./chronicle";
+import { alike, BOND_START, BOND_STEP, STATUS_FIELDS, clip, bondsOf, clockOf, factionsOf, threadsOf, live as liveEntries, forBranch, forCarryOn, fallen, DEPENDENT as DEPENDENT_KINDS, messageRefs, normaliseEntry as normaliseChronicleEntry, pending, statusOf, view as chronicleView, type Entry as ChronicleEntry } from "./chronicle";
 import { ACTORS_PER_RUN, OFFSTAGE_SYSTEM, identityOf, levelOf, names as namesIn, offstagePrompt, pressureOf, protectionOf, readDecision,
          resolve as resolveAttempt, saysNothing, daysIn, rule as ruleOn, traceOf, discretionOf, type Discretion, type Agenda, type View } from "./offstage";
 import { DEFAULT_LIMITS, checkAnswer, fieldOf, findEvidence, groupKey, needsFoldedSystem, storyOnly, stewardRequest, wayOf, withoutSheets, withoutThinking, type Claim, type Passage, type Person } from "./steward";
@@ -3545,7 +3545,16 @@ function assembleWith(
   const forced = DEFAULT_BLOCKS.filter(
     (b) => ALWAYS_SENT.includes(b.marker!) && !enabledMarkers.has(b.marker),
   );
-  const on = [...forced, ...listed.filter((b) => b.enabled)];
+  // Each one missing goes where the default order puts it among what the preset kept — after the nearest block that
+  // comes before it, else before the nearest that comes after — not all of them in front of everything (I-D14).
+  const on = listed.filter((b) => b.enabled);
+  const order = DEFAULT_BLOCKS.map((b) => b.marker);
+  for (const f of forced) {
+    const at = order.indexOf(f.marker);
+    const before = order.slice(0, at).reverse().map((m) => on.findIndex((b) => b.marker === m)).find((i) => i !== -1);
+    const after = order.slice(at + 1).map((m) => on.findIndex((b) => b.marker === m)).find((i) => i !== -1);
+    on.splice(before !== undefined ? before + 1 : after !== undefined ? after : 0, 0, f);
+  }
   // A hand-made list need not mention the transcript at all; there the role is
   // the seam instead, which is the simpler thing to reason about.
   const seam = on.findIndex((b) => b.marker === "chatHistory");
@@ -5716,7 +5725,7 @@ export async function sceneTakes(chatId: string): Promise<{ takes: number; error
     `The player's character: ${player || "the player"} — never someone you speak for.`,
     `Who was there:\n${there.map(lineFor).join("\n")}`,
     "For each person it touches — skip anyone it would not, given who they are:",
-    "- TAKE | their name | what they privately make of it, in one or two sentences, as they would think it: their voice, their values, their pride and their blind spots. Not a summary of what happened, and nothing they could not have seen or known.",
+    "- TAKE | their name | what they privately make of it, in one or two sentences, as they would think it: their voice, their values, their pride and their blind spots. Not a summary of what happened, and nothing they could not have seen or known. Something new since their last thought — if this changes nothing for them, leave them out rather than say it again.",
     "- FEEL | their name | whom | warmer or colder | why, in a few words — only when it truly moves how they feel about someone",
     "- AIM | their name | what they now mean to do about it, over the coming days, in a few words | why — only when it gives them something new to pursue",
     "Each from their own personality and where they stand, never a stock reaction: the same moment wounds one, amuses another, is leverage to a third, and means nothing to a fourth. Someone who would not care stays out. Someone set on something already reads it in that light. Nothing for the player's character. Nothing else.",
@@ -5743,7 +5752,8 @@ export async function sceneTakes(chatId: string): Promise<{ takes: number; error
     if (m) {
       const who = person(m[1], there);
       const text = clip(m[2].replace(/\s*\|\s*$/, ""), 400);
-      if (!who || took.has(who) || text.length < 8) continue;
+      // The same thought again is not a new take (I-W9).
+      if (!who || took.has(who) || text.length < 8 || (lastTake.has(who) && alike(lastTake.get(who)!, text))) continue;
       took.add(who);
       add.push(normaliseChronicleEntry({ ...base, id: uid(), kind: "take", subject: who, title: text, visibility: "private", created_at: t++,
         data: { events: fresh.map((e) => e.id) } }));
@@ -5766,7 +5776,7 @@ export async function sceneTakes(chatId: string): Promise<{ takes: number; error
       const who = person(m[1], there);
       const goal = clip(m[2], 160);
       if (!who || aimed.has(who) || goal.length < 6 || goals.filter((g) => g.who === who).length >= 3) continue;
-      if (goals.some((g) => g.who === who && same(g.goal, goal))) continue;
+      if (goals.some((g) => g.who === who && alike(g.goal, goal))) continue;
       aimed.add(who);
       add.push(normaliseChronicleEntry({ ...base, id: uid(), kind: "agenda", subject: who, title: goal, body: clip(m[3] ?? "", 300), visibility: "private",
         created_at: t++, data: { cast: true, from: "scene" } }));
@@ -6032,7 +6042,7 @@ export function stirGoals(text: string, o: { player: string; dead: Set<string>; 
     if (!who || !goal || saysNothing(goal) || saysNothing(who)) continue;
     const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
     if (same(who, o.player) || [...o.dead].some((d) => same(d, who)) || out.some((g) => same(g.who, who))) continue;
-    if (o.active.some((g) => same(g.who, who) && same(g.goal, goal))) continue;
+    if (o.active.some((g) => same(g.who, who) && alike(g.goal, goal))) continue;
     out.push({ who, goal, why });
     if (out.length >= 6) break;
   }
@@ -6258,8 +6268,10 @@ async function offstageTurnOf(chatId: string, o: { manual?: boolean; midday?: bo
     }
     // Finished: only if it worked. A goal is not achieved by trying.
     if (r.achieves && outcome === "succeeded") add.push(normaliseChronicleEntry({ ...base, id: uid(), kind: "agenda", subject: person, title: "", created_at: t++, data: { of: r.achieves, status: "achieved", how: r.how } }));
-    if (r.goal && outcome !== "dropped") took++;
-    if (r.goal && outcome !== "dropped") add.push(normaliseChronicleEntry({ ...base, id: uid(), kind: "agenda", subject: person, title: r.goal.goal, body: r.goal.why, created_at: t++ }));
+    // An aim they already have, in other words, is not a new one (I-W10).
+    const known = !!r.goal && agendasOf(entries).some((g) => g.status === "active" && g.who === person && alike(g.goal, r.goal!.goal));
+    if (r.goal && outcome !== "dropped" && !known) took++;
+    if (r.goal && outcome !== "dropped" && !known) add.push(normaliseChronicleEntry({ ...base, id: uid(), kind: "agenda", subject: person, title: r.goal.goal, body: r.goal.why, created_at: t++ }));
     if (movedOn([trigger], asOf)) return setAside();
     copyChronicle(add, chatId);
     entries = chronicleOf(chatId);
@@ -6724,13 +6736,16 @@ function offstageBrief(chatId: string, entries: ChronicleEntry[]): string[] {
     const here = new Set(chat ? (membersOf(chat) as any[]).filter((m) => !m.muted && isHere(m.name)).map((m) => m.name) : []);
     const drives = agendasOf(entries).filter((g) => g.status === "active" && here.has(g.who)).slice(0, 8);
     if (drives.length) {
-      out.push(`What drives the people in the scene — their own aims, which the player's character does not know. They pursue them: when there is an opening, they take a step toward what they want — ask, push, steer, bargain, slip away, scheme — rather than wait on the player. Let it show in what they do and say; never state it in the telling, and never have them confess it unless the moment truly draws it out: ${drives.map((g) => `${g.who} wants ${g.goal}${g.why ? ` (${g.why})` : ""}`).join("; ")}.`);
+      // Each aim is its holder's alone (I-W8): in a group, nobody acts on another's. Written as "X's aim: …", which reads
+      // whether the aim was given as "to watch the column" or "Watch the column" (I-W10).
+      const several = new Set(drives.map((g) => g.who)).size > 1;
+      out.push(`What drives the people in the scene — their own aims, which the player's character does not know${several ? ". Each is known only to the one who holds it: nobody else here knows it, and nobody acts on another's — it is for you to play through its holder" : ""}. They pursue them: when there is an opening, they take a step toward what they want — ask, push, steer, bargain, slip away, scheme — rather than wait on the player. Let it show in what they do and say; never state it in the telling, and never have them confess it unless the moment truly draws it out: ${drives.map((g) => `${g.who}'s aim${several ? ", theirs alone" : ""}: ${g.goal.replace(/^\s*(?:to\s+)?/i, "").replace(/\.$/, "")}${g.why ? ` (${g.why})` : ""}`).join("; ")}.`);
     }
     // What they made of what has happened here: the latest take of each, while it is fresh.
     const takes = new Map<string, string>();
     for (const e of liveEntries(entries)) if (e.kind === "take" && e.subject && here.has(e.subject) && (e.day ?? day) >= day - 2) takes.set(e.subject, e.title);
     if (takes.size) {
-      out.push(`What the people here have privately made of what has happened in this scene — what they think, suspect, resent or intend. The player's character does not know it. It should colour how they act now, and they should act on it when the moment allows; never state it in the telling: ${[...takes].slice(-6).map(([who, take]) => `${who}: ${take}`).join("; ")}.`);
+      out.push(`What the people here have privately made of what has happened in this scene — what they think, suspect, resent or intend. The player's character does not know it${takes.size > 1 ? ", and each person's is theirs alone: the others here do not know it" : ""}. It should colour how they act now, and they should act on it when the moment allows; never state it in the telling: ${[...takes].slice(-6).map(([who, take]) => `${who}: ${take}`).join("; ")}.`);
     }
   }
   if (facts.length) {

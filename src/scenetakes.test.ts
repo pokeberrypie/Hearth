@@ -102,4 +102,31 @@ describe("what happens in the scene is seen, and talked about", () => {
     const locke = JSON.parse(knows.find((k) => k.subject === "Locke").data);
     expect(locke).toMatchObject({ source: "saw", of: "e2", by: ["Locke"], spreads: false, scene: true });
   });
+
+  test("I-W9: the same thought again is not kept as a new take; an aim already held, in other words, is not added", async () => {
+    seed();
+    answers = ["TAKE | Locke | She will pay for that slap, in coin or in blood.\nAIM | Locke | make Yvenna regret the slap | pride"];
+    await sceneTakes("ch");
+    db.query(`INSERT INTO chronicle (id, chat_id, message_id, kind, title, source, visibility, created_at)
+      VALUES ('e2', 'ch', 'm1', 'event', 'Yvenna laughs at Locke', 'steward', 'table', 6)`).run();
+    answers = ["TAKE | Locke | She will pay for that slap, in coin or blood.\nAIM | Locke | to make Yvenna regret that slap | pride"];
+    await sceneTakes("ch");
+    expect(kinds("take").filter((t) => t.subject)).toHaveLength(1);
+    expect(kinds("agenda")).toHaveLength(1);
+  });
+
+  test("I-W8: in a group, each person's aims and takes are marked as theirs alone", async () => {
+    seed();
+    answers = [[
+      "TAKE | Locke | The highborn struck me before the hall; she will pay.",
+      "AIM | Locke | make Yvenna regret the slap | pride",
+      "TAKE | Jaime Lannister | Locke had it coming, but now I must watch him.",
+      "AIM | Jaime Lannister | keep Locke away from Yvenna | duty",
+    ].join("\n")];
+    await sceneTakes("ch");
+    const told = await narrator();
+    expect(told).toContain("Each is known only to the one who holds it");
+    expect(told).toContain("Locke's aim, theirs alone: make Yvenna regret the slap");
+    expect(told).toContain("each person's is theirs alone: the others here do not know it");
+  });
 });

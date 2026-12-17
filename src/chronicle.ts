@@ -548,3 +548,19 @@ export function view(entries: Entry[], who: Viewer): (Entry | Sealed)[] {
   }
   return out;
 }
+
+/**
+ * Whether two short lines say the same thing (I-W9, I-W10): one contains the other, or most of their words of any
+ * weight are shared. For aims taken up twice in other words and takes that repeat the last one.
+ */
+export function alike(a: string, b: string): boolean {
+  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9' ]+/g, " ").replace(/\s+/g, " ").trim();
+  const x = norm(a), y = norm(b);
+  if (!x || !y) return false;
+  if (x === y || (Math.min(x.length, y.length) >= 12 && (x.includes(y) || y.includes(x)))) return true;
+  const words = (s: string) => new Set(s.split(" ").filter((w) => w.length > 3));
+  const A = words(x), B = words(y);
+  if (A.size < 2 || B.size < 2) return false;
+  const shared = [...A].filter((w) => B.has(w)).length;
+  return shared / Math.min(A.size, B.size) >= 0.75;
+}

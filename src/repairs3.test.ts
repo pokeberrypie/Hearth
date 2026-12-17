@@ -56,3 +56,12 @@ test("I-D8: /shares?chat= says which tables can follow the host there", async ()
   expect((await call("/shares?chat=s2"))[0].follows).toBe(false);
   expect("follows" in (await call("/shares"))[0]).toBe(false);
 });
+
+import { alike } from "./chronicle";
+test("I-W9/I-W10: alike catches a repeat in other words, not a different thought", () => {
+  expect(alike("Watch the column for Bolton riders", "watch the column for any Bolton riders")).toBe(true);
+  expect(alike("to win Yvenna's trust", "Win Yvenna's trust.")).toBe(true);
+  expect(alike("He suspects the queen sent the letter.", "He suspects the queen sent that letter himself.")).toBe(true);
+  expect(alike("Watch the column", "Find a ship at Oldtown")).toBe(false);
+  expect(alike("He suspects the queen.", "She trusts the queen.")).toBe(false);
+});
