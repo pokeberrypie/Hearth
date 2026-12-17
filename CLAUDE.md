@@ -80,6 +80,15 @@ We are in implementation and delivery mode. Scrutiny follows risk.
 - **Report** discoveries, decisions, blockers and milestones, not each investigative step. Proceed through approved work without asking.
 - **Interim APKs** as phases complete. Story mode and mobile usability first; Tabletop preserved, tested proportionately.
 
+## 5b · Product judgment (author's review, December 2026)
+
+Build 197 replaced automatic name matching with a "Their card?" button: the same name match, made the user's chore, in the scene card, released without being seen in a browser. Build 198 had to undo it. So:
+- **Never substitute user administration for intelligent internal behaviour.** If the system can't decide, first ask whether the undecided state is acceptable (an unlinked NPC is) before asking the user anything.
+- **Check `design-intent.md` and the rejected proposals before adding any interaction.**
+- **Keep the interface consistent while you work,** redesign scheduled or not. No unsolicited controls in frequently used views.
+- **See and use every new interface element in a browser** (phone width) before it ships.
+- **Judge a change against its purpose,** not against its tests passing. Efficient means the right solution with little waste, not the easiest one.
+
 ## 6 · Never
 
 - Commit a signing keystore, an API key or any other secret.
