@@ -275,3 +275,7 @@ Each auto-lore note keeps `from`, the takes it was written from as `messageId@sw
 ### D-0026 · Regex per background reader, chosen on the script · Implementation (A11, R10)
 
 Before this, the background readers (Steward, Offstage, scene reactions, auto-lore) applied no regex, only `storyOnly`. Each script now carries `systems`, empty by default, and a reader applies only the scripts that name it (`readAs` → `applyForSystem`), by placement and depth. Prompt, display and reader scripts stay distinct: a "sent" script never reaches a reader unless it is chosen for one. A script with neither shown nor sent but with a reader is just that. It is not read as SillyTavern's "rewrite" (both), a case the browser check caught. A Hearth export carries `systems`; SillyTavern ignores it. The choice is a fold in the spell editor's Targets pane, closed unless in use. Not a setting, and not on any frequently used view.
+
+### D-0027 · Who is spoken to is read from the telling's address cues · Implementation (audit §2.4, D-0104)
+
+In "named" turn order, after a vocative (`addressed`), `turnedTo` now looks for cues in the narration (quotes blanked) that mean speaking to someone: asked/told/answered X, said/whispered/murmured/turned/leaned (close) to X, eyes/gaze on X. The first cue wins; after that comes the first name mentioned, as before. Gaze verbs that are not address (glances at, looks at) are deliberately left out, consistent with D-0104 ("mention ≠ address"). This is deterministic, with no model call. Interruptions and choosing silence are not attempted.

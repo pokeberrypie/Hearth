@@ -391,3 +391,7 @@ They are all listed in the inventory with their handlers.
 ## Regex for background readers (Phase 4, D-0026)
 
 `RegexScript.systems` and `applyForSystem` (`src/regex.ts`); `readAs(system, message, depth)` in `src/index.ts`, used by the Steward's passages (and the Apocrypha scene check), the Offstage's readers (`castWantsOf`, `rippleOf`, `stirOf`, `whoIsHere`), `sceneTakes` and `takeNote`. Client: the spell editor's `#sp_systemsFold`, and `scriptToST`/`scriptFromST` carry `systems`.
+
+## Turned to (Phase 4, D-0027)
+
+`turnedTo(text, cast)` beside `addressed` and `calledOn` in `src/index.ts`; `nextSpeaker`'s named order tries addressed → turnedTo → calledOn on the player's message.

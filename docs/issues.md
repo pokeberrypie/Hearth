@@ -110,7 +110,7 @@ All of these are approved in principle by R1–R12. Each still needs its design 
 - Witness certainty; objective horizons. **Implemented (D-0024).**
 - Auto-lore supersession (I-AL1). **Implemented (D-0025).**
 - Per-system regex. **Implemented (D-0026):** a script's `systems` (Steward, Offstage, scene reactions, auto-lore), none by default; each reader applies only its own; the spell editor's "Story World's readers" fold. Route (`regexsystems.test.ts`), browser 390px (found and fixed: a readers-only script was saved as shown+sent).
-- Contextual speaker selection (audit §2.4: "asked X", "turned to X", "eyes on X", "whispers to X" are misread).
+- Contextual speaker selection (audit §2.4: "asked X", "turned to X", "eyes on X", "whispers to X" are misread). **Implemented (D-0027):** `turnedTo` reads the telling's address cues after vocatives and before the first name; the audit's four lines now pick Arys. `namedturns.test.ts` had pinned the defect ("turned to Brienne" → Jaime) and now expects Brienne. **Still open:** interruptions, spontaneous reactions and choosing to stay silent (need a model reading; not built).
 - A central model config with inheritance.
 - Optional Hearth preset markers.
 - Multiplayer music, ambience and voice permissions.

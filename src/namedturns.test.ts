@@ -19,7 +19,8 @@ const player = (content: string) => db.query("INSERT INTO messages (id, chat_id,
 const where = (who: string, place: string) => db.query("INSERT INTO chronicle (id, chat_id, kind, subject, field, title, source, created_at) VALUES (?, 'ch', 'status', ?, 'location', ?, 'steward', ?)").run(`l${Math.random()}`, who, place, ++t);
 const next = () => nextSpeaker(db.query("SELECT * FROM chats WHERE id = 'ch'").get() as any)?.name;
 const cases: [string, () => void, string][] = [
-  ["narration naming two: the first named", () => { spoke("j"); player("Yvenna ignored Jaime entirely and turned to Brienne, chin raised."); }, "Jaime Lannister"],
+  // Was "the first named" (Jaime): the defect of audit §2.4. Turned to, she speaks to Brienne.
+  ["narration naming two: the one she turns to, not the first named", () => { spoke("j"); player("Yvenna ignored Jaime entirely and turned to Brienne, chin raised."); }, "Brienne of Tarth"],
   ["the first she names, spoken to", () => { spoke("j"); player("\"Enough of that, Jaime.\" She looked to Davren. \"Well? You were there.\""); }, "Jaime Lannister"],
   ["the record is a reply behind: Brienne spoke a moment ago, the record still has her in the yard", () => {
     where("Yvenna Hightower", "the solar"); where("Brienne of Tarth", "the training yard"); spoke("b", "\"My lady.\""); spoke("j"); player("Yvenna glanced at Brienne.");

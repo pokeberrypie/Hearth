@@ -1165,6 +1165,9 @@ export function nextSpeaker(chat: any, wanted?: string, roll: () => number = Mat
       // had them.
       const spokenTo = addressed(mine.content, cast);
       if (spokenTo) return spokenTo;
+      // Told as speaking to someone — "Yvenna asked Arys", "eyes on Arys" — they answer, not whoever is named first.
+      const turned = turnedTo(mine.content, reachable.length ? reachable : cast);
+      if (turned) return turned;
       const first = calledOn(mine.content, reachable.length ? reachable : cast, null);
       if (first) return first;
     }
@@ -1380,6 +1383,32 @@ export function addressed(text: string, cast: any[]): any | undefined {
       if (at < Infinity && (!best || offset + at < best.at)) best = { m, at: offset + at };
     }
     offset += q.length + 1;
+  }
+  return best?.m;
+}
+
+/**
+ * Turned to, in the telling (audit §2.4): `Yvenna asked Arys`, `she turned to Arys`, `eyes on Arys`, `leans close to
+ * Arys and whispers`. Only what is told, never what is said aloud (that is `addressed`'s), and only the cues that
+ * mean speaking to someone: a glance at Jaime is not a question to him. The first such cue wins.
+ */
+const ADDRESS_CUES = [
+  "asks", "asked", "ask", "tells", "told", "tell", "answers", "answered", "questions", "questioned", "faces", "faced",
+  "addresses", "addressed", "urges", "urged", "begs", "begged", "warns", "warned", "assures", "assured",
+  "(?:says|said|whispers|whispered|murmurs|murmured|mutters|muttered|calls|called|replies|replied|speaks|spoke|hisses|hissed|confides|confided|turns|turned|leans|leaned|leant|bends|bent|steps|stepped)(?:\\s+(?:close|closer|in|over|back|round|around|quietly|softly|low))?\\s+(?:to|toward|towards)",
+  "(?:eyes|gaze|attention)\\s+(?:fixed\\s+)?on",
+];
+export function turnedTo(text: string, cast: any[]): any | undefined {
+  // What is told: the quotes blanked out, keeping every other character where it was.
+  const told = String(text ?? "").replace(/"[^"]*"|“[^”]*”/g, (q) => " ".repeat(q.length)).toLowerCase();
+  const title = "(?:(?:ser|sir|lord|lady|prince|princess|maester|king|queen|the)\\s+)?";
+  let best: { m: any; at: number } | undefined;
+  for (const m of cast) {
+    const own = ownWordOf(m.name).toLowerCase().replace(/[^a-z']/g, "");
+    if (!own) continue;
+    const re = new RegExp(`\\b(?:${ADDRESS_CUES.join("|")})\\s+${title}${own}(?=[^a-z']|$)`);
+    const hit = re.exec(told);
+    if (hit && (!best || hit.index < best.at)) best = { m, at: hit.index };
   }
   return best?.m;
 }

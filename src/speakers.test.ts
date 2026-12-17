@@ -12,7 +12,7 @@ import { describe, expect, test } from "bun:test";
 
 import { db, wipe } from "./test-support";
 
-const { app, nextSpeaker, firstMention, calledOn } = await import("./index");
+const { app, nextSpeaker, firstMention, calledOn, turnedTo } = await import("./index");
 
 const HOME = { incoming: { socket: { remoteAddress: "127.0.0.1" } } };
 const send = (path: string, body: unknown) => app.fetch(new Request(`http://home.test${path}`,
@@ -129,5 +129,26 @@ describe("who answers", () => {
     expect(firstMention("Ser Arys, walk with me", "Ser Arys Oakheart")).toBe(4);
     expect(firstMention("Davrenson is not Davren", "Davren Baratheon")).toBe(17);
     expect(firstMention("Nobody here", "Davren Baratheon")).toBe(-1);
+  });
+});
+
+describe("turned to, in the telling (audit §2.4)", () => {
+  const cast = [{ id: "a", name: "Ser Arys Oakheart" }, { id: "j", name: "Jaime Lannister" }];
+  test("the audit's four lines, and what is not an address", () => {
+    const cases: [string, string | undefined][] = [
+      [`Yvenna turned to Arys. "What do you suppose Jaime intends to do about this?"`, "a"],
+      [`"What do you suppose Jaime intends to do about this?" Yvenna asked Arys.`, "a"],
+      [`"And Jaime — what of him?" she murmured, eyes on Arys.`, "a"],
+      [`She glances at Jaime, then leans close to Arys and whispers, "Can we trust him?"`, "a"],
+      [`She glances at Jaime and says nothing.`, undefined],
+      [`"Ask Jaime," she says.`, undefined],
+    ];
+    for (const [t, want] of cases) expect([t, turnedTo(t, cast)?.id]).toEqual([t, want]);
+  });
+  test("named order: the one she asks answers, not the one she names first", () => {
+    seed("named");
+    spoke("d", "Davren waits by the horses.");
+    player(`"What do you suppose Jaime intends to do about this?" Yvenna asked Arys.`);
+    expect(next()).toBe("Ser Arys Oakheart");
   });
 });
