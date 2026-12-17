@@ -69,6 +69,17 @@ scripts/test-server.sh stop [port]
 - **Reduce complexity:** no unnecessary settings, approvals, admin panels, duplicate registries, parallel pipelines, model calls or user responsibilities.
 - **Don't re-ask questions the rulings have settled.**
 
+## 5a · Proportion (author's guidance, December 2026)
+
+We are in implementation and delivery mode. Scrutiny follows risk.
+- **Reuse verified findings** unless the relevant code or circumstances changed. Don't re-verify build procedures, infrastructure or documented architecture.
+- **Batch** related repairs and their doc updates.
+- **Targeted tests while implementing; the full suite** at integration and release checkpoints.
+- **Live model calls** only for behaviour deterministic tests cannot establish.
+- **Rigour stays high** for security, data integrity, migrations and complex state interactions.
+- **Report** discoveries, decisions, blockers and milestones, not each investigative step. Proceed through approved work without asking.
+- **Interim APKs** as phases complete. Story mode and mobile usability first; Tabletop preserved, tested proportionately.
+
 ## 6 · Never
 
 - Commit a signing keystore, an API key or any other secret.
