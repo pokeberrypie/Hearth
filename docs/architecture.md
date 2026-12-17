@@ -371,3 +371,7 @@ They are all listed in the inventory with their handlers.
 ## The census (Phase 4, D-0021)
 
 `src/census.ts` (prompt, reader, fingerprints); `censusSources`/`censusTurn` in `src/index.ts`. Producer: the end of `stewardTurn` and `/chats/:id/steward/now`, when story_world and the Steward are on. Writes `npcs` (heard-of) and `chats.census`. Consumers: the cast, identity resolution, the narrator's heard-of list. Branch: copies `census`. Swipe/edit: no effect (it reads background material, not messages, except relation lines).
+
+## Reconciliation (Phase 4, D-0022)
+
+`src/reconcile.ts`, called from `castPerson` (Steward) and the narrator's npc marks in `applyVerbs`, with `authoritativeText(chatId)` (the census sources minus relation lines). Writes only `npcs.brief`.

@@ -1,3 +1,4 @@
+import { reconcileBrief } from "./reconcile";
 import { decide as decideIdentity, type Story } from "./identity";
 import { CENSUS_SYSTEM, censusPrompt, changed as censusChanged, fingerprint, readCensus, unknownNamesIn, type Source as CensusSource } from "./census";
 import { Hono } from "hono";
@@ -7779,6 +7780,11 @@ export async function stewardTurn(chatId: string) {
  * The census's sources for a chat (D-0006): the room's cards and the persona, lore bound to the chat or the room,
  * the Apocrypha scene the story is in now (never a later one), and what the story's people want, think and feel.
  */
+/** The user's own material about this story, for reconciling what the models say (D-0007): not the model-made relation lines. */
+function authoritativeText(chatId: string): string[] {
+  return censusSources(chatId).filter((s) => s.kind !== "relation").map((s) => s.text);
+}
+
 function censusSources(chatId: string): CensusSource[] {
   const chat = db.query("SELECT * FROM chats WHERE id = ?").get(chatId) as any;
   if (!chat) return [];
@@ -9176,11 +9182,13 @@ function castPerson(chatId: string, claim: { name: string; who: string; here: bo
   if (row) {
     if (row.deleted_at) return;
     if (claim.here && !row.seen) db.query("UPDATE npcs SET seen = 1 WHERE id = ?").run(row.id);
-    if (!String(row.brief ?? "").trim() && claim.who) db.query("UPDATE npcs SET brief = ? WHERE id = ?").run(claim.who, row.id);
+    const r = reconcileBrief(claim.name, row.brief, claim.who, authoritativeText(chatId));
+    if (r.brief !== String(row.brief ?? "").trim()) db.query("UPDATE npcs SET brief = ? WHERE id = ?").run(r.brief, row.id);
     return;
   }
+  const who = reconcileBrief(claim.name, "", claim.who, authoritativeText(chatId)).brief;
   db.query("INSERT INTO npcs (id, chat_id, name, brief, avatar, created_at, source, message_id, seen, character_id) VALUES (?,?,?,?,?,?,?,?,?,?)")
-    .run(uid(), chatId, claim.name, claim.who, null, now(), "steward", claim.message_id, claim.here ? 1 : 0, null);
+    .run(uid(), chatId, claim.name, who, null, now(), "steward", claim.message_id, claim.here ? 1 : 0, null);
   resolveIdentity(chatId, claim.name);
 }
 
@@ -9594,16 +9602,15 @@ export function applyVerbs(chatId: string, text: string, playerId?: string | nul
       "SELECT id, brief FROM npcs WHERE chat_id = ? AND name = ? COLLATE NOCASE AND deleted_at IS NULL AND parked = 0",
     ).get(chatId, intent.name) as any;
     if (existing) {
-      if (intent.brief && intent.brief.length > String(existing.brief).length) {
-        db.query("UPDATE npcs SET brief = ? WHERE id = ?").run(intent.brief, existing.id);
-      }
+      const r = reconcileBrief(intent.name, existing.brief, intent.brief, authoritativeText(chatId), true);
+      if (r.brief !== String(existing.brief ?? "").trim()) db.query("UPDATE npcs SET brief = ? WHERE id = ?").run(r.brief, existing.id);
       // Known of until now, and here at last.
       db.query("UPDATE npcs SET seen = 1 WHERE id = ?").run(existing.id);
       continue;
     }
     db.query(
       "INSERT INTO npcs (id, chat_id, name, brief, avatar, created_at, source, seen, character_id) VALUES (?,?,?,?,?,?,?,?,?)",
-    ).run(uid(), chatId, intent.name, intent.brief, null, now(), "narrator", 1, null);
+    ).run(uid(), chatId, intent.name, reconcileBrief(intent.name, "", intent.brief, authoritativeText(chatId)).brief, null, now(), "narrator", 1, null);
     resolveIdentity(chatId, intent.name);
   }
 
