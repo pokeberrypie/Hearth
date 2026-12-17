@@ -181,7 +181,8 @@ async function paintPacks() {
           })
         : true;
       if (!sure) return;
-      await fetch(`/api/avatar/packs/${encodeURIComponent(p.id)}`, { method: "DELETE" });
+      const gone = await fetch(`/api/avatar/packs/${encodeURIComponent(p.id)}`, { method: "DELETE" }).then((x) => x.json()).catch(() => null);
+      if (typeof offerUndo === "function") offerUndo(gone, "avatar pack");
       await A().loadPacks();
       await paintPacks();
       paintNote();

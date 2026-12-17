@@ -363,3 +363,7 @@ They are all listed in the inventory with their handlers.
 3. **Knowledge boundaries** (design-intent §3): the narrator knows what it needs; an NPC knows what they witnessed or were told; spoiler-free is presentation only.
 4. **Guests see an allow-list** (§8).
 5. **Migrations are additive and leveled** (§13).
+
+## The bin (after Phase 3)
+
+`BIN_TABLES` in `index.ts`: characters, chats, personas, presets, lorebooks, regex_scripts, kits, extensions, apocrypha, tracks, sheets (keyed by `owner_id`), binned_files. `softDelete` sets `deleted_at` and returns an undo ticket; `POST /undo` clears it (for `binned_files`, `unbinFile` moves the file home); `GET /bin` lists `deleted_at > 0`; `POST /bin/purge` deletes rows and, for tracks and binned files, their files. Reads of each table filter `deleted_at IS NULL`.

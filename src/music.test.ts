@@ -80,7 +80,7 @@ describe("your music", () => {
     expect((await ask("/music/nope/play")).status).toBe(404);
   });
 
-  test("renamed; deleted for good, and out of every playlist it was in", async () => {
+  test("renamed; deleted to the bin, and gone for good only when the bin is emptied (I-D15)", async () => {
     const { added: [a, b] } = await upload(["a.mp3", SONG], ["b.mp3", SONG]);
     expect((await json(`/music/${a.id}`, "PUT", { title: "  Hightower's   High Towers " })).status).toBe(200);
     expect((db.query("SELECT title FROM tracks WHERE id = ?").get(a.id) as any).title).toBe("Hightower's High Towers");
@@ -89,8 +89,14 @@ describe("your music", () => {
     await json("/chats/ch/music", "PUT", { tracks: [a.id, b.id], shuffle: true });
     const file = (db.query("SELECT file FROM tracks WHERE id = ?").get(a.id) as any).file;
     expect((await ask(`/music/${a.id}`, { method: "DELETE" })).status).toBe(200);
+    // In the bin: out of the library and unplayable, its file and its place in the playlist kept for putting back.
+    expect(((await (await ask("/music")).json()) as any[]).map((t) => t.id)).toEqual([b.id]);
+    expect((await ask(`/music/${a.id}/play`)).status).toBe(404);
+    expect(existsSync(join(TEST_DIR, "uploads", "music", file))).toBe(true);
+    expect(playlistOf((db.query("SELECT music FROM chats WHERE id = 'ch'").get() as any).music).tracks).toEqual([a.id, b.id]);
+    // Emptied from the bin: the file goes.
+    await json("/bin/purge", "POST", { table: "tracks", ids: [a.id] });
     expect(existsSync(join(TEST_DIR, "uploads", "music", file))).toBe(false);
-    expect(playlistOf((db.query("SELECT music FROM chats WHERE id = 'ch'").get() as any).music)).toEqual({ tracks: [b.id], shuffle: true });
   });
 
   test("a chat's playlist keeps only your tracks, and comes with the chat", async () => {

@@ -244,3 +244,8 @@ Only those not settled by R1–R12. Do not re-ask settled ones.
 - A same-named card is only a candidate. **Decisive:** the card is bound to a lorebook that this chat or a card in the room is also bound to. **Otherwise two of:** a room card or the persona names them; the card names someone in the room; lore bound to the story names them; the story's brief and the card share two distinctive words (titles and the name excluded); an earlier chat shared with a room card (R3: never enough alone).
 - Two qualifying cards are a conflict: nobody is linked; the story's brief is used. **Not surfaced to the user yet:** nothing currently makes such a conflict consequential enough to ask (I-D16).
 - Manual linking lives in the character editor ("In stories"): linked people with "Not them", and a picker of unlinked people, same names first. "Not them" stores `character_id = ''`, which the resolver never overrides. Considered and rejected: a scene-card suggestion (a recurring chore during play).
+
+### D-0020 · Files go to a bin folder, recorded in one table · Implementation (I-D15, R9)
+
+- Rows that people make (Apocrypha books, tracks, sheets) use `deleted_at` like the other bin tables. A sheet is binned by `owner_id`; making a new one for the same owner replaces the binned one.
+- Files (wallpapers, avatar packs, own emblems) are moved, not copied, to `uploads/.bin/<id>-<name>` and recorded in `binned_files (kind, name, label, meta)`, so the bin, undo and purge treat them like rows and a backup carries them. Considered: a JSON index beside the folder (a second registry outside the database).

@@ -252,6 +252,8 @@ export const ALTER_TABLES: string[] = [
   ...["characters", "chats", "personas", "presets"].map(
     (t) => `ALTER TABLE ${t} ADD COLUMN deleted_at INTEGER`,
   ),
+  // And the rest of what a person makes, into the same bin (I-D15).
+  ...["apocrypha", "tracks", "sheets"].map((t) => `ALTER TABLE ${t} ADD COLUMN deleted_at INTEGER`),
 
   ...[
     "parent_chat_id TEXT",
@@ -503,6 +505,18 @@ CREATE TABLE IF NOT EXISTS players (
 
 CREATE INDEX IF NOT EXISTS idx_shares_chat ON shares(chat_id);
 CREATE INDEX IF NOT EXISTS idx_players_share ON players(share_id, seen_at);
+
+-- Files deleted from Hearth: a wallpaper, an avatar pack, an emblem of your own. Moved into uploads/.bin rather
+-- than removed, so they come back from the bin like everything else (I-D15). kind says which folder it came from;
+-- name is its name there and in the bin folder (prefixed by id); meta is what else putting it back needs.
+CREATE TABLE IF NOT EXISTS binned_files (
+  id         TEXT PRIMARY KEY,
+  kind       TEXT NOT NULL,
+  name       TEXT NOT NULL,
+  label      TEXT NOT NULL DEFAULT '',
+  meta       TEXT NOT NULL DEFAULT '{}',
+  deleted_at INTEGER NOT NULL
+);
 `;
 
 export const CREATE_CHAT_MEMBERS = `

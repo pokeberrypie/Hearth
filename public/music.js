@@ -212,10 +212,10 @@
         await paintPicker(chatMeta);
         paint();
       } else if (e.target.closest("[data-remove]")) {
-        const yes = await askDialog({ title: `Delete “${title}”?`, text: "It goes from your music and from every chat's playlist. The file is deleted from Hearth.", confirmLabel: "Delete" });
+        const yes = await askDialog({ title: `Delete “${title}”?`, text: "It goes to the bin. Put back, it plays in the same playlists again.", confirmLabel: "Delete" });
         if (!yes) return;
         if (current() === id) { M.queue = M.queue.filter((x) => x !== id); M.at = 0; M.audio.pause(); M.audio.removeAttribute("src"); if (M.playing && M.queue.length) load(current(), true); else M.playing = false; }
-        await api(`/music/${id}`, { method: "DELETE" });
+        offerUndo(await api(`/music/${id}`, { method: "DELETE" }), "track");
         await paintPicker(chatMeta);
         const fresh = await api(`/chats/${chatMeta.id}`).catch(() => null);
         if (fresh?.chat) { chatMeta.music = fresh.chat.music; await follow(chatMeta); }
@@ -254,5 +254,5 @@
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", wire); else wire();
-  window.hearthMusic = { follow, duck, paintPicker, play, pause, state: () => ({ playing: M.playing, queue: [...M.queue], at: M.at, title: titleOf(current()), volume: M.audio.volume }) };
+  window.hearthMusic = { follow, duck, paintPicker, play, pause, refresh: () => library(true), state: () => ({ playing: M.playing, queue: [...M.queue], at: M.at, title: titleOf(current()), volume: M.audio.volume }) };
 })();

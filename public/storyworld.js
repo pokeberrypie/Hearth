@@ -873,6 +873,7 @@ async function factionEditor(f) {
     if (!(await ask("Remove this emblem of yours?", "Any faction wearing it is left with a plain shield."))) return;
     const r = await api(`/charges/own/${id}`, { method: "DELETE" });
     if (r?.error) return toast(r.error);
+    if (typeof offerUndo === "function") offerUndo(r, "emblem");
     const next = keep();
     next.arms.charge = null;
     factionEditor(next);

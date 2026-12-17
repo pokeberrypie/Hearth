@@ -3208,7 +3208,8 @@ function wireSheet(sheet) {
         text: "The sheet you have now is replaced. Your persona stays as they are.",
         confirmLabel: "Start again",
       }))) return;
-      await api(`/sheets/${activePersonaId}`, { method: "DELETE" });
+      // Into the bin, with a way back: the old sheet is not lost by starting again (I-D15).
+      offerUndo(await api(`/sheets/${activePersonaId}`, { method: "DELETE" }), "character sheet");
       await refreshSheet();
     };
   }
@@ -8271,13 +8272,18 @@ $("#looseImport").onchange = (e) => {
 const BIN_NOUN = {
   characters: "Character", chats: "Chat", personas: "Persona", presets: "Preset",
   lorebooks: "Lorebook", regex_scripts: "Spell", extensions: "Extension",
+  apocrypha: "Story", tracks: "Track", sheets: "Character sheet",
 };
-const binNoun = (r) => r.table === "kits" ? (r.kind === "race" ? "Race" : "Class") : BIN_NOUN[r.table] || r.table;
+const FILE_NOUN = { wallpaper: "Wallpaper", pack: "Avatar pack", charge: "Emblem" };
+const binNoun = (r) => r.table === "kits" ? (r.kind === "race" ? "Race" : "Class")
+  : r.table === "binned_files" ? FILE_NOUN[r.kind] || "File" : BIN_NOUN[r.table] || r.table;
 
 /** Every list a put-back row can reappear in. Each is cheap, and missing one leaves a restored thing invisible. */
 async function refreshAfterRestore() {
   await Promise.all([refreshCast(), refreshPersonas(), refreshPresets(), refreshChats(),
-    refreshLore(), refreshRegex(), refreshKits(), refreshExtensions()].map((p) => p?.catch?.(() => {})));
+    refreshLore(), refreshRegex(), refreshKits(), refreshExtensions(), refreshApocrypha(), refreshSheet(), refreshTaleNav(),
+    refreshWallpapers(),
+    window.hearthMusic?.refresh?.()].map((p) => p?.catch?.(() => {})));
   try { rescript(); } catch {}
   await showSplash();
 }
@@ -9202,12 +9208,13 @@ $("#wallAll").onclick = () => {
 $("#wallDelete").onclick = async () => {
   const urls = [...wallPicked];
   if (!urls.length) return;
-  if (!(await ask(`Delete ${urls.length} wallpaper${urls.length === 1 ? "" : "s"}? This cannot be undone.`))) return;
-  await api("/wallpapers/delete", {
+  if (!(await ask(`Delete ${urls.length} wallpaper${urls.length === 1 ? "" : "s"}?`, "They go to the bin."))) return;
+  const r = await api("/wallpapers/delete", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ urls }),
   });
+  offerUndo(r, "wallpaper", r?.deleted || urls.length);
   if (urls.includes(document.body.dataset.wallpaper)) setWallpaper("");
   wallPicked.clear();
   wallSelecting = false;
@@ -9241,12 +9248,12 @@ function renderWallpapers() {
     x.innerHTML = ICON.del;
     x.onclick = async (e) => {
       e.stopPropagation();
-      if (!(await ask("Delete this wallpaper?"))) return;
-      await api("/wallpaper", {
+      if (!(await ask("Delete this wallpaper?", "It goes to the bin."))) return;
+      offerUndo(await api("/wallpaper", {
         method: "DELETE",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ url: u }),
-      });
+      }), "wallpaper");
       if (document.body.dataset.wallpaper === u) setWallpaper("");
       refreshWallpapers();
     };
@@ -11907,12 +11914,12 @@ function renderPulledApoc() {
       return toast(`This chat now follows ${a.name}.`);
     }
     if (e.target.closest("[data-del]")) {
-      if (!(await ask(`Delete “${a.name}”?`))) return;
-      await api(`/apocrypha/${a.id}`, { method: "DELETE" });
+      if (!(await ask(`Delete “${a.name}”?`, "It goes to the bin. Chats that follow it keep their place if you put it back."))) return;
+      const r = await api(`/apocrypha/${a.id}`, { method: "DELETE" });
       pulledApoc = null;
       await refreshApocrypha();
       refreshTaleNav();
-      toast("Story deleted.");
+      offerUndo(r, "story");
     }
   };
 }

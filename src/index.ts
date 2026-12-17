@@ -33,7 +33,7 @@ function connectionFrom(s: Record<string, string>, provider = s.provider) {
   };
 }
 import { dirname, join } from "node:path";
-import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { buildParts, buildMessages, estimateTokens, macros, mainOf, postHistoryOf, stripSpeakerLabel, windowOf, type Character, type FromWhere } from "./prompt";
 import { namedIn, recall, recallBrief, related } from "./recall";
 import { active as stillGoing, gossipDay, gossipOf, holderName, isRole, juiceOf, kin, listenerWeight, told as knowingTold, willSpread, type Knowing } from "./whispers";
@@ -925,7 +925,7 @@ function restoreWorld(chatId: string, characterId: string, own: any, ids: (strin
   const persona = typeof ch.persona_id === "string" && db.query("SELECT 1 FROM personas WHERE id = ?").get(ch.persona_id) ? ch.persona_id : null;
   // A followed story only if it is on this shelf too; otherwise the chat would follow nothing it could find.
   let tale = "";
-  try { const a = JSON.parse(ch.apocrypha || "{}"); if (a?.book && db.query("SELECT 1 FROM apocrypha WHERE id = ?").get(a.book)) tale = ch.apocrypha; } catch {}
+  try { const a = JSON.parse(ch.apocrypha || "{}"); if (a?.book && db.query("SELECT 1 FROM apocrypha WHERE id = ? AND deleted_at IS NULL").get(a.book)) tale = ch.apocrypha; } catch {}
   db.query(`UPDATE chats SET author_note = ?, note_depth = ?, scenario = ?, location = ?, accent = ?, ambience = ?, calendar = ?,
               apocrypha = ?, steward_at = ?, offstage_day = ?, persona_id = COALESCE(?, persona_id), turn_order = ? WHERE id = ?`)
     .run(str(ch.author_note), Number.isFinite(+ch.note_depth) ? +ch.note_depth : 2, str(ch.scenario), str(ch.location, 400),
@@ -2243,8 +2243,9 @@ api.delete("/avatar/packs/:id", (c) => {
   const id = slugId(c.req.param("id"));
   const dir = join(PACKS, id);
   if (!id || !existsSync(dir)) return c.json({ error: "No such pack." }, 404);
-  rmSync(dir, { recursive: true, force: true });
-  return c.json({ ok: true });
+  const label = (() => { try { return String(JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8")).name || id); } catch { return id; } })();
+  const bin = binFile("pack", id, label);
+  return c.json({ ok: true, ...(bin ? { undo: { table: "binned_files", ids: [bin] } } : {}) });
 });
 
 // ---- music ----------------------------------------------------------------
@@ -2255,7 +2256,7 @@ const MUSIC_MOST = 150 * 1024 * 1024;
 
 /** Every track, by title. */
 api.get("/music", (c) =>
-  c.json(db.query("SELECT id, title, type, size, created_at FROM tracks ORDER BY title COLLATE NOCASE").all()));
+  c.json(db.query("SELECT id, title, type, size, created_at FROM tracks WHERE deleted_at IS NULL ORDER BY title COLLATE NOCASE").all()));
 
 /** Files brought in, one or many: each kept, named after its file. What is not audio is said, and left out. */
 api.post("/music", async (c) => {
@@ -2290,20 +2291,14 @@ api.put("/music/:id", async (c) => {
 /** Gone for good, file and all, and out of every chat's playlist. */
 api.delete("/music/:id", (c) => {
   const id = c.req.param("id");
-  const row = db.query("SELECT file FROM tracks WHERE id = ?").get(id) as any;
-  if (!row) return c.json({ error: "No such track." }, 404);
-  try { rmSync(join(MUSIC, row.file)); } catch {}
-  db.query("DELETE FROM tracks WHERE id = ?").run(id);
-  for (const ch of db.query("SELECT id, music FROM chats WHERE music LIKE ?").all(`%${id}%`) as any[]) {
-    const p = playlistOf(ch.music);
-    db.query("UPDATE chats SET music = ? WHERE id = ?").run(JSON.stringify({ ...p, tracks: p.tracks.filter((t) => t !== id) }), ch.id);
-  }
-  return c.json({ ok: true });
+  if (!db.query("SELECT 1 FROM tracks WHERE id = ? AND deleted_at IS NULL").get(id)) return c.json({ error: "No such track." }, 404);
+  // To the bin (I-D15): the file stays until the bin is emptied, and the playlists keep their place for it.
+  return softDelete("tracks", [id]);
 });
 
 /** The sound itself: the whole file, or the part a player asks for. */
 api.get("/music/:id/play", (c) => {
-  const row = db.query("SELECT file, type FROM tracks WHERE id = ?").get(c.req.param("id")) as any;
+  const row = db.query("SELECT file, type FROM tracks WHERE id = ? AND deleted_at IS NULL").get(c.req.param("id")) as any;
   const path = row ? join(MUSIC, row.file) : "";
   let size = 0;
   try { size = row ? statSync(path).size : 0; } catch {}
@@ -2325,6 +2320,7 @@ api.get("/music/:id/play", (c) => {
 api.put("/chats/:id/music", async (c) => {
   const b = await c.req.json().catch(() => ({}));
   const p = playlistOf(b);
+  // A binned track stays in the playlist: put back, it plays there again. The page plays only those it can list.
   const known = new Set((db.query("SELECT id FROM tracks").all() as any[]).map((t) => t.id));
   const kept = { tracks: p.tracks.filter((t) => known.has(t)), shuffle: p.shuffle };
   const r = db.query("UPDATE chats SET music = ? WHERE id = ?").run(JSON.stringify(kept), c.req.param("id"));
@@ -2346,11 +2342,10 @@ api.post("/wallpaper", async (c) => {
 api.delete("/wallpaper", async (c) => {
   const { url } = await c.req.json();
   const name = String(url ?? "").split("/").pop() ?? "";
-  if (!name || name.includes("..")) return c.json({ error: "Bad path." }, 400);
-  const { rmSync } = await import("node:fs");
-  try { rmSync(join(WALLS, name)); } catch {}
+  if (!safeName(name)) return c.json({ error: "Bad path." }, 400);
+  const bin = binFile("wallpaper", name, name);
   if (getSettings().wallpaper === url) setSettings({ wallpaper: "" });
-  return c.json({ ok: true });
+  return c.json({ ok: true, ...(bin ? { undo: { table: "binned_files", ids: [bin] } } : {}) });
 });
 
 /**
@@ -2361,17 +2356,17 @@ api.post("/wallpapers/delete", async (c) => {
   const { urls } = await c.req.json().catch(() => ({ urls: [] }));
   const list: string[] = Array.isArray(urls) ? urls.filter((u) => typeof u === "string") : [];
   if (!list.length) return c.json({ error: "Nothing to delete." }, 400);
-  const { rmSync } = await import("node:fs");
   const active = getSettings().wallpaper;
-  let deleted = 0;
+  const binned: string[] = [];
   for (const url of list) {
     const name = String(url).split("/").pop() ?? "";
     // A name that could climb out of the wallpapers folder is not a wallpaper.
-    if (!name || name.includes("..") || name.includes("/") || name.includes("\\")) continue;
-    try { rmSync(join(WALLS, name)); deleted++; } catch {}
+    if (!safeName(name)) continue;
+    const bin = binFile("wallpaper", name, name);
+    if (bin) binned.push(bin);
     if (active === url) setSettings({ wallpaper: "" });
   }
-  return c.json({ deleted });
+  return c.json({ deleted: binned.length, ...(binned.length ? { undo: { table: "binned_files", ids: binned } } : {}) });
 });
 
 api.get("/wallpapers", async () => {
@@ -2946,8 +2941,16 @@ api.post("/chats/:id/carry-on", async (c) => {
  * Everything that goes to the bin rather than away (R9). Lorebooks, regex scripts, classes and races, and extensions
  * were always only hidden (`deleted_at`), but outside this list, so nothing showed them or could put them back.
  */
-const BIN_TABLES = ["characters", "chats", "personas", "presets", "lorebooks", "regex_scripts", "kits", "extensions"] as const;
+const BIN_TABLES = ["characters", "chats", "personas", "presets", "lorebooks", "regex_scripts", "kits", "extensions",
+  "apocrypha", "tracks", "sheets", "binned_files"] as const;
 type BinTable = (typeof BIN_TABLES)[number];
+/** The key a bin row goes by: a sheet is its owner's. */
+const binKey = (t: BinTable) => (t === "sheets" ? "owner_id" : "id");
+/** What a bin row is called. A sheet by its own name, else whose it is. */
+const binLabel = (t: BinTable) => t === "binned_files" ? "label" : t === "chats" || t === "tracks" ? "title"
+  : t === "sheets" ? `COALESCE(NULLIF(json_extract(CASE WHEN json_valid(sheet) THEN sheet ELSE '{}' END, '$.name'), ''),
+      (SELECT name FROM personas WHERE id = sheets.owner_id), (SELECT name FROM characters WHERE id = sheets.owner_id), 'A character sheet')`
+  : "name";
 
 /**
  * A built-in class or race deleted for good. Its row stays as a marker with `deleted_at` of -1, out of the bin and of
@@ -2956,10 +2959,48 @@ type BinTable = (typeof BIN_TABLES)[number];
  */
 const KIT_GONE = -1;
 
+/* ---- files in the bin (I-D15) ------------------------------------------------
+   A wallpaper, an avatar pack or an emblem of your own is a file, not a row. Deleting one moves it into
+   uploads/.bin and records it in binned_files; putting it back moves it home; emptying the bin removes it. */
+const FILE_BIN = join(UPLOADS, ".bin");
+const fileHome = (kind: string) => kind === "wallpaper" ? WALLS : kind === "pack" ? PACKS : kind === "charge" ? OWN_CHARGES : null;
+const safeName = (n: string) => !!n && !n.includes("..") && !n.includes("/") && !n.includes("\\");
+
+/** Moves a file (or a pack's folder) into the bin. Returns its bin id, or null if there was nothing to move. */
+function binFile(kind: string, name: string, label: string, meta: Record<string, unknown> = {}): string | null {
+  const home = fileHome(kind);
+  if (!home || !safeName(name) || !existsSync(join(home, name))) return null;
+  mkdirSync(FILE_BIN, { recursive: true });
+  const id = uid();
+  renameSync(join(home, name), join(FILE_BIN, `${id}-${name}`));
+  db.query("INSERT INTO binned_files (id, kind, name, label, meta, deleted_at) VALUES (?,?,?,?,?,?)")
+    .run(id, kind, name, label, JSON.stringify(meta), now());
+  return id;
+}
+
+/** Puts a binned file back where it was. Something new by the same name there since is not overwritten. */
+function unbinFile(id: string): boolean {
+  const row = db.query("SELECT * FROM binned_files WHERE id = ?").get(id) as any;
+  const home = row ? fileHome(row.kind) : null;
+  if (!row || !home || !safeName(row.name)) return false;
+  const from = join(FILE_BIN, `${id}-${row.name}`);
+  if (!existsSync(from)) { db.query("DELETE FROM binned_files WHERE id = ?").run(id); return false; }
+  let name = row.name as string;
+  if (existsSync(join(home, name))) name = `${id.slice(0, 6)}-${name}`;
+  mkdirSync(home, { recursive: true });
+  renameSync(from, join(home, name));
+  if (row.kind === "charge") {
+    const meta = (() => { try { return JSON.parse(row.meta); } catch { return {}; } })();
+    writeFileSync(join(OWN_CHARGES, "index.json"), JSON.stringify([...ownCharges(), { id: meta.id ?? id, name: meta.name ?? row.label, file: name }], null, 2));
+  }
+  db.query("DELETE FROM binned_files WHERE id = ?").run(id);
+  return true;
+}
+
 /** Hides rows and hands back a ticket the caller can undo with. */
 function softDelete(table: BinTable, ids: string[]) {
   const at = now();
-  const stmt = db.query(`UPDATE ${table} SET deleted_at = ? WHERE id = ?`);
+  const stmt = db.query(`UPDATE ${table} SET deleted_at = ? WHERE ${binKey(table)} = ?`);
   db.transaction((list: string[]) => { for (const id of list) stmt.run(at, id); })(ids);
   return Response.json({ ok: true, deleted: ids.length, undo: { table, ids } });
 }
@@ -3066,7 +3107,11 @@ api.post("/undo", async (c) => {
   const { table, ids } = await c.req.json();
   if (!BIN_TABLES.includes(table)) return c.json({ error: "Unknown table." }, 400);
   if (!Array.isArray(ids) || !ids.length) return c.json({ error: "Nothing to restore." }, 400);
-  const stmt = db.query(`UPDATE ${table} SET deleted_at = NULL WHERE id = ? AND deleted_at > 0`);
+  if (table === "binned_files") {
+    for (const id of ids) unbinFile(String(id));
+    return c.json({ restored: ids.length });
+  }
+  const stmt = db.query(`UPDATE ${table} SET deleted_at = NULL WHERE ${binKey(table as BinTable)} = ? AND deleted_at > 0`);
   db.transaction((list: string[]) => { for (const id of list) stmt.run(id); })(ids);
   ensureActivePersona();
   return c.json({ restored: ids.length });
@@ -3075,10 +3120,9 @@ api.post("/undo", async (c) => {
 api.get("/bin", (c) => {
   const out: any[] = [];
   for (const t of BIN_TABLES) {
-    const label = t === "chats" ? "title" : "name";
-    const extra = t === "kits" ? ", kind" : "";
+    const extra = t === "kits" || t === "binned_files" ? ", kind" : "";
     const rows = db
-      .query(`SELECT id, ${label} AS label, deleted_at${extra} FROM ${t} WHERE deleted_at > 0 ORDER BY deleted_at DESC`)
+      .query(`SELECT ${binKey(t)} AS id, ${binLabel(t)} AS label, deleted_at${extra} FROM ${t} WHERE deleted_at > 0 ORDER BY deleted_at DESC`)
       .all() as any[];
     // A class or race that came with Hearth can also be put back as it came.
     for (const r of rows) out.push({ ...r, table: t, ...(t === "kits" && builtinKit(r.id) ? { resettable: true } : {}) });
@@ -3119,12 +3163,21 @@ api.post("/bin/purge", async (c) => {
     if (t === "kits" && builtinKit(id)) {
       return db.query("UPDATE kits SET deleted_at = ?, data = '{}' WHERE id = ? AND deleted_at > 0").run(KIT_GONE, id).changes;
     }
-    return db.query(`DELETE FROM ${t} WHERE id = ? AND deleted_at > 0`).run(id).changes;
+    if (t === "binned_files") {
+      const row = db.query("SELECT name FROM binned_files WHERE id = ?").get(id) as any;
+      if (row && safeName(row.name)) rmSync(join(FILE_BIN, `${id}-${row.name}`), { recursive: true, force: true });
+    }
+    // A track's sound goes with it, only now: in the bin it was still there to come back.
+    if (t === "tracks") {
+      const row = db.query("SELECT file FROM tracks WHERE id = ? AND deleted_at > 0").get(id) as any;
+      if (row?.file && !String(row.file).includes("..")) { try { rmSync(join(MUSIC, row.file)); } catch {} }
+    }
+    return db.query(`DELETE FROM ${t} WHERE ${binKey(t)} = ? AND deleted_at > 0`).run(id).changes;
   };
   if (all) {
     db.transaction(() => {
       for (const t of BIN_TABLES) {
-        for (const r of db.query(`SELECT id FROM ${t} WHERE deleted_at > 0`).all() as { id: string }[]) n += gone(t, r.id);
+        for (const r of db.query(`SELECT ${binKey(t)} AS id FROM ${t} WHERE deleted_at > 0`).all() as { id: string }[]) n += gone(t, r.id);
       }
     })();
   } else {
@@ -4247,7 +4300,7 @@ const apocryphonFrom = (r: any): Apocryphon & { created_at: number; updated_at: 
 };
 
 const apocryphon = (id: string) => {
-  const r = db.query("SELECT * FROM apocrypha WHERE id = ?").get(id);
+  const r = db.query("SELECT * FROM apocrypha WHERE id = ? AND deleted_at IS NULL").get(id);
   return r ? apocryphonFrom(r) : null;
 };
 
@@ -4296,7 +4349,7 @@ function taleBrief(chatId: string): string | null {
 }
 
 api.get("/apocrypha", (c) => {
-  const rows = db.query("SELECT * FROM apocrypha ORDER BY updated_at DESC").all();
+  const rows = db.query("SELECT * FROM apocrypha WHERE deleted_at IS NULL ORDER BY updated_at DESC").all();
   return c.json(rows.map(apocryphonFrom));
 });
 
@@ -4321,12 +4374,9 @@ api.put("/apocrypha/:id", async (c) => {
 });
 
 api.delete("/apocrypha/:id", (c) => {
-  const id = c.req.param("id");
-  db.query("DELETE FROM apocrypha WHERE id = ?").run(id);
-  // Chats that were following it are following nothing now, and should say so.
-  const following = db.query("SELECT id, apocrypha FROM chats WHERE apocrypha LIKE ?").all(`%${id}%`) as any[];
-  for (const ch of following) if (readBookmark(ch.apocrypha)?.book === id) setTale(ch.id, null);
-  return c.json({ ok: true });
+  // To the bin (I-D15). Chats following it keep their place: while it is binned they read it as no book (taleOf
+  // finds none), and put back, they are where they were.
+  return softDelete("apocrypha", [c.req.param("id")]);
 });
 
 /** Stories from a file: Hearth's own export, or the outline text (see src/apocrypha.ts). */
@@ -5189,9 +5239,9 @@ api.delete("/charges/own/:id", (c) => {
   const list = ownCharges();
   const gone = list.find((x) => x.id === id);
   if (!gone) return c.json({ error: "No such emblem." }, 404);
-  rmSync(join(OWN_CHARGES, gone.file), { force: true });
+  const bin = binFile("charge", gone.file, gone.name, { id: gone.id, name: gone.name });
   writeFileSync(join(OWN_CHARGES, "index.json"), JSON.stringify(list.filter((x) => x !== gone), null, 2));
-  return c.json({ ok: true });
+  return c.json({ ok: true, ...(bin ? { undo: { table: "binned_files", ids: [bin] } } : {}) });
 });
 
 /** A faction's arms, drawn. A badge on the modern calendar unless told otherwise. */
@@ -8541,7 +8591,7 @@ api.post("/tabletop/narrator", (c) => {
 
 function sheetFor(ownerId: string | null | undefined): Sheet | null {
   if (!ownerId) return null;
-  const row = db.query("SELECT sheet FROM sheets WHERE owner_id = ?").get(ownerId) as any;
+  const row = db.query("SELECT sheet FROM sheets WHERE owner_id = ? AND deleted_at IS NULL").get(ownerId) as any;
   if (!row) return null;
   try { return normaliseSheet(JSON.parse(row.sheet)); } catch { return null; }
 }
@@ -8549,7 +8599,7 @@ function sheetFor(ownerId: string | null | undefined): Sheet | null {
 function saveSheet(ownerId: string, kind: string, sheet: Sheet) {
   db.query(
     `INSERT INTO sheets (owner_id, owner_kind, sheet, updated_at) VALUES (?,?,?,?)
-     ON CONFLICT(owner_id) DO UPDATE SET sheet = excluded.sheet, updated_at = excluded.updated_at`,
+     ON CONFLICT(owner_id) DO UPDATE SET sheet = excluded.sheet, updated_at = excluded.updated_at, deleted_at = NULL`,
   ).run(ownerId, kind, JSON.stringify(sheet), now());
 }
 
@@ -9010,8 +9060,8 @@ api.post("/sheets/:ownerId/check", async (c) => {
 });
 
 api.delete("/sheets/:ownerId", (c) => {
-  db.query("DELETE FROM sheets WHERE owner_id = ?").run(c.req.param("ownerId"));
-  return c.json({ ok: true });
+  // To the bin (I-D15). A new sheet made for them before it is put back replaces it.
+  return softDelete("sheets", [c.req.param("ownerId")]);
 });
 
 /* ---- the people and places a narrator invents -------------------------------

@@ -33,8 +33,9 @@
  *      next; from here SHAPE_AT_LEVEL and its test make the bump impossible to forget.
  *   4  when a card's own lorebook was brought in (characters.card_book_at)
  *   5  the running cast's provenance (npcs.source/message_id/seen/character_id) and per-take rows (swipe, parked)
+ *   6  apocrypha, tracks and sheets go to the bin (deleted_at); binned_files for deleted wallpapers, packs, emblems
  */
-export const SCHEMA_LEVEL = 5;
+export const SCHEMA_LEVEL = 6;
 
 /**
  * How big the schema is at each level: migration statements plus the tables, indexes, views and triggers the
@@ -43,7 +44,7 @@ export const SCHEMA_LEVEL = 5;
  * remembered or not. Adding a migration: raise SCHEMA_LEVEL, add its line to the list above, and add the new shape
  * here; the failing test prints it.
  */
-export const SHAPE_AT_LEVEL: Record<number, number> = { 3: 89, 4: 90, 5: 98 };
+export const SHAPE_AT_LEVEL: Record<number, number> = { 3: 89, 4: 90, 5: 98, 6: 102 };
 
 /** The size of a schema, for SHAPE_AT_LEVEL: every migration statement, and every object the CREATE text makes. */
 export function schemaShape(creates: string[], alters: string[]): number {
