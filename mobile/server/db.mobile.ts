@@ -300,6 +300,28 @@ export function mergeDatabase(bytes: Uint8Array): { counts: Record<string, numbe
   return { counts, notes };
 }
 
+/**
+ * A copy of the library with `statements` run on it, as a file in the data folder — the same contract as src/db.ts.
+ * The copy is a separate sql.js database made from an export, so the library in memory is never touched; it is
+ * vacuumed after the changes so nothing deleted survives in free pages. The caller removes the file.
+ */
+export function scrubbedCopy(statements: string[]): string {
+  flush();
+  const bytes = sqldb.export();
+  // Exporting reopens the connection and drops what was set on it (see flush).
+  sqldb.run("PRAGMA foreign_keys = ON;");
+  const copy = new sqlModule.Database(bytes);
+  const tmp = join(DATA_DIR, `export-${randomUUID()}.db`);
+  try {
+    for (const s of statements) copy.run(s);
+    copy.run("VACUUM");
+    writeFileSync(tmp, copy.export());
+  } finally {
+    copy.close();
+  }
+  return tmp;
+}
+
 // ---- bun:sqlite-shaped surface ------------------------------------------
 
 class Stmt {

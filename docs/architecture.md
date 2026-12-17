@@ -317,7 +317,7 @@ Reads `/chats/:id/chronicle` and related routes; shows time, events, statuses, b
 | | |
 |---|---|
 | Bin | `BIN_TABLES = ["characters","chats","personas","presets"]` (`index.ts` 2846). `deleted_at` is set on delete; restore clears it (2942). Kits, lorebooks and regex scripts are deleted **outside** the bin (Phase 1: ruling 9). |
-| Backup | `src/backup.ts`, `restoreHearth` (9800). Backups currently include keys (ruling 11: default to credential-free; Phase 1). |
+| Backup | `GET /backup/export` streams a zip of `hearth.db` + `uploads/`. **Default: without credentials.** It streams a scrubbed copy (`scrubbedCopy` in `db.ts` / `db.mobile.ts`, running `SCRUB_SECRETS` from `backup.ts`, then VACUUM) and leaves out `SECRET_FILES`. `?credentials=1` streams the live file plus `SECRET_FILES` (`…-WITH-KEYS.zip`). Restore (`POST /import/backup` → `mergeDatabase`) merges rows with INSERT OR REPLACE, so secrets are left out of the copy as rows, never blanked. |
 | Import | SillyTavern folders or archives (`localfs.ts`, `backup.ts`), cards (`cards.ts`), presets (`presets.ts`), regex. |
 | Export | Chat (`/chats/:id/export`), card (loses fields, I-D4), backup. |
 

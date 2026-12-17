@@ -8280,9 +8280,24 @@ $("#binPurge").onclick = async () => {
   toast(`${r.purged} item${r.purged === 1 ? "" : "s"} destroyed.`);
 };
 
+/*
+ * Without keys unless asked (R11), and the difference said where the choice is made: a backup with keys in it is a
+ * file that can spend your money if it leaves your hands, and one without them needs the keys entered again on a
+ * device that does not already have them.
+ */
+const EXPORT_HINT = {
+  without: $("#exportHint")?.innerHTML ?? "",
+  with: "<strong>With your API keys and this machine's host key.</strong> Anyone who has this file can use your " +
+    "provider and voice accounts, and spend on them. Keep it somewhere only you can reach. Use it to move to a new " +
+    "device with nothing to re-enter.",
+};
+$("#exportKeys")?.addEventListener("change", (e) => {
+  $("#exportHint").innerHTML = e.target.checked ? EXPORT_HINT.with : EXPORT_HINT.without;
+});
 $("#exportBtn").onclick = () => {
-  toast("Building your backup…");
-  window.location.href = "/api/backup/export";
+  const keys = !!$("#exportKeys")?.checked;
+  toast(keys ? "Building your backup, keys included…" : "Building your backup…");
+  window.location.href = keys ? "/api/backup/export?credentials=1" : "/api/backup/export";
 };
 
 // ---- model picker -------------------------------------------------------

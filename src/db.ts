@@ -135,6 +135,29 @@ export function settle() {
   try { db.exec("PRAGMA wal_checkpoint(TRUNCATE)"); } catch {}
 }
 
+/**
+ * A copy of the library with `statements` run on it, as a file in the data folder, for a backup that should not
+ * carry everything (see SCRUB_SECRETS in backup.ts). The library itself is never touched: the copy is taken with
+ * VACUUM INTO, changed, and vacuumed again, so nothing deleted from it survives in its free pages. The caller removes
+ * the file. mobile/server/db.mobile.ts has the same function for the phone's engine.
+ */
+export function scrubbedCopy(statements: string[]): string {
+  settle();
+  const tmp = join(DATA_DIR, `export-${crypto.randomUUID()}.db`);
+  db.query("VACUUM INTO ?").run(tmp);
+  const copy = new Database(tmp);
+  try {
+    for (const s of statements) copy.exec(s);
+    copy.exec("VACUUM");
+  } catch (e) {
+    copy.close();
+    rmSync(tmp, { force: true });
+    throw e;
+  }
+  copy.close();
+  return tmp;
+}
+
 // ---- restoring a backup ---------------------------------------------------
 
 /**

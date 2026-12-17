@@ -3,7 +3,7 @@ import { held_ } from "./memory";
 import { elevenTrouble, voiceSteadiness, linesOf, voiceBase } from "./voice";
 import { bareName, fielded, hasName } from "./fields";
 import { writeFile } from "./fsx";
-import { db, uid, now, getSettings, setSettings, KEY_FIELDS, mergeDatabase, settle } from "./db";
+import { db, uid, now, getSettings, setSettings, KEY_FIELDS, mergeDatabase, scrubbedCopy, settle } from "./db";
 import { ContextFull, generate, isLocalBase, PROVIDERS, YieldedToReply, type ChatMessage } from "./providers";
 
 /**
@@ -70,7 +70,7 @@ import { unzipSync } from "fflate";
 import { readCard, writeCardPng, toCard } from "./cards";
 import { packIsUsable, readPackManifest, slugId } from "./avatar";
 import { listModels } from "./models";
-import { readZip, planBackup, eachZipEntry, type Entry } from "./backup";
+import { readZip, planBackup, eachZipEntry, SCRUB_SECRETS, SECRET_FILES, type Entry } from "./backup";
 import { listDir, collect, places, isWanted } from "./localfs";
 import { audioKind, playlistOf, rangeOf, titleOf } from "./music";
 import { A_PERSON, NOT_A_PERSON, nonPeople } from "./persons";
@@ -3082,9 +3082,16 @@ api.post("/wipe", async (c) => {
  * compressed, so storing them costs nothing; the database is the only thing
  * that would shrink, and it is not worth a phone's minute of CPU.
  */
-api.get("/backup/export", async () => {
+api.get("/backup/export", async (c) => {
   const { Zip, ZipPassThrough } = await import("fflate");
   const { closeSync, openSync, readSync, readdirSync, statSync } = await import("node:fs");
+
+  /*
+   * Without your keys unless you ask (R11). A backup is the file people copy to a new phone, a cloud folder, a
+   * friend's machine; the keys in it spend money and the seat tokens open this machine's tables. With
+   * ?credentials=1 it is the whole library as it stands, for moving house with nothing to re-enter.
+   */
+  const withCredentials = c.req.query("credentials") === "1";
 
   // Everything still in memory or in a write-ahead log, onto disk first.
   settle();
@@ -3094,8 +3101,19 @@ api.get("/backup/export", async () => {
     try { if (statSync(path).isFile()) files.push([name, path]); } catch {}
   };
 
-  add("hearth.db", join(DATA, "hearth.db"));
-  for (const extra of [".env", "lumiverse.identity"]) add(extra, join(DATA, extra));
+  let scrubbed: string | null = null;
+  if (withCredentials) {
+    add("hearth.db", join(DATA, "hearth.db"));
+    for (const extra of SECRET_FILES) add(extra, join(DATA, extra));
+  } else {
+    try {
+      scrubbed = scrubbedCopy(SCRUB_SECRETS);
+    } catch (e: any) {
+      return c.json({ error: `Could not make a copy without your keys: ${e?.message ?? e}` }, 500);
+    }
+    add("hearth.db", scrubbed);
+  }
+  const tidy = () => { if (scrubbed) { try { rmSync(scrubbed, { force: true }); } catch {} scrubbed = null; } };
   // A phone that had to rebuild a damaged database keeps the original beside
   // it, with a report (mobile/server/db.mobile.ts). The phone's storage is
   // out of reach without a cable, so a backup is how that file gets to a
@@ -3156,16 +3174,18 @@ api.get("/backup/export", async () => {
             open = null;
           }
         }
-        if (failed) return controller.error(failed);
+        if (failed) { tidy(); return controller.error(failed); }
         while (ready.length) controller.enqueue(ready.shift()!);
-        if (done) controller.close();
+        if (done) { controller.close(); tidy(); }
       } catch (e) {
         if (open) { try { closeSync(open.fd); } catch {} open = null; }
+        tidy();
         controller.error(e);
       }
     },
     cancel() {
       if (open) { try { closeSync(open.fd); } catch {} open = null; }
+      tidy();
     },
   });
 
@@ -3173,7 +3193,8 @@ api.get("/backup/export", async () => {
   return new Response(body, {
     headers: {
       "content-type": "application/zip",
-      "content-disposition": `attachment; filename="hearth-backup-${stamp}.zip"`,
+      // Said in the name, so a copy with keys in it is never mistaken for one without.
+      "content-disposition": `attachment; filename="hearth-backup-${stamp}${withCredentials ? "-WITH-KEYS" : ""}.zip"`,
     },
   });
 });

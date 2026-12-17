@@ -213,6 +213,8 @@ The existing infrastructure, which every people proposal must start from:
 | Every migration raises the schema level, enforced by a test; level 3 | Part IV Phase 0 (recovery point) | D-0004 |
 | Test servers only through `scripts/test-server.sh` | Part I | CLAUDE.md |
 | Inventory routes read from `app.routes` at runtime | Part II (reproducible inventory) | `scripts/inventory/` |
+| Guest `/uploads`: only the table's own faces (founder, members, host persona), only while open | A12 (R11) | issues I-D2 |
+| Keys-free backup: secret rows deleted (not blanked) in a vacuumed copy; tables closed and tokens replaced in the copy; keys via an explained checkbox | A12 (R11) | issues I-S1 |
 
 ## C · Suggestions (not approved; do not build as if they were)
 

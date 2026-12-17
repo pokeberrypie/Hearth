@@ -1,6 +1,29 @@
 import { Unzip, UnzipInflate, unzipSync } from "fflate";
 import { closeSync, createReadStream, openSync, writeSync } from "node:fs";
 import { readCard, normalise } from "./cards";
+import { KEY_FIELDS } from "./schema";
+
+/**
+ * What a backup leaves out unless you ask for your credentials to go with it (R11: the default portable backup
+ * carries no secrets). Run on a copy (scrubbedCopy in db.ts), never the library.
+ *
+ * - The provider and ElevenLabs keys, and the host key: deleted, not blanked. Restoring merges a backup's rows over
+ *   the library's (mergeDatabase), so a blank key in the backup would overwrite the working key on restore; a missing
+ *   row leaves it alone.
+ * - Invitations and seats: each is a bearer token to this machine. The copy's tables are closed and their tokens
+ *   replaced with fresh random ones nobody holds; the rows stay, so the transcript can still say who wrote what.
+ *
+ * Kept: everything you wrote, every setting that is not a credential, and the custom endpoint's address
+ * (`custom_base`). A secret written into content itself (an extension's code, a note) is content and goes with it.
+ */
+export const SCRUB_SECRETS: string[] = [
+  `DELETE FROM settings WHERE key IN (${[...KEY_FIELDS, "host_key"].map((k) => `'${k}'`).join(", ")})`,
+  "UPDATE shares SET open = 0, token = lower(hex(randomblob(16)))",
+  "UPDATE players SET token = lower(hex(randomblob(16)))",
+];
+
+/** Files beside the database that a backup takes only with your credentials: other programs' keys and identities. */
+export const SECRET_FILES = [".env", "lumiverse.identity"];
 
 /**
  * One file from a backup, read on demand.

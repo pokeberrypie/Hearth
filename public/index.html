@@ -1244,7 +1244,8 @@
 
           <h3>Your own backup</h3>
           <button class="ghost wide" id="exportBtn">Download everything as a zip</button>
-          <p class="hint">The database, your settings and every picture.</p>
+          <label class="check"><input type="checkbox" id="exportKeys"> Include my API keys</label>
+          <p class="hint" id="exportHint">Your characters, chats, lore, settings and every picture &mdash; without your API keys, so the file is safe to keep in a cloud folder or hand to someone. Restoring it keeps the keys already entered on that device. Tables you host are closed in the copy.</p>
 
           <h3>Recently deleted</h3>
           <div id="binList" class="list"></div>
