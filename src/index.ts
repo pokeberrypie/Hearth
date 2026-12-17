@@ -1,3 +1,4 @@
+import { decide as decideIdentity, type Story } from "./identity";
 import { Hono } from "hono";
 import { held_ } from "./memory";
 import { elevenTrouble, voiceSteadiness, linesOf, voiceBase } from "./voice";
@@ -9002,6 +9003,48 @@ function castPerson(chatId: string, claim: { name: string; who: string; here: bo
   }
   db.query("INSERT INTO npcs (id, chat_id, name, brief, avatar, created_at, source, message_id, seen, character_id) VALUES (?,?,?,?,?,?,?,?,?,?)")
     .run(uid(), chatId, claim.name, claim.who, null, now(), "steward", claim.message_id, claim.here ? 1 : 0, null);
+  resolveIdentity(chatId, claim.name);
+}
+
+/**
+ * Links a story person to a library card when this story's evidence says it is them (src/identity.ts, D-0019).
+ * Only people with no link yet (character_id NULL — '' is the user's "not a card"). Returns the card linked, or null.
+ */
+function resolveIdentity(chatId: string, name: string): string | null {
+  const npc = db.query("SELECT id, brief FROM npcs WHERE chat_id = ? AND name = ? COLLATE NOCASE AND character_id IS NULL AND parked = 0 LIMIT 1").get(chatId, name) as any;
+  if (!npc) return null;
+  const chat = db.query("SELECT character_id, persona_id FROM chats WHERE id = ?").get(chatId) as any;
+  if (!chat) return null;
+  const room = [chat.character_id, ...(db.query("SELECT character_id FROM chat_members WHERE chat_id = ?").all(chatId) as any[]).map((r) => r.character_id)]
+    .filter(Boolean) as string[];
+  const cands = (db.query(`SELECT id, name, description, personality, scenario FROM characters
+      WHERE lower(trim(name)) = lower(trim(?)) AND deleted_at IS NULL`).all(name) as any[]).filter((c) => !room.includes(c.id));
+  if (!cands.length) return null;
+  const roomCards = room.map((id) => db.query("SELECT name, description, personality, scenario FROM characters WHERE id = ?").get(id) as any).filter(Boolean);
+  const persona = chat.persona_id ? db.query("SELECT name, description FROM personas WHERE id = ?").get(chat.persona_id) as any : null;
+  const booksOf = (scope: string, ids: string[]) => ids.length
+    ? (db.query(`SELECT DISTINCT book_id FROM lorebook_links WHERE scope = ? AND target_id IN (${ids.map(() => "?").join(",")})`).all(scope, ...ids) as any[]).map((r) => r.book_id)
+    : [];
+  const books = [...new Set([...booksOf("chat", [chatId]), ...booksOf("character", room)])];
+  const loreText = books.map((b) => {
+    const row = db.query("SELECT entries FROM lorebooks WHERE id = ? AND deleted_at IS NULL").get(b) as any;
+    try { return (JSON.parse(row?.entries ?? "[]") as any[]).map((e) => `${(e.keys ?? []).join(" ")} ${e.content ?? ""}`).join("\n"); } catch { return ""; }
+  }).join("\n");
+  const story: Story = {
+    roomNames: [...roomCards.map((c) => String(c.name)), persona?.name ?? ""],
+    roomText: [...roomCards.map((c) => `${c.description}\n${c.personality}\n${c.scenario}`), persona?.description ?? ""].join("\n"),
+    books, loreText,
+  };
+  const verdict = decideIdentity(cands.map((c) => ({
+    id: c.id, name: c.name, text: `${c.description}\n${c.personality}\n${c.scenario}`,
+    books: booksOf("character", [c.id]),
+    sharedChat: !!room.length && !!db.query(`SELECT 1 FROM chats h WHERE h.id != ? AND (h.character_id = ? OR EXISTS (SELECT 1 FROM chat_members m WHERE m.chat_id = h.id AND m.character_id = ?))
+        AND (h.character_id IN (${room.map(() => "?").join(",")}) OR EXISTS (SELECT 1 FROM chat_members m2 WHERE m2.chat_id = h.id AND m2.character_id IN (${room.map(() => "?").join(",")}))) LIMIT 1`)
+      .get(chatId, c.id, c.id, ...room, ...room),
+  })), story, String(npc.brief ?? ""));
+  if (!verdict.id) return null;
+  db.query("UPDATE npcs SET character_id = ? WHERE id = ? AND character_id IS NULL").run(verdict.id, npc.id);
+  return verdict.id;
 }
 
 /**
@@ -9014,10 +9057,15 @@ function cardOf(chatId: string, who: string): { description: string; personality
   const member = db.query(
     `SELECT ch.id FROM characters ch WHERE ch.name = ? AND (ch.id = (SELECT character_id FROM chats WHERE id = ?)
        OR ch.id IN (SELECT character_id FROM chat_members WHERE chat_id = ?)) LIMIT 1`).get(who, chatId, chatId) as any;
-  const npc = db.query("SELECT brief, character_id FROM npcs WHERE chat_id = ? AND name = ? COLLATE NOCASE AND deleted_at IS NULL AND parked = 0 LIMIT 1").get(chatId, who) as any;
+  const npc = db.query("SELECT id, brief, character_id FROM npcs WHERE chat_id = ? AND name = ? COLLATE NOCASE AND deleted_at IS NULL AND parked = 0 LIMIT 1").get(chatId, who) as any;
   const card = pick(member?.id ?? null) ?? pick(npc?.character_id ?? null);
   if (card) return { description: String(card.description ?? ""), personality: String(card.personality ?? "") };
-  // No card found by name alone (R3): a library holds people from many stories. The user links one (cardSuggestion).
+  // No card found by name alone (R3): a library holds people from many stories. The story's own evidence may link one.
+  if (npc && npc.character_id === null) {
+    const id = resolveIdentity(chatId, who);
+    const found = pick(id);
+    if (found) return { description: String(found.description ?? ""), personality: String(found.personality ?? "") };
+  }
   if (npc && String(npc.brief ?? "").trim()) return { description: String(npc.brief), personality: "" };
   return null;
 }
@@ -9378,6 +9426,7 @@ export function applyVerbs(chatId: string, text: string, playerId?: string | nul
     db.query(
       "INSERT INTO npcs (id, chat_id, name, brief, avatar, created_at, source, seen, character_id) VALUES (?,?,?,?,?,?,?,?,?)",
     ).run(uid(), chatId, intent.name, intent.brief, null, now(), "narrator", 1, null);
+    resolveIdentity(chatId, intent.name);
   }
 
   /*
@@ -9397,23 +9446,23 @@ export function applyVerbs(chatId: string, text: string, playerId?: string | nul
   return out;
 }
 
+/** Who a card is in which story: those linked to it, and same-named people first among the unlinked (D-0019). */
+api.get("/characters/:id/people", (c) => {
+  const ch = db.query("SELECT id, name FROM characters WHERE id = ? AND deleted_at IS NULL").get(c.req.param("id")) as any;
+  if (!ch) return c.json({ error: "No such character." }, 404);
+  const linked = db.query(`SELECT n.id, n.name, h.title chat_title FROM npcs n JOIN chats h ON h.id = n.chat_id
+    WHERE n.character_id = ? AND n.deleted_at IS NULL AND n.parked = 0 ORDER BY n.created_at`).all(ch.id);
+  const candidates = db.query(`SELECT n.id, n.name, h.title chat_title FROM npcs n JOIN chats h ON h.id = n.chat_id
+    WHERE (n.character_id IS NULL OR n.character_id = '') AND n.deleted_at IS NULL AND n.parked = 0
+    ORDER BY lower(n.name) = lower(?) DESC, h.updated_at DESC LIMIT 200`).all(ch.name);
+  return c.json({ linked, candidates });
+});
+
 api.get("/chats/:id/npcs", (c) => {
   const id = c.req.param("id");
   const chat = db.query("SELECT location FROM chats WHERE id = ?").get(id) as any;
-  return c.json({ npcs: npcsIn(id).map((n) => ({ ...n, suggest: n.character_id ? null : cardSuggestion(id, n.name) })),
-    location: chat?.location ?? "", fight: fightIn(id) });
+  return c.json({ npcs: npcsIn(id), location: chat?.location ?? "", fight: fightIn(id) });
 });
-
-/**
- * A card that may be this person — offered, never assumed (D-0018). Only when exactly one live card has the
- * name and it is not already in the room; the user says whether it is them.
- */
-function cardSuggestion(chatId: string, name: string): { id: string; name: string } | null {
-  const rows = db.query(`SELECT id, name FROM characters WHERE lower(trim(name)) = lower(trim(?)) AND deleted_at IS NULL
-    AND id NOT IN (SELECT character_id FROM chats WHERE id = ? AND character_id IS NOT NULL
-                   UNION SELECT character_id FROM chat_members WHERE chat_id = ?) LIMIT 2`).all(name, chatId, chatId) as any[];
-  return rows.length === 1 ? { id: rows[0].id, name: rows[0].name } : null;
-}
 
 /**
  * Calling a fight off by hand.
@@ -9453,7 +9502,8 @@ api.put("/npcs/:id", async (c) => {
   // Touched by hand, they are the user's: nothing automatic takes them away after this.
   if (b.character_id !== undefined) {
     // Linking is the user's word that this card is them; unlinking undoes it. Nothing links by itself.
-    const to = b.character_id === null ? null : String(b.character_id);
+    // Unlinked by the user is kept as '' — not a card, and not to be guessed again (D-0019).
+    const to = b.character_id === null || b.character_id === "" ? "" : String(b.character_id);
     if (to && !db.query("SELECT 1 FROM characters WHERE id = ? AND deleted_at IS NULL").get(to))
       return c.json({ error: "No such card." }, 400);
     db.query("UPDATE npcs SET character_id = ? WHERE id = ?").run(to, c.req.param("id"));

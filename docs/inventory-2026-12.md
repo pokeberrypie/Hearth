@@ -43,7 +43,7 @@ The crawl shows the state of one campaign (a group chat, a persona, five library
 | **Cast row** (`#castBar`) | Above the thread in a group | Speaker strip; choose who answers next | Turn-order control ("quietest replies next") at its end. |
 | **Composer** | Bottom | `+` tray (guide, write my turn, continue, another reply, skip ahead in time, throw in a twist, select messages), call, dice, send, stop | Send with an empty box = a silent turn. |
 | **Scene card** ("The scene") | Side section | Where everyone is, who was met (cast), the fight tracker | Tabletop only today (audit §4). |
-| **"Their card?"** (`[data-link]` in a cast row) | Scene card, a person with one same-named card not in the room | Confirms that card is them (`PUT /npcs/:id {character_id}`) | Added in Phase 2 (D-0018). |
+| **"In stories"** (`#c_people`, character editor) | Card editor, when the card has or could have story people | Shows who this card is in which story; "Not them" unlinks; "Link" picks an unlinked person | Phase 2 (D-0019). Optional; Hearth links by itself. |
 | **Apocrypha scene bar** | Above the composer when a chat follows a story | Previous scene / Scene done, next scene | |
 | **Carry-on prompt** | Above the composer on long chats | Sum up and carry on / Not now | |
 | **Chat tree** | Chat options → Where this story forked | Zoom out / fit / zoom in, drag, pinch, double-tap | |
@@ -1412,7 +1412,7 @@ Keys the server reads that are not in DEFAULTS (2): `host_key`, `scene_takes`
 - **kits** (6): `GET /api/kits`, `POST /api/kits`, `PUT /api/kits/:id`, `DELETE /api/kits/:id`, `POST /api/kits/import`, `GET /api/kits/export`
 - **campaigns** (4): `GET /api/campaigns`, `GET /api/campaigns/dream`, `POST /api/campaigns/write`, `POST /api/campaigns/from-book`
 - **sheets** (5): `GET /api/sheets/:ownerId`, `POST /api/sheets/:ownerId/roll`, `PUT /api/sheets/:ownerId`, `POST /api/sheets/:ownerId/check`, `DELETE /api/sheets/:ownerId`
-- **npcs** (2): `PUT /api/npcs/:id`, `DELETE /api/npcs/:id`
+- **npcs** (2): `PUT /api/npcs/:id`, `DELETE /api/npcs/:id`; `GET /api/characters/:id/people`
 - **dice** (1): `POST /api/dice`
 - **extensions** (6): `GET /api/extensions`, `POST /api/extensions`, `PUT /api/extensions/:id`, `POST /api/extensions/install`, `DELETE /api/extensions/:id`, `POST /api/extensions/delete`
 - **regex** (13): `GET /api/regex`, `POST /api/regex/import`, `POST /api/regex`, `PUT /api/regex/:id`, `POST /api/regex/:id/duplicate`, `POST /api/regex/reorder`, `POST /api/regex/enable`, `POST /api/regex/assign`, `GET /api/regex/export`, `POST /api/regex/test`, `POST /api/regex/:id/toggle`, `DELETE /api/regex/:id`, `POST /api/regex/delete`

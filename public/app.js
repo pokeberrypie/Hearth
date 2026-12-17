@@ -2882,8 +2882,6 @@ async function refreshWorld() {
             <span class="metrow">
               <span class="metname">${esc(n.name)}${n.seen === 0 ? ` <span class="metbrief">· known of</span>` : ""}</span>
               ${n.brief ? `<span class="metbrief">${esc(n.brief)}</span>` : ""}
-              ${n.suggest ? `<button class="chip" data-link="${n.id}" data-card="${esc(n.suggest.id)}"
-                  title="Use the card ${esc(n.suggest.name)} for them">Their card?</button>` : ""}
             </span>
             <button class="ico" data-forget="${n.id}" title="Forget them"
                     aria-label="Forget ${esc(n.name)}">
@@ -2897,15 +2895,6 @@ async function refreshWorld() {
   for (const b of section.querySelectorAll("[data-forget]")) {
     b.onclick = async () => {
       await api(`/npcs/${b.dataset.forget}`, { method: "DELETE" });
-      refreshWorld();
-    };
-  }
-
-  // A card with their name is only a guess until the user says it is them.
-  for (const b of section.querySelectorAll("[data-link]")) {
-    b.onclick = async () => {
-      if (!(await ask(`Is ${b.title.replace(/^Use the card /, "").replace(/ for them$/, "")}'s card this person? Their description goes to the narrator when they matter.`))) return;
-      await api(`/npcs/${b.dataset.link}`, { method: "PUT", body: JSON.stringify({ character_id: b.dataset.card }) });
       refreshWorld();
     };
   }
@@ -5778,7 +5767,34 @@ async function editChar(ch) {
       toast(`"${waiting.name}" is on the shelf, bound to ${ch.name}.`);
     };
   }
+  peopleOfCard(ch);
   $("#charDialog").showModal();
+}
+
+/* Who this card is in which story. Hearth links them itself from each story's evidence (D-0019); this is only for
+   putting it right by hand, and never needs doing. */
+async function peopleOfCard(ch) {
+  const box = $("#c_people");
+  box.hidden = true;
+  if (!ch?.id) return;
+  const r = await api(`/characters/${ch.id}/people`);
+  if (r?.error || (!r.linked.length && !r.candidates.length)) return;
+  const label = (n) => `${esc(n.name)} <span class="metbrief">· ${esc(n.chat_title || "a story")}</span>`;
+  box.innerHTML = `<summary>In stories</summary>` +
+    (r.linked.length ? `<ul class="metlist">${r.linked.map((n) => `<li>${label(n)}
+        <button type="button" class="linkish" data-unlink="${n.id}">Not them</button></li>`).join("")}</ul>` : "") +
+    (r.candidates.length ? `<p class="hint">Someone in a story who is this card:
+        <select id="c_peoplePick">${r.candidates.map((n) => `<option value="${n.id}">${esc(n.name)} · ${esc(n.chat_title || "a story")}</option>`).join("")}</select>
+        <button type="button" class="linkish" id="c_peopleLink">Link</button></p>` : "");
+  box.hidden = false;
+  const put = async (id, character_id) => {
+    const res = await api(`/npcs/${id}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ character_id }) });
+    if (res?.error) return toast(res.error);
+    peopleOfCard(ch);
+  };
+  for (const b of box.querySelectorAll("[data-unlink]")) b.onclick = () => put(b.dataset.unlink, null);
+  const link = $("#c_peopleLink");
+  if (link) link.onclick = () => put($("#c_peoplePick").value, ch.id);
 }
 /* ---- what the game is about -------------------------------------------------
    Asked once, at the top of a new game, straight after the memory book. A

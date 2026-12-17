@@ -228,7 +228,7 @@ flowchart TB
 |---|---|---|
 | Library | `characters` | The user |
 | Group membership (speakers) | `chat_members` (`muted` = away) | The user |
-| **Running cast** (met / known of, beyond the speakers) | `npcs` (per chat: `name`, `brief`, `avatar`, `seen`, `source`, `message_id`, `character_id`, `swipe`, `parked`, `deleted_at`) | Added by `[[npc:]]` in `applyVerbs` (tabletop) and by the Steward's `PERSON` lines (both modes). The user edits, hides and links a card (`PUT`/`DELETE /npcs/:id`). Read by `GET /chats/:id/npcs`, which adds a `suggest` card (D-0018) |
+| **Running cast** (met / known of, beyond the speakers) | `npcs` (per chat: `name`, `brief`, `avatar`, `seen`, `source`, `message_id`, `character_id`, `swipe`, `parked`, `deleted_at`) | Added by `[[npc:]]` in `applyVerbs` (tabletop) and by the Steward's `PERSON` lines (both modes). Linked to a card automatically from story evidence (`resolveIdentity`, `src/identity.ts`, D-0019). The user edits and hides them (`PUT`/`DELETE /npcs/:id`) and can link or unlink from the character editor (`GET /characters/:id/people`). Read by `GET /chats/:id/npcs` |
 | Founder | `chats.character_id` | |
 | Player | `chats.persona_id` | |
 | Presence | `inSceneByRecord` / `inScene` (derived from the chronicle and location) | |

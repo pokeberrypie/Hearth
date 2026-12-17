@@ -80,6 +80,7 @@ The existing infrastructure, which every people proposal must start from:
 - **Current-conversation evidence comes first.**
 - **When a card can't be linked reliably, use the NPC information and lore from the current story.**
 - **Preserve aliases. Distinguish versions of the same character.**
+- **Identity is established automatically (author, 17 Dec 2026).** From conversation-specific evidence, established relationships, linked lore, character descriptions and existing world membership. When the evidence is insufficient the person stays an unlinked NPC and the story's own information is used; **an unlinked character is not an error.** Ask only when an unresolved identity conflict has meaningful narrative consequences. **No routine name-match suggestions during play.** Manual linking is an optional capability in character management, not a recurring responsibility.
 
 ### A4 · Census: finding people the story hasn't reached yet (R4, approved with conditions)
 - **Reuse the Steward and the cast.**

@@ -235,5 +235,12 @@ Only those not settled by R1–R12. Do not re-ask settled ones.
 ### D-0018 · A swipe parks its take; a card is offered, never assumed · Implementation (Phase 2: I-D7, I-W4, Q-1)
 
 - **Per-take rows.** `npcs` and `chronicle` gain `swipe` (the take that made them) and `parked`. Swiping away parks the current take's Steward/narrator/Offstage rows (chronicle rows are also `undone_at`); choosing that take again un-parks them and skips the re-read. Considered: re-reading on reselect (costs a model call and can disagree with what the user already saw; R6 rules out rediscovery as the mechanism). Limit: news, threats and the Offstage day are re-derived, not restored.
-- **No automatic card links.** `cardOf` uses only the room's cards or a user-made link, then the cast's brief. `GET /chats/:id/npcs` offers `suggest` when exactly one live card has the name and isn't in the room; `PUT /npcs/:id {character_id}` links it. Considered: linking cards from chats that shared a character (R3: a shared chat is not proof).
+- **No name-only card links.** Superseded in part by D-0019: the scene-card "Their card?" suggestion (build 197) was withdrawn by the author.
 - **Edits take nobody back** (R6). Swipes and deletions still do.
+
+### D-0019 · Card identity is worked out from the story's evidence · Implementation (A3, author's ruling of 17 Dec 2026)
+
+- `src/identity.ts` (pure) decides; `resolveIdentity` in `index.ts` gathers the evidence and runs when the Steward or the narrator brings someone in, and again when `cardOf` meets an unlinked person (so evidence that arrives later counts). No model call.
+- A same-named card is only a candidate. **Decisive:** the card is bound to a lorebook that this chat or a card in the room is also bound to. **Otherwise two of:** a room card or the persona names them; the card names someone in the room; lore bound to the story names them; the story's brief and the card share two distinctive words (titles and the name excluded); an earlier chat shared with a room card (R3: never enough alone).
+- Two qualifying cards are a conflict: nobody is linked; the story's brief is used. **Not surfaced to the user yet:** nothing currently makes such a conflict consequential enough to ask (I-D16).
+- Manual linking lives in the character editor ("In stories"): linked people with "Not them", and a picker of unlinked people, same names first. "Not them" stores `character_id = ''`, which the resolver never overrides. Considered and rejected: a scene-card suggestion (a recurring chore during play).

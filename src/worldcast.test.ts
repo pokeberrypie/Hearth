@@ -283,30 +283,61 @@ describe("an edit is not a new take", () => {
   });
 });
 
-describe("a card is offered, never assumed", () => {
-  test("one live card by the name, not in the room, is suggested; the user links it", async () => {
+describe("identity comes from the story's evidence, never a name alone (D-0019)", () => {
+  const linkOf = (n: string) => (db.query("SELECT character_id FROM npcs WHERE chat_id = 'ch' AND name = ?").get(n) as any)?.character_id;
+
+  test("a name plus one earlier shared chat is not enough; a room card naming her as well is", async () => {
     seed();
     answers = [MEET];
     await stewardTurn("ch");
-    const got = await (await ask("/api/chats/ch/npcs")).json() as any;
-    const by = (n: string) => got.npcs.find((x: any) => x.name === n);
-    expect(by("Cersei Lannister").suggest).toEqual({ id: "cersei", name: "Cersei Lannister" });
-    expect(by("Lord Leyton Hightower").suggest).toEqual({ id: "other", name: "Lord Leyton Hightower" });
-    // Two cards by the name: no guess at all.
-    db.query("INSERT INTO characters (id, name, created_at) VALUES ('other2', 'Lord Leyton Hightower', 1)").run();
-    const again = await (await ask("/api/chats/ch/npcs")).json() as any;
-    expect(again.npcs.find((x: any) => x.name === "Lord Leyton Hightower").suggest).toBeNull();
-    const r = await send(`/api/npcs/${by("Cersei Lannister").id}`, "PUT", { character_id: "cersei" });
-    expect((await r.json() as any).character_id).toBe("cersei");
-    expect((await send(`/api/npcs/${by("Cersei Lannister").id}`, "PUT", { character_id: "nobody" })).status).toBe(400);
-    const after = await (await ask("/api/chats/ch/npcs")).json() as any;
-    expect(after.npcs.find((x: any) => x.name === "Cersei Lannister").suggest).toBeNull();
+    expect(linkOf("Cersei Lannister")).toBeNull();
+    db.query("DELETE FROM npcs").run();
+    db.query("UPDATE characters SET description = 'Kingsguard, sworn to Queen Cersei Lannister.' WHERE id = 'arys'").run();
+    answers = [MEET];
+    db.query("UPDATE chats SET steward_at = 0 WHERE id = 'ch'").run();
+    await stewardTurn("ch");
+    expect(linkOf("Cersei Lannister")).toBe("cersei");
+    expect(linkOf("Lord Leyton Hightower")).toBeNull();
   });
 
-  test("a card in the room is not suggested for someone else", async () => {
+  test("a card bound to this story's lorebook is of this world; two such cards are a conflict and neither is used", async () => {
     seed();
-    db.query("INSERT INTO npcs (id, chat_id, name, source, created_at) VALUES ('n1','ch','Ser Arys Oakheart','steward',1)").run();
-    const got = await (await ask("/api/chats/ch/npcs")).json() as any;
-    expect(got.npcs[0].suggest).toBeNull();
+    db.query("INSERT INTO lorebooks (id, name, entries, created_at) VALUES ('reach', 'The Reach', '[]', 1)").run();
+    db.query("INSERT INTO lorebook_links (id, book_id, scope, target_id) VALUES ('l1','reach','chat','ch'), ('l2','reach','character','other')").run();
+    answers = [MEET];
+    await stewardTurn("ch");
+    expect(linkOf("Lord Leyton Hightower")).toBe("other");
+
+    seed();
+    db.query("INSERT INTO lorebooks (id, name, entries, created_at) VALUES ('reach', 'The Reach', '[]', 1)").run();
+    db.query("INSERT INTO characters (id, name, created_at) VALUES ('other2', 'Lord Leyton Hightower', 1)").run();
+    db.query("INSERT INTO lorebook_links (id, book_id, scope, target_id) VALUES ('l1','reach','chat','ch'), ('l2','reach','character','other'), ('l3','reach','character','other2')").run();
+    answers = [MEET];
+    await stewardTurn("ch");
+    expect(linkOf("Lord Leyton Hightower")).toBeNull();
+  });
+
+  test("the scene card carries no suggestions; the card editor links and unlinks, and an unlink is kept", async () => {
+    seed();
+    answers = [MEET];
+    await stewardTurn("ch");
+    const scene = await (await ask("/api/chats/ch/npcs")).json() as any;
+    expect(scene.npcs.every((n: any) => !("suggest" in n))).toBe(true);
+    const people = await (await ask("/api/characters/other/people")).json() as any;
+    expect(people.linked).toEqual([]);
+    expect(people.candidates[0]).toMatchObject({ name: "Lord Leyton Hightower", chat_title: "The Roseroad" });
+    const id = people.candidates[0].id;
+    expect((await (await send(`/api/npcs/${id}`, "PUT", { character_id: "other" })).json() as any).character_id).toBe("other");
+    expect((await (await ask("/api/characters/other/people")).json() as any).linked).toHaveLength(1);
+    expect((await send(`/api/npcs/${id}`, "PUT", { character_id: "nobody" })).status).toBe(400);
+    await send(`/api/npcs/${id}`, "PUT", { character_id: null });
+    expect(linkOf("Lord Leyton Hightower")).toBe("");
+    // Evidence arriving later does not override the user's "not them".
+    db.query("INSERT INTO lorebooks (id, name, entries, created_at) VALUES ('reach', 'The Reach', '[]', 1)").run();
+    db.query("INSERT INTO lorebook_links (id, book_id, scope, target_id) VALUES ('l1','reach','chat','ch'), ('l2','reach','character','other')").run();
+    db.query("UPDATE chats SET steward_at = 0 WHERE id = 'ch'").run();
+    answers = [MEET];
+    await stewardTurn("ch");
+    expect(linkOf("Lord Leyton Hightower")).toBe("");
   });
 });
