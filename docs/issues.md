@@ -109,7 +109,7 @@ All of these are approved in principle by R1–R12. Each still needs its design 
 - Mode-neutral marks; scene and location persistence; faction standing in Story. **Implemented (D-0023).**
 - Witness certainty; objective horizons. **Implemented (D-0024).**
 - Auto-lore supersession (I-AL1). **Implemented (D-0025).**
-- Per-system regex.
+- Per-system regex. **Implemented (D-0026):** a script's `systems` (Steward, Offstage, scene reactions, auto-lore), none by default; each reader applies only its own; the spell editor's "Story World's readers" fold. Route (`regexsystems.test.ts`), browser 390px (found and fixed: a readers-only script was saved as shown+sent).
 - Contextual speaker selection (audit §2.4: "asked X", "turned to X", "eyes on X", "whispers to X" are misread).
 - A central model config with inheritance.
 - Optional Hearth preset markers.

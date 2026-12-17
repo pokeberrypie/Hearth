@@ -43,7 +43,7 @@ const ST_KEYS = new Set([
 /** Ours, for a script that is round-tripping through Hearth's own storage. */
 const OUR_KEYS = new Set([
   "name", "find", "replace", "trim", "enabled", "display", "prompt", "source",
-  "substitute", "runOnEdit", "rewrite", "extra",
+  "substitute", "runOnEdit", "rewrite", "extra", "systems",
   // What the API adds about where a script lives; stored in columns, not here.
   "presetId", "presetName", "active", "position",
 ]);
@@ -77,9 +77,18 @@ export type RegexScript = {
    * the original said.
    */
   rewrite: boolean;
+  /**
+   * The background readers this script also runs for (A11, R10): what the Steward, the Offstage, scene takes or
+   * auto-lore read of the story. Empty, the default: none of them, whatever `prompt` says — a background reader is
+   * never given a script it was not chosen for.
+   */
+  systems: BackgroundSystem[];
   /** Any field this version does not know, carried through untouched. */
   extra: Record<string, unknown>;
 };
+
+export const BACKGROUND_SYSTEMS = ["steward", "offstage", "takes", "notes"] as const;
+export type BackgroundSystem = typeof BACKGROUND_SYSTEMS[number];
 
 const bool = (v: unknown, fallback = false) => (v === undefined || v === null ? fallback : !!v);
 const depth = (v: unknown): number | null =>
@@ -97,6 +106,8 @@ export function normaliseScript(raw: any, source = ""): RegexScript {
     }
   }
   const sub = Number(raw?.substituteRegex ?? raw?.substitute);
+  // Neither shown nor sent, but chosen for a background reader: that is all it does, not SillyTavern's rewrite.
+  const readersOnly = !md && !po && Array.isArray(raw?.systems) && raw.systems.some((x: unknown) => (BACKGROUND_SYSTEMS as readonly unknown[]).includes(x));
   return {
     id: String(raw?.id ?? raw?.scriptName ?? Math.random().toString(36).slice(2)),
     name: String(raw?.scriptName ?? raw?.name ?? "Untitled script").trim() || "Untitled script",
@@ -113,14 +124,17 @@ export function normaliseScript(raw: any, source = ""): RegexScript {
     enabled: raw?.enabled !== undefined ? !!raw.enabled : !bool(raw?.disabled),
     // Neither flag set means ST would rewrite the stored message. We do both
     // instead, which is the same visible result without editing the transcript.
-    display: md || (!md && !po),
-    prompt: po || (!md && !po),
+    display: md || (!md && !po && !readersOnly),
+    prompt: po || (!md && !po && !readersOnly),
     minDepth: depth(raw?.minDepth),
     maxDepth: depth(raw?.maxDepth),
     source: String(raw?.source ?? source ?? ""),
     substitute: sub === SUBSTITUTE.raw || sub === SUBSTITUTE.escaped ? sub : SUBSTITUTE.none,
     runOnEdit: bool(raw?.runOnEdit),
-    rewrite: ours ? bool(raw?.rewrite) : !md && !po,
+    rewrite: ours ? bool(raw?.rewrite) : !md && !po && !readersOnly,
+    systems: Array.isArray(raw?.systems)
+      ? [...new Set(raw.systems.map(String).filter((x: string) => (BACKGROUND_SYSTEMS as readonly string[]).includes(x)))] as BackgroundSystem[]
+      : [],
     extra,
   };
 }
@@ -148,6 +162,8 @@ export function toSillyTavern(s: RegexScript): Record<string, unknown> {
     substituteRegex: s.substitute,
     minDepth: s.minDepth,
     maxDepth: s.maxDepth,
+    // Not SillyTavern's; carried so a Hearth export brought back in keeps it.
+    ...(s.systems.length ? { systems: s.systems } : {}),
   };
 }
 
@@ -275,6 +291,25 @@ export function matchesOf(text: string, s: RegexScript, names: Names = {}, cap =
     // Without the global flag a script replaces only its first match, so
     // only its first match is a match that counts.
     if (!re.flags.includes("g")) break;
+  }
+  return out;
+}
+
+/** What one background reader reads of a message: only the scripts chosen for it, by placement and depth. */
+export function applyForSystem(
+  text: string,
+  scripts: RegexScript[],
+  system: BackgroundSystem,
+  placement: number,
+  depthFromEnd: number,
+  names: Names = {},
+): string {
+  let out = String(text ?? "");
+  for (const s of scripts) {
+    if (!s.enabled || !s.systems.includes(system) || !s.placement.includes(placement)) continue;
+    if (s.minDepth !== null && depthFromEnd < s.minDepth) continue;
+    if (s.maxDepth !== null && depthFromEnd > s.maxDepth) continue;
+    out = runScript(out, s, names);
   }
   return out;
 }

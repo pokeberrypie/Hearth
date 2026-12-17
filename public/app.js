@@ -7493,7 +7493,7 @@ $("#blockDialog").addEventListener("cancel", (e) => { e.preventDefault(); leaveB
 /** Mirrors src/regex.ts: the fields SillyTavern writes, so anything else can be kept aside. */
 const ST_SCRIPT_KEYS = new Set([
   "id", "scriptName", "findRegex", "replaceString", "trimStrings", "placement",
-  "disabled", "markdownOnly", "promptOnly", "runOnEdit", "substituteRegex", "minDepth", "maxDepth",
+  "disabled", "markdownOnly", "promptOnly", "runOnEdit", "substituteRegex", "minDepth", "maxDepth", "systems",
 ]);
 
 /** Mirrors toSillyTavern() in src/regex.ts. */
@@ -7514,6 +7514,7 @@ function scriptToST(s) {
     substituteRegex: s.substitute ?? 0,
     minDepth: s.minDepth,
     maxDepth: s.maxDepth,
+    ...(s.systems?.length ? { systems: s.systems } : {}),
   };
 }
 
@@ -7544,6 +7545,7 @@ function scriptFromST(raw) {
   const po = !!raw.promptOnly;
   const depth = (v) => (v === null || v === undefined || v === "" || !Number.isFinite(+v) ? null : Math.max(0, Math.floor(+v)));
   const sub = Number(raw.substituteRegex);
+  const readersOnly = !md && !po && Array.isArray(raw.systems) && raw.systems.some((x) => ["steward", "offstage", "takes", "notes"].includes(x));
   return {
     id: raw.id ? String(raw.id) : null,
     name: String(raw.scriptName ?? ""),
@@ -7552,13 +7554,14 @@ function scriptFromST(raw) {
     trim: (raw.trimStrings ?? []).map(String),
     placement: (raw.placement ?? [2]).map(Number),
     enabled: !raw.disabled,
-    display: md || !po,
-    prompt: po || !md,
+    display: md || (!po && !readersOnly),
+    prompt: po || (!md && !readersOnly),
     minDepth: depth(raw.minDepth),
     maxDepth: depth(raw.maxDepth),
     substitute: sub === 1 || sub === 2 ? sub : 0,
     runOnEdit: !!raw.runOnEdit,
-    rewrite: !md && !po,
+    rewrite: !md && !po && !readersOnly,
+    systems: Array.isArray(raw.systems) ? raw.systems.filter((x) => ["steward", "offstage", "takes", "notes"].includes(x)) : [],
     extra,
   };
 }
@@ -7584,7 +7587,7 @@ let spellPane = "spell";
 const blankSpell = () => ({
   id: null, name: "New spell", find: "", replace: "", trim: [], placement: [2],
   enabled: true, display: true, prompt: false, minDepth: null, maxDepth: null,
-  substitute: 0, runOnEdit: false, rewrite: false, extra: {}, presetId: null,
+  substitute: 0, runOnEdit: false, rewrite: false, extra: {}, presetId: null, systems: [],
 });
 
 function fillSpell(s) {
@@ -7594,6 +7597,9 @@ function fillSpell(s) {
   $("#sp_trim").value = (s.trim || []).join("\n");
   $("#sp_display").checked = !!s.display;
   $("#sp_prompt").checked = !!s.prompt;
+  for (const box of document.querySelectorAll("#spellDialog [data-system]")) box.checked = (s.systems || []).includes(box.dataset.system);
+  // Open when it is in use, so what the spell does is never hidden behind a fold.
+  $("#sp_systemsFold").open = !!(s.systems || []).length;
   for (const box of document.querySelectorAll("#spellDialog [data-place]")) {
     box.checked = (s.placement || []).includes(Number(box.dataset.place));
   }
@@ -7623,6 +7629,7 @@ function readSpell() {
     trim: $("#sp_trim").value.split("\n").filter((t) => t !== ""),
     display: $("#sp_display").checked,
     prompt: $("#sp_prompt").checked,
+    systems: [...document.querySelectorAll("#spellDialog [data-system]")].filter((b) => b.checked).map((b) => b.dataset.system),
     placement,
     presetId: $("#sp_owner").value || null,
     enabled: $("#sp_enabled").checked,
@@ -7734,7 +7741,7 @@ $("#sp_save").onclick = async () => {
     showSpellPane("conditions");
     return fail("Minimum depth is deeper than maximum depth, so the spell could never run.");
   }
-  if (!s.display && !s.prompt) return fail("Choose at least one of shown or sent, or the spell does nothing.");
+  if (!s.display && !s.prompt && !s.systems.length) return fail("Choose at least one of shown, sent or a Story World reader, or the spell does nothing.");
   const r = await api(s.id ? `/regex/${encodeURIComponent(s.id)}` : "/regex", {
     method: s.id ? "PUT" : "POST",
     headers: { "content-type": "application/json" },

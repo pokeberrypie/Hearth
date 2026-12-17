@@ -1949,6 +1949,17 @@
       <p class="hint">Changes how a message reads on screen. The stored message is untouched.</p>
       <label class="check febig"><input type="checkbox" id="sp_prompt"> On what is <em>sent</em></label>
       <p class="hint">Changes what the model receives. The stored message is untouched.</p>
+      <details class="fold" id="sp_systemsFold">
+        <summary><span>Story World's readers</span></summary>
+        <div class="foldbody">
+          <p class="hint">Off for all of them unless you tick one: what Story World reads of the story in the background,
+            separately from what is sent for a reply.</p>
+          <label class="check febig"><input type="checkbox" data-system="steward"> The Steward</label>
+          <label class="check febig"><input type="checkbox" data-system="offstage"> The Offstage</label>
+          <label class="check febig"><input type="checkbox" data-system="takes"> Scene reactions</label>
+          <label class="check febig"><input type="checkbox" data-system="notes"> Auto-lore notes</label>
+        </div>
+      </details>
       <h3>Which messages</h3>
       <label class="check febig"><input type="checkbox" data-place="1"> Your messages</label>
       <label class="check febig"><input type="checkbox" data-place="2"> Replies</label>

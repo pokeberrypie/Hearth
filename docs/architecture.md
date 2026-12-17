@@ -387,3 +387,7 @@ They are all listed in the inventory with their handlers.
 ## Auto-lore provenance (Phase 4, D-0025)
 
 `LoreEntry.from` and `.superseded` (`src/lore.ts`, with `supersedeNotes`/`restoreNotes`). `takeNote` stamps `from`. `setNotesAside` runs from `forgetSteward` when the words change (swipe, regenerate, delete); `bringNotesBack` runs from the swipe route. Writes only the chat's notes book (`notesBookOf`).
+
+## Regex for background readers (Phase 4, D-0026)
+
+`RegexScript.systems` and `applyForSystem` (`src/regex.ts`); `readAs(system, message, depth)` in `src/index.ts`, used by the Steward's passages (and the Apocrypha scene check), the Offstage's readers (`castWantsOf`, `rippleOf`, `stirOf`, `whoIsHere`), `sceneTakes` and `takeNote`. Client: the spell editor's `#sp_systemsFold`, and `scriptToST`/`scriptFromST` carry `systems`.

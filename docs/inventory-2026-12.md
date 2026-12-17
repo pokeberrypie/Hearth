@@ -1159,6 +1159,11 @@ Includes controls in dialogs and hidden sections the crawl could not open: the c
 - **Where it works**
   - `input:checkbox` #sp_display On what is shown
   - `input:checkbox` #sp_prompt On what is sent
+  - `summary`  Story World's readers (#sp_systemsFold; open when any is ticked)
+  - `input:checkbox` [data-system=steward] The Steward
+  - `input:checkbox` [data-system=offstage] The Offstage
+  - `input:checkbox` [data-system=takes] Scene reactions
+  - `input:checkbox` [data-system=notes] Auto-lore notes
 - **Which messages**
   - `input:checkbox`  Your messages [data-place=1]
   - `input:checkbox`  Replies [data-place=2]

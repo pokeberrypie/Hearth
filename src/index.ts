@@ -88,8 +88,8 @@ import { WRITE_SYSTEM, looksWritten, parseWritten, writePrompt } from "./campaig
 import { CAMPAIGNS, campaignById, campaignForPrompt, dreamCampaign, normaliseCampaign, openingBrief,
          type Campaign } from "./campaigns";
 import {
-  PLACEMENT, RUNS_HERE, applies, applyScripts, compileError, matchesOf, normaliseScript, runScript,
-  toSillyTavern as scriptToSillyTavern, type RegexScript,
+  PLACEMENT, RUNS_HERE, applies, applyScripts, applyForSystem, compileError, matchesOf, normaliseScript, runScript,
+  toSillyTavern as scriptToSillyTavern, type RegexScript, type BackgroundSystem,
 } from "./regex";
 
 const DATA = process.env.DATA_DIR ?? "./data";
@@ -5660,7 +5660,7 @@ export async function castWantsOf(chatId: string): Promise<{ goals: number; ende
   const system = "You read a story and say what each of its people wants: the aims they are working toward over days, from who they are and where they stand. You never continue the story and never explain yourself.";
   const prompt = [
     recap ? `How things stood, from the story's latest recap:\n${recap.content.replace(/\s+/g, " ").slice(0, 1500)}` : "",
-    `Where the story is now:\n\n${recent.map((r) => `${r.name ? `${r.name}: ` : ""}${trimmed(storyOnly(r.content), 600)}`).join("\n\n")}`,
+    `Where the story is now:\n\n${recent.map((r: any, i: number, all: any[]) => `${r.name ? `${r.name}: ` : ""}${trimmed(storyOnly(readAs("offstage", r, all.length - 1 - i)), 600)}`).join("\n\n")}`,
     `The player's character: ${player || "the player"} — never someone you choose for.`,
     `The people:\n${members.map(lineFor).join("\n")}`,
     "For each person, as the story now stands:",
@@ -5788,7 +5788,7 @@ export async function sceneTakes(chatId: string): Promise<{ takes: number; error
   const asOf = storyMark();
   const system = "You read a scene and say what each person who was there privately makes of what just happened: what they think, suspect, feel and mean to do about it, as themselves. You never continue the story and never explain yourself.";
   const prompt = [
-    `The scene:\n\n${recent.map((r) => `${r.name ? `${r.name}: ` : ""}${trimmed(storyOnly(r.content), 700)}`).join("\n\n")}`,
+    `The scene:\n\n${recent.map((r: any, i: number, all: any[]) => `${r.name ? `${r.name}: ` : ""}${trimmed(storyOnly(readAs("takes", r, all.length - 1 - i)), 700)}`).join("\n\n")}`,
     `What just happened:\n${fresh.map((e) => `- ${e.title}`).join("\n")}`,
     `The player's character: ${player || "the player"} — never someone you speak for.`,
     `Who was there:\n${there.map(lineFor).join("\n")}`,
@@ -5911,7 +5911,7 @@ async function rippleOf(chatId: string, since: number): Promise<{ landed: number
   const prompt = [
     recap ? `How things stood, from the story's latest recap:\n${recap.content.replace(/\s+/g, " ").slice(0, 1500)}` : "",
     `The player's character: ${player || "the player"}${where ? `, at ${where}` : ""}${here.length ? `, with ${here.join(", ")}` : ""}.`,
-    `Where the story is now:\n\n${recent.map((r) => `${r.name ? `${r.name}: ` : ""}${trimmed(storyOnly(r.content), 500)}`).join("\n\n")}`,
+    `Where the story is now:\n\n${recent.map((r: any, i: number, all: any[]) => `${r.name ? `${r.name}: ` : ""}${trimmed(storyOnly(readAs("offstage", r, all.length - 1 - i)), 500)}`).join("\n\n")}`,
     `What was done out of sight:\n${plots.map((e, i) => `${i + 1}. ${e.subject}${e.subject && whereOf(e.subject) && !here.includes(e.subject) ? ` (at ${whereOf(e.subject)})` : ""}: ${e.title}${dataOf(e).outcome === "failed" ? " (it failed)" : ""}${dataOf(e).fact ? ` — so now: ${dataOf(e).fact}` : ""}`).join("\n")}`,
     `For each of these whose effects would truly reach ${player || "the player's character"} where she is — an order that changes how she is kept, a visitor, a letter, money or men that arrive or stop, someone near her who now acts differently because of it, a decree read out, a debt called in — one line:`,
     "LANDS | its number | how it is first felt where she is, as it would begin in a scene: what happens, who does it, what changes — never who was secretly behind it | in how many days",
@@ -6030,8 +6030,8 @@ async function stirOf(chatId: string, news: string[], from: string | null = null
     dead.size ? `Dead, and wanting nothing: ${[...dead].join("; ")}` : "",
     active.length ? `What some already want:\n${active.slice(0, 12).map((g) => `- ${g.who}: ${g.goal}`).join("\n")}` : "",
     recap ? `How things stood, from the story's latest recap:\n${recap.content.replace(/\s+/g, " ").slice(0, 1500)}` : "",
-    told.length ? `Where the story tells of it:\n\n${told.map((r) => `${r.name ? `${r.name}: ` : ""}${trimmed(storyOnly(r.content))}`).join("\n\n")}` : "",
-    `Where the story is now — only so you know when this is; it is not what you are answering:\n\n${now3.map((r) => `${r.name ? `${r.name}: ` : ""}${trimmed(storyOnly(r.content), 500)}`).join("\n\n")}`,
+    told.length ? `Where the story tells of it:\n\n${told.map((r: any, i: number, all: any[]) => `${r.name ? `${r.name}: ` : ""}${trimmed(storyOnly(readAs("offstage", r, all.length - 1 - i)))}`).join("\n\n")}` : "",
+    `Where the story is now — only so you know when this is; it is not what you are answering:\n\n${now3.map((r: any, i: number, all: any[]) => `${r.name ? `${r.name}: ` : ""}${trimmed(storyOnly(readAs("offstage", r, all.length - 1 - i)), 500)}`).join("\n\n")}`,
     `Answer only what has happened, as listed at the top: ${news.join("; ").slice(0, 400)}`,
     "Name up to six people who would know of it by now and whose wants it changes — those at court, in the household, in the city, the rivals and the heirs; anyone the story or its people would name, not only those listed. For each, one line:",
     "GOAL | their name | what they now want, in a few words | why, from where they stand",
@@ -6676,7 +6676,7 @@ async function whoIsHere(chatId: string, conn: ReturnType<typeof offstageConnect
     `The player's character: ${player || "the player"}`,
     notesFor(lore, 500),
     // Every one of the latest messages, each cut to fit, rather than the tail of the last two.
-    `The story, latest part:\n\n${[...recent].reverse().map((r) => `${r.name ? `${r.name}: ` : ""}${trimmed(storyOnly(r.content))}`).join("\n\n")}`,
+    `The story, latest part:\n\n${[...recent].reverse().map((r: any, i: number, all: any[]) => `${r.name ? `${r.name}: ` : ""}${trimmed(storyOnly(readAs("offstage", r, all.length - 1 - i)))}`).join("\n\n")}`,
     `For each person in the list write one line: HERE | name — if they are physically in the scene with ${player || "the player"} right now — or AWAY | name | where they are, as far as the story or the notes say. The story itself is the surest word, then the latest recap. Nothing else.`,
   ].filter(Boolean).join("\n\n");
   let said = "", thought = "";
@@ -7595,10 +7595,10 @@ async function stewardRun(chat: any, rows: any[], s: Record<string, string>) {
   db.query("UPDATE chats SET steward_at = MAX(steward_at, ?) WHERE id = ?").run(upTo, chat.id);
 
   const me = whoAmI(chat.persona_id);
-  const passages: Passage[] = rows.map((m) => ({
+  const passages: Passage[] = rows.map((m, i) => ({
     id: m.id,
     who: m.role === "user" ? me?.name || "The player" : m.name || "The narrator",
-    text: m.content ?? "",
+    text: readAs("steward", m, rows.length - 1 - i),
   }));
   const cal = calendarOf(chat.id);
   const tracking = s.tracker_source !== "preset";
@@ -8132,7 +8132,7 @@ async function locateTale(chatId: string): Promise<{ asked: boolean; here?: bool
   if (!rows.length) return { asked: false };
   const chat = db.query("SELECT * FROM chats WHERE id = ?").get(chatId) as any;
   const me = whoAmI(chat.persona_id);
-  const passages: Passage[] = rows.map((m) => ({ id: m.id, who: m.role === "user" ? me?.name || "The player" : m.name || "The narrator", text: m.content }));
+  const passages: Passage[] = rows.map((m, i) => ({ id: m.id, who: m.role === "user" ? me?.name || "The player" : m.name || "The narrator", text: readAs("steward", m, rows.length - 1 - i) }));
   const scenes = scenesOf(book).map(({ scene }) => ({ id: scene.id, title: scene.title, setting: scene.setting.slice(0, 80) }));
   const s = getSettings();
   const conn = stewardConnection(s);
@@ -8409,7 +8409,7 @@ export async function takeNote(chatId: string) {
     ...connectionFrom(s),
     model: s.model,
     system: NOTE_SYSTEM,
-    messages: [{ role: "user", content: notePrompt(picked, speaker?.name ?? "Character") }],
+    messages: [{ role: "user", content: notePrompt(picked.map((m: any, i: number) => ({ ...m, content: readAs("notes", m, picked.length - 1 - i) })), speaker?.name ?? "Character") }],
     // A note is a small structured answer, so: no streaming, no reasoning, and
     // a temperature low enough that it reports rather than embroiders.
     sampling: { temperature: 0.2, maxTokens: 400, topP: 1, minP: 0,
@@ -8612,6 +8612,17 @@ function activePresetId(): string | null {
  * or toggled — a script's own on/off switch is left exactly as the person set
  * it.
  */
+/**
+ * A message as a background reader reads it (A11): the scripts chosen for that reader, and only those. `depth` is
+ * from the end of what it reads, the newest 0. No script names a reader unless the user chose it.
+ */
+function readAs(system: BackgroundSystem, m: { role?: string; content?: string | null }, depth = 0): string {
+  const text = String(m.content ?? "");
+  const mine = liveScripts().filter((r) => r.active && r.enabled && r.systems.includes(system));
+  if (!mine.length) return text;
+  return applyForSystem(text, mine, system, m.role === "user" ? PLACEMENT.userInput : PLACEMENT.aiOutput, depth);
+}
+
 function liveScripts(): LiveScript[] {
   const rows = db
     .query(`SELECT r.*, p.name AS preset_name, p.deleted_at AS preset_gone FROM regex_scripts r
