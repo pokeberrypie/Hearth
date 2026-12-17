@@ -104,7 +104,7 @@ if (alive) {
 
 const { serveStatic } = await import("hono/bun");
 const { app, ensureStarterCharacter, markPublic, readAssetsWith } = await import("./index");
-const { provideListener, stopHosting } = await import("./hosting");
+const { provideListener, stopOnSignals } = await import("./hosting");
 const { withLean } = await import("./lean");
 // Compressed and validated on the way out; see src/lean.ts.
 const leanFetch = withLean((req, server) => app.fetch(req, server));
@@ -190,7 +190,7 @@ provideListener((p, host) => {
   const server = publicServe(p + 1, host);
   return { close: () => server.stop(true), port: server.port ?? p + 1 };
 });
-for (const sig of ["exit", "SIGINT", "SIGTERM"] as const) process.on(sig, stopHosting);
+stopOnSignals();
 
 note(`serving ${url}, data in ${dataDir}`);
 openBrowser();

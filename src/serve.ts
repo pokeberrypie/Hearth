@@ -13,7 +13,7 @@ import { app, ensureStarterCharacter, hostKey, markPublic } from "./index";
 import { isLoopback } from "./share";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { provideListener, stopHosting } from "./hosting";
+import { provideListener, stopOnSignals } from "./hosting";
 import { withLean } from "./lean";
 
 // Compressed and validated on the way out; see src/lean.ts.
@@ -132,6 +132,6 @@ provideListener((p, hostname) => {
   // one it bound, so fall back to that rather than to nothing.
   return { close: () => server.stop(true), port: server.port ?? p + 1 };
 });
-for (const sig of ["exit", "SIGINT", "SIGTERM"] as const) process.on(sig, stopHosting);
+stopOnSignals();
 
 export default { port, hostname, fetch: leanFetch, idleTimeout: 255 };

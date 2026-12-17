@@ -178,7 +178,6 @@ export function closeDoor(): DoorState {
 }
 
 // A tunnel is a thing this process is holding open. If the process goes, it
-// goes too, rather than being left running with nothing behind it.
-for (const sig of ["exit", "SIGINT", "SIGTERM"] as const) {
-  process.on(sig, () => { try { child?.kill(); } catch {} });
-}
+// goes too, rather than being left running with nothing behind it. Only on "exit": a signal handler here would
+// stop the signal ending the process (see stopOnSignals in hosting.ts, which turns the signals into an exit).
+process.on("exit", () => { try { child?.kill(); } catch {} });

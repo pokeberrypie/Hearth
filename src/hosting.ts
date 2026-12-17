@@ -130,3 +130,15 @@ export function stopHosting(): void {
   onPort = 0;
   try { c?.close(); } catch {}
 }
+
+/*
+ * Close the socket on the way out — and go out. Listening for SIGINT or SIGTERM replaces the default of ending the
+ * process, so a handler that only tidies up leaves the server running forever: Ctrl+C did nothing, and a test server
+ * told to stop kept answering on its port with the old code. The signals now exit; the "exit" listeners (this one,
+ * and the tunnel's in door.ts) do the tidying.
+ */
+export function stopOnSignals(): void {
+  process.on("exit", stopHosting);
+  process.on("SIGINT", () => process.exit(130));
+  process.on("SIGTERM", () => process.exit(143));
+}
