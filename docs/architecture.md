@@ -1,0 +1,363 @@
+# Hearth — Architecture map
+
+*How Hearth is built, system by system: what each part is responsible for, where its authoritative state lives, who writes it and who reads it, and what happens to it when a reply is swiped, edited, deleted or branched. Written December 2026 from the source (line numbers are as of commit `76afbb6`; they drift — search for the function name). **Read this before changing a system, and update it in the same change when you alter one.** Where this document says "not traced", nobody has checked; do not treat silence as "works".*
+
+Companion documents:
+- [`design-intent.md`](design-intent.md) — what each system is *for*, and the approved rulings. Purpose lives there, mechanism lives here.
+- [`decisions.md`](decisions.md) — why things are the way they are, including rejected proposals.
+- [`issues.md`](issues.md) — known defects, gaps, untested scenarios and the coverage matrix.
+- [`inventory-2026-12.md`](inventory-2026-12.md) — every control, setting, gesture and route (regenerate with `scripts/inventory/`).
+
+---
+
+## 0 · The shape of the whole
+
+One server process holds everything. It is a [Hono](https://hono.dev) app with ~233 routes in `src/index.ts`, over one SQLite database (`hearth.db` in the data folder). There are no accounts and no other services; model providers and ElevenLabs are called directly with keys kept in the same database.
+
+| Platform | Entry point | Database driver | Notes |
+|---|---|---|---|
+| Desktop, from a checkout | `src/serve.ts` (`bun run src/serve.ts`; `Hearth.bat`, `start.ps1`, `start.sh`) | `bun:sqlite` via `src/db.ts` | Port 7870 by default; the tunnel's listener is port+1 on loopback. |
+| Desktop, installed | `src/desktop.ts` → `Hearth.exe` (built by `scripts/build-desktop.ts`, installer by `scripts/build-installer.ts` + `installer/hearth.iss`) | `bun:sqlite` | Frontend embedded via `embedded.generated.ts`. Single-instance: a second launch opens the browser at the first. |
+| Android | `mobile/server/serve.mobile.ts` under nodejs-mobile, inside the APK built by `mobile/patch/build-apk.sh` | sql.js via `mobile/server/db.mobile.ts`, with crash recovery in `dbrecover.ts` | Same `src/` code, bundled by `mobile/build.mjs`. No cloudflared: hosting is the network listener only. |
+
+Everything below runs in that one process. The page (`public/`) is plain JavaScript, no framework, no build step.
+
+```mermaid
+flowchart LR
+  subgraph Page["public/ (the page)"]
+    app[app.js<br/>chat, library, settings, table]
+    sw[storyworld.js]
+    call[call.js]
+    music[music.js]
+    av[avatar*.js]
+  end
+  subgraph Server["src/index.ts (Hono routes)"]
+    gen[generate pipeline]
+    bg[background readers:<br/>Steward · auto-lore · Offstage · scene takes]
+    gate[guest gate]
+  end
+  db[(hearth.db)]
+  prov[model providers]
+  el[ElevenLabs]
+  Page -- /api --> gate --> Server
+  gen --> prov
+  bg --> prov
+  call --> el
+  Server <--> db
+```
+
+### Process lifecycle
+- **Start:** `openLibrary()` (`src/db.ts`) → copies the library aside if the schema level rose (§13) → `CREATE` → additive `ALTER`s → the server listens.
+- **Stop:** `stopOnSignals()` (`src/hosting.ts`). SIGINT and SIGTERM exit the process. The `"exit"` listeners close the hosting socket (`stopHosting`) and the cloudflared child (`door.ts`). Before December 2026 the signals were swallowed and the process never exited; see `decisions.md` D-0003.
+- **Test servers** are started only through `scripts/test-server.sh`. See CLAUDE.md.
+
+---
+
+## 1 · Chat core: messages, swipes, edits, deletes, branches
+
+**Responsible for:** the transcript, which is the canonical record everything else derives from.
+
+| | |
+|---|---|
+| Files | `src/index.ts` (routes at ~765–2700), `src/prompt.ts` (`stripSpeakerPrefix`, macros), `public/app.js` |
+| Tables | `chats`, `messages` (`swipes` JSON + `swipe_index`; the selected swipe's text is `content`), `chat_members` |
+| Entry points | `POST /chats/:id/generate` (1449), `POST /messages/:id/swipe` (1898), `PUT /messages/:id` (2009), `DELETE /messages/:id` (1064), `POST /messages/delete` (1051), `POST /messages/:id/branch` (2525), `POST /chats/:id/carry-on` (2678) |
+
+**The selected swipe is canonical** (ruling 6). Every derived record that came from a reply carries a `message_id`, and the four transcript operations act on derived state as follows. *This is the current implementation, not the ruled target. Gaps are listed in `issues.md`.*
+
+| Operation | What happens to derived state today |
+|---|---|
+| **Swipe away** (`/messages/:id/swipe`, 1904) | `forgetSteward([id])` marks undone every chronicle entry with that `message_id` and source `steward`/`narrator`/`offstage`, rewinds `steward_at`, rewinds the Offstage day, puts news that reply "brought in" back on the road, and releases threats it played. **Swiping back does not restore them** (I-D7). npcs and `chats.location` from `[[npc:]]`/`[[scene:]]` have no provenance and stay (I-D6). |
+| **Edit** (`PUT /messages/:id`, 2024–2040) | `forgetSteward([id], true, false)` undoes only the Steward's own reading, then **targeted** undo: an entry with `evidence` goes only if its evidence was in the old text and not the new; an opening time-skip goes only if the opening clause changed; narrator marks go only if the marks changed. A typo fix therefore keeps everything (ruling 6). |
+| **Delete** (1051/1064) | `forgetSteward(ids, false)` (narrator marks included), then the rows are deleted. |
+| **Branch** (2525) | New chat; messages copied with **new ids** mapped by `kept: Map<old,new>`; the chronicle is copied through `forBranch(…, kept, cutoff)` so entries follow their messages; members, lorebook links and live npcs are copied (npcs **without** provenance — they are not filtered by the cut-off); `steward_at`/`offstage_day` are recomputed; the branch gets its own notes book. Fights are not copied. |
+| **Carry on** (2678) | A fresh chat seeded with a recap. Not traced in detail. |
+
+`tieNarration()` (8879) attaches narrator-source chronicle entries written during a generation to the saved message id, so the operations above can find them.
+
+**Tests:** `generate`, `turns`, `editkeeps`, `deathswipe`, `swipecap`, `branchlinks`, `groupchat`, `speakers`, `namedturns`, `carryon`, `chatio`, `cutoff`, `thinking`, `dialogue`.
+
+---
+
+## 2 · The generation pipeline
+
+**Responsible for:** turning the chat and everything known about it into one model request, streaming the reply, and handing the saved reply to the background readers.
+
+```mermaid
+sequenceDiagram
+  participant P as Page
+  participant G as /generate
+  participant A as assemble()
+  participant M as Model
+  participant B as Background
+  P->>G: send / swipe / continue
+  G->>A: chat, mode, speaker
+  A-->>G: messages + inspect notes
+  G->>M: request (preset sampling, regex on history)
+  M-->>G: stream
+  G->>G: dice, checks, [[verbs]] (tabletop), extension reply hook
+  G->>G: save (insert / swipe / continue) + tieNarration
+  G-)B: takeNote (auto-lore)
+  G-)B: stewardTurn (→ sceneTakes)
+  G->>G: threat played, settleNews
+  G-)B: offstageTurn (when a day has turned)
+```
+
+**`assemble()`** (`index.ts` 3203) builds the request:
+1. **Parts** from the card (`buildParts`, `prompt.ts` 92):
+   - `main` is the card's `system_prompt`, or Hearth's framing;
+   - description, personality, scenario, persona, examples;
+   - lore before and after. Lore is activated from the transcript by `lore.ts` `activate`/`place`.
+2. **The active preset's block list orders everything** (3311–3415). `chatHistory` is the seam: blocks before it form the system prompt, blocks after it follow the transcript. Marker blocks stand in for the parts. Custom blocks are inserted as written.
+   - **Known defect I-D1:** the preset's own `main` content and its `jailbreak`/PHI content are ignored. `main` always comes from the card or Hearth, and PHI from `buildPostHistory(char)`.
+3. **The transcript**, with model-facing regex applied to narrator history only (`liveScripts`/`applyScripts`, ~3458), depth-positioned lore spliced in, and author's notes.
+4. **After the transcript:**
+   - card post-history instructions;
+   - the dice brief;
+   - then **one block**:
+     - at the table: "The table" (sheets, party, fight, tale);
+     - otherwise: Story World (`worldBrief`, which includes recall), "Who is playing" (the roster) and "Where the story is headed" (`taleBrief`, Apocrypha);
+   - then "Hands off the players" and per-reply guidance.
+5. **Inspect:** every section is recorded with `note(label, text)` and served by `POST /chats/:id/inspect` (3809). This is the reliable way to test prompt assembly without a model call.
+
+**Providers:** `src/providers.ts` (request builders per wire format, streaming, reasoning effort), `src/models.ts` (local price table), the connection from settings via the `connection` helper at the top of `index.ts`. Custom OpenAI-compatible endpoints: `customendpoint.test.ts`.
+
+**Extensions:** `src/extensions.ts`, `src/extinstall.ts`. The server half gets hooks around the prompt and the reply before it is saved (1547–1802); the client half runs in the page.
+
+**Tests:** `prompt` (76), `promptorder`, `presetmarkers`, `planblocks`, `generate`, `inspectspeaker`, `extensions`, `extinstall`, `customendpoint`, `thinking`, `worldfit`.
+
+---
+
+## 3 · Library: characters, personas, cards
+
+| | |
+|---|---|
+| Files | `src/cards.ts` (PNG `chara`/`ccv3` and JSON reading), `src/starter.ts`, `src/localfs.ts` + `src/backup.ts` (SillyTavern folder import), `public/guided.js`, `public/avatar*.js`, `src/avatar.ts` |
+| Tables | `characters` (`world` = story / tabletop / both; `raw_card` keeps the imported JSON; `voice`; `default_persona_id`), `personas` (`world`, `voice`) |
+| Producers | Import (cards, ST folders, backups), the editor, guided description, the avatar maker |
+| Consumers | Prompt assembly, group membership, the shelf, the Steward/Offstage (as members), voice |
+
+- **Classification is compatibility, not mode** (ruling 1). `worldWhere()` filters lists by the global mode.
+- **Export loses fields** (I-D4: `character_book` and other fields are not round-tripped). `raw_card` holds the original and is the likely recovery source. Phase 1.
+- **Delete** soft-deletes into the bin (§12).
+
+**Tests:** `cards`, `characteredit`, `starter`, `imports`, `guided`, `avatar`, `avatarparts`, `charges`, `ownemblems`.
+
+---
+
+## 4 · Presets and regex
+
+| | |
+|---|---|
+| Files | `src/presets.ts` (`PRESET_FIELDS`, import of ST presets including marker blocks), `src/tablepreset.ts` (the table's own preset), `src/regex.ts` |
+| Tables | `presets` (`data` JSON: sampling plus the block list), `regex_scripts` (`preset_id` binds a script to a preset) |
+| Consumers | `assemble()` (block order, sampling), `withPreset` (9603), and the page (display regex) |
+
+- **Regex**: each ST script has two switches, `promptOnly` (what the model is sent) and `markdownOnly` (what you see). Model-facing scripts apply to **narrator history only**. Background systems (Steward, Offstage, auto-lore) receive **raw text**, and no regex reaches them. Ruling 10 approves per-system configuration; Phase 4.
+- `storyOnly()` (used for voice and display) keeps the text *inside* stripped tags (I-D12).
+
+**Tests:** `presetmarkers`, `promptorder`, `planblocks`, `regex`, `sliders`.
+
+---
+
+## 5 · Bookshelf: Archives (lorebooks), auto-lore, Apocrypha
+
+| System | Files | Tables | Producer | Consumer |
+|---|---|---|---|---|
+| **Archives** | `src/lore.ts` (activation, placement; ST field names kept) | `lorebooks` (`entries` JSON, `world`, `deleted_at`), `lorebook_links` (scope `chat` / `character` / global) | The user; import (embedded `character_book`); `frombook.ts` makes campaigns from a book | `assemble()` via `loreInPlay` + `activate` |
+| **Auto-lore** | `src/autolore.ts`; `takeNote()` (`index.ts` 7904) | Entries appended to the chat's **notes book** (a lorebook linked with scope `chat`; `ownNotesBook`) | `takeNote` after a reply, on the cadence in settings (`auto_lore_every`, `auto_lore_scope`) | Lore activation, like any entry |
+| **Apocrypha** | `src/apocrypha.ts`; `taleBrief`, `locateTale` (7649) | `apocrypha` (`steering`), `chats.apocrypha` | The user; `/apocrypha/advance`, `/apocrypha/locate` | `assemble()`: the narrator sees only the current scene |
+
+- **Auto-lore has no provenance.** Notes do not record which messages they came from, so a swipe, edit or delete cannot supersede them (ruling 7 gap; `issues.md` I-AL1).
+- **Lorebook deletion** is a `deleted_at` soft delete outside the bin, so it cannot be restored from the UI (I-D5 family; Phase 1).
+
+**Tests:** `lore` (48), `autolore`, `notesbook`, `twobooks`, `frombook`, `apocrypha`, `apocryphaio`, `planblocks`, `grimoire`.
+
+---
+
+## 6 · Story World
+
+Story World is several readers and one ledger. **The chronicle is the authoritative typed record** of what has happened in a chat. Everything else either writes entries into it or reads it.
+
+```mermaid
+flowchart TB
+  T[transcript<br/>selected swipes] --> St[Steward<br/>steward.ts / stewardRun]
+  T --> Nv["narrator [[marks]]<br/>verbs.ts / applyVerbs"]
+  St --> C[(chronicle)]
+  Nv --> C
+  Nv --> N[(npcs = running cast)]
+  Nv --> L[chats.location]
+  U[user edits in Story World] --> C
+  C --> Off[Offstage<br/>offstage.ts / offstageTurn]
+  Off --> C
+  C --> W[whispers.ts<br/>who knows what]
+  C --> R[recall.ts]
+  C --> WB[worldBrief → prompt]
+  N --> WB
+  R --> WB
+  C --> SWUI[storyworld.js]
+  St --> Takes[sceneTakes<br/>reactions of people present]
+  Takes --> C
+```
+
+### 6.1 The chronicle — `src/chronicle.ts`
+- **Table:** `chronicle`, one row per entry. Columns:
+  - `kind` (`KINDS`, line 28): `event`, `time`, `set`, `status`, `bond`, `faction`, `standing`, `thread`, `scene`, `agenda`, `offstage`, `hook`, `consequence`, `threat`, `news`, `trait`, `knows`, `take`, …;
+  - `source` (`user`, `scene`, `steward`, `narrator`, `offstage`);
+  - `message_id`;
+  - `undone_at`;
+  - `data` JSON.
+- **Derivations** (pure functions): `live()`; the clock (`clockOf`, with the calendar in `calendar.ts`); statuses, bonds, factions and standing, threads; `forBranch` (copy across a branch); `Sealed` (what a spoiler-free view gets).
+- **Undo is a column, not a delete.** `undone_at` hides an entry; `undoEntry` sets it.
+  - `POST /chronicle/:id/restore` (4814) clears it, but **no control in the page calls it** (I-R2).
+  - Swipe reselection doesn't restore anything (I-D7).
+- **Routes:**
+  - `GET`/`POST /chats/:id/chronicle`;
+  - `POST /chronicle/:id/{correct,undo,restore,accept,reveal,hide}`;
+  - `POST /undo` (the page's undo toast).
+
+### 6.2 The Steward — `src/steward.ts`, `stewardRun` (`index.ts` 7228), `stewardTurn` (7432)
+- A second model call after replies, on a cadence (`steward_at` marks how far it has read). It reads new messages and writes typed entries in a fixed `KEY | field | field` line format (`fields.ts` tolerates model drift).
+- It **only proposes** "scene done"; it never decides the plan.
+- After a reading, `sceneTakes` (5444) asks for in-character reactions from people present.
+- **Tests:** `steward` (52), `stewardrun` (46), `fields`, `scenetakes`, `openingtime`, `untimed`.
+
+### 6.3 People — the running cast (ruling 2)
+
+| Layer | Where | Producer |
+|---|---|---|
+| Library | `characters` | The user |
+| Group membership (speakers) | `chat_members` (`muted` = away) | The user |
+| **Running cast** (met / known of, beyond the speakers) | `npcs` (per chat: `name`, `brief`, `avatar`, `deleted_at`) | Added only by `[[npc:]]` in `applyVerbs` (tabletop only, today). The user edits and hides them (`PUT`/`DELETE /npcs/:id`) but cannot add one. Read by `GET /chats/:id/npcs` |
+| Founder | `chats.character_id` | |
+| Player | `chats.persona_id` | |
+| Presence | `inSceneByRecord` / `inScene` (derived from the chronicle and location) | |
+| Who is a person | `persons.ts` (filters statuses that are not people) | |
+
+- **Readers:** `peopleOf(chat)` returns members + npcs + the player. `peopleOfChat` adds people named in statuses and bonds, minus outsiders and non-people. It is used by the Offstage.
+- **Not merged:** branch `wip/world-cast` adds provenance and "known of / met" to `npcs`. It is under review, not approved; see `issues.md` Phase 2 and `decisions.md` D-0012.
+
+### 6.4 Whispers, news and the Offstage
+- `src/whispers.ts`: knowledge records pointing at chronicle entries: who knows, from whom, how garbled. Rumours spread from here (`retell`, `rateGossip`).
+- `src/offstage.ts` + `offstageTurn` (6420): when a story day turns, people nobody is watching act on their aims. Results are `offstage` entries plus threats and news. News is "settled" by the next reply (`settleNews`) or offered again.
+- **Tests:** `offstage` (130), `offstagerace`, `whispers`, `world`, `tableworld`.
+
+### 6.5 Recall — `src/recall.ts`
+Picks what from the chronicle and bonds to remind the narrator of for this scene. Not a store of its own. **Tests:** `recall`.
+
+### 6.6 The page — `public/storyworld.js`
+Reads `/chats/:id/chronicle` and related routes; shows time, events, statuses, bonds, factions, threads and people. Opened from the date in the chat header (protected interaction).
+
+---
+
+## 7 · Tabletop
+
+| | |
+|---|---|
+| Files | `src/tabletop.ts` (sheets, the light system), `src/kits.ts` (user classes and races), `src/dice.ts`, `src/fight.ts`, `src/verbs.ts` (`[[npc:]]`, `[[scene:]]`, `[[fight:]]`, …), `src/campaigns.ts`, `src/campaignwrite.ts`, `src/frombook.ts`, `src/difficulty.ts`, `src/tablepreset.ts`, `src/heraldry.ts` |
+| Tables | `sheets`, `kits`, `rolls`, `chats.fight`, `chats.campaign`, `chats.location`, `npcs` |
+| Mode gate | `getSettings().mode === "tabletop"` around `applyVerbs` (1796), plus table-only routes and UI |
+
+- **Mechanics stay at the table** (ruling 1): dice by default, HP, turns, fights, locked edits (`editsLocked`, 1021), capped swipes (`swipeAllowance`, 8770).
+- **Mode-neutral world features** (persistent NPCs, location, faction standing, ambience) are currently reachable mostly through tabletop verbs. Making them work in Story mode is Phase 4.
+- Deleting a built-in kind is unrecoverable (I-D5).
+
+**Tests:** `tabletop`, `sheets`, `sheetreroll`, `kits`, `dice`, `dicerender`, `fight`, `verbs`, `storyverbs`, `campaigns`, `campaignwrite`, `difficulty`, `heraldry`, `tablelife`, `tablefeed`, `swipecap`, `deathswipe`, `modeswitch`.
+
+---
+
+## 8 · Multiplayer (Together)
+
+| | |
+|---|---|
+| Files | `src/share.ts` (shares, seats, what a guest may touch), `src/door.ts` (cloudflared quick tunnel), `src/hosting.ts` (network listener), `src/passport.ts` (a seat carried across tunnel addresses), `src/lean.ts` (compression for guests), `index.ts` gate at ~255–345 |
+| Tables | `shares` (`open`, `taking_turns`, `turn_player_id`), `players` (seat tokens) |
+
+**The gate:**
+- A request is **public** if it arrived on the tunnel's or the network listener's socket (`markPublic`, 154). This is not a header check.
+- A public `/api/*` request needs:
+  - a player token whose row exists;
+  - a share that exists and is open (`share.open === 1`);
+  - a constant-time token match;
+  - and then `guestMayTouch(method, path)`, an **allow-list**.
+- **`/uploads/*`** (~338) checks the player token but **not** `share.open`, and not whether the file belongs to this table (I-D2; Phase 1). `/table/state` and the closed-table sync answer 400 after closing (I-D8).
+
+**Tests:** `share`, `multiplayer`, `sharedtable`, `passport`, `pairing`, `hosting`, `hostkey`, `lean`, `signals`.
+
+---
+
+## 9 · Voice, calls and music
+- `src/voice.ts`: what a reply says aloud (no thinking, markup or marks). ElevenLabs TTS and STT via `/voice/*`. The page side is `public/call.js` (hands-free call). Keys are injected through settings.
+- `src/music.ts` + `public/music.js`: the user's own files in the `tracks` table, a playlist per chat (`chats.music`), ranged serving.
+- `src/scenery.ts`: matches `[[scene:]]` text to ambience and wallpaper (`chats.ambience`).
+- **Multiplayer atmosphere and paid voice:** host-configurable sharing is approved (ruling 11) and not built. Phase 4.
+
+**Tests:** `voice`, `music`, `scenery`.
+
+---
+
+## 10 · Connections and models
+- Settings keys hold provider, model, keys (`KEY_FIELDS`), sampling defaults and per-feature toggles.
+- **Background systems use the primary connection today.** Per-system models with a central overview are approved (ruling 10); Phase 4.
+
+---
+
+## 11 · Settings
+- **Table:** `settings` (key, value strings). Defaults live in `src/schema.ts`.
+- **Read:** `getSettings()` / `getSetting()` (`db.ts`).
+- **Write:** `PUT /settings`. The settings page is in `app.js`.
+- Inventory §6 lists every key and where it is edited.
+- **Secrets** (provider and ElevenLabs keys) live in this table in plain text. The full secret-storage audit is Phase 1.
+
+---
+
+## 12 · Recycle bin, backup, import and export
+
+| | |
+|---|---|
+| Bin | `BIN_TABLES = ["characters","chats","personas","presets"]` (`index.ts` 2846). `deleted_at` is set on delete; restore clears it (2942). Kits, lorebooks and regex scripts are deleted **outside** the bin (Phase 1: ruling 9). |
+| Backup | `src/backup.ts`, `restoreHearth` (9800). Backups currently include keys (ruling 11: default to credential-free; Phase 1). |
+| Import | SillyTavern folders or archives (`localfs.ts`, `backup.ts`), cards (`cards.ts`), presets (`presets.ts`), regex. |
+| Export | Chat (`/chats/:id/export`), card (loses fields, I-D4), backup. |
+
+**Tests:** `restore`, `imports`, `chatio`, `cards`, `badinput`.
+
+---
+
+## 13 · Persistence, migrations and recovery
+- **Schema:** `src/schema.ts`, shared by desktop and Android:
+  - `CREATE_TABLES` and friends;
+  - `ALTER_TABLES` (additive only; a test forbids drop/rename/update/delete);
+  - settings defaults.
+- **Levels** (`src/upgrade.ts`):
+  - `SCHEMA_LEVEL` (now 3). When a library's stored level is lower, it is copied to `hearth.db.before-level-N` **before** any migration runs, on both platforms.
+  - `SHAPE_AT_LEVEL` plus its test make it impossible to add a migration without raising the level (D-0004).
+  - An older Hearth opening a newer library ignores what it doesn't know.
+- **Android** also keeps a last-known-good snapshot and recovers torn writes (`mobile/server/dbrecover.ts`).
+- **Per-request memory:** `src/memory.ts` (caches by chat; cleared by tests).
+
+**Tests:** `upgrade`, `mobile/server/dbrecover`, `mobilesafe`, `phonesafe`, `settingsedge`.
+
+---
+
+## 14 · The page
+`public/index.html` (2,258 lines of markup and style), `public/app.js` (12,413 lines: library, chat, settings, table, shelf, launcher), plus `storyworld.js`, `call.js`, `music.js`, `guided.js`, `avatar*.js`, `hearthfire.js` (the loading screen).
+
+**Protected interface elements** (ruling 12):
+- the radial launcher;
+- the bookshelf;
+- the mode transition;
+- the title (mode switch at home, rename in a chat);
+- the date (opens Story World);
+- the existing gestures.
+
+They are all listed in the inventory with their handlers.
+
+---
+
+## 15 · Cross-cutting: what every system must respect
+1. **The selected reply is canonical.** Derived state carries a `message_id` and follows its message through swipe, edit, delete and branch (§1).
+2. **User-authored state is never removed by anything automatic** (source `user`, manual npcs, curated lore).
+3. **Knowledge boundaries** (design-intent §3): the narrator knows what it needs; an NPC knows what they witnessed or were told; spoiler-free is presentation only.
+4. **Guests see an allow-list** (§8).
+5. **Migrations are additive and leveled** (§13).

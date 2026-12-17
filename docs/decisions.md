@@ -1,0 +1,221 @@
+# Hearth — Architectural decision history
+
+*Why Hearth is the way it is. Each record has a status, the reason, the systems it affects and the constraints it puts on future work. **Rejected proposals are kept on purpose, so they are not proposed again.** Add a record whenever a structural choice is made or turned down. Never change a record's status from "rejected" or "approved" without the author's ruling; supersede it with a new record instead.*
+
+**Status vocabulary**
+
+| Status | Meaning |
+|---|---|
+| **Approved** | The author ruled it. Binding. |
+| **Implementation** | A choice made while building something approved, within its ruling. Open to review; not a ruling. |
+| **Proposed** | A suggestion awaiting a ruling. Not to be built as if approved. |
+| **Rejected** | Turned down by the author. Do not re-propose without new evidence, and then say what is new. |
+| **Superseded** | Replaced by the record named. |
+
+The rulings themselves, in full, are in [`design-intent.md`](design-intent.md). This file records the decisions and their reasons. The rulings of December 2026 are cited as R1–R12, by their number in the directive.
+
+---
+
+## Approved
+
+### D-0001 · Story and Tabletop are global modes · Approved (R1)
+- **Decision:**
+  - The mode is global and chosen at the title.
+  - Entering a conversation exclusive to the other mode plays the animated transition.
+  - Classification (story / tabletop / both) is compatibility.
+  - "Both" characters cause no transition.
+  - The Table panel in Story mode stays the way into Tabletop.
+  - Tabletop-only management (Kinds) is hidden in Story mode.
+- **Why:** the two rooms are different experiences with a deliberate threshold between them.
+- **Affects:** `app.js` mode switching, `worldWhere()`, every mode-gated route and verb.
+- **Constraint:** no per-conversation mode (D-0101). Mode-neutral world features (persistent NPCs, location, faction standing, ambience) must work in both modes **from one state**; mechanics stay at the table.
+
+### D-0002 · The running cast is the people foundation · Approved (R2)
+- **Decision:** `npcs` plus `chat_members` are Story World's people.
+- **Keep distinct:**
+  - library membership;
+  - world membership;
+  - group (speaking) membership;
+  - scene presence;
+  - speaking participation;
+  - Offstage relevance;
+  - individual knowledge.
+
+  Known-of ≠ met ≠ present.
+- **Why:** this infrastructure already exists and is read by the prompt, the Steward and the Offstage. A second registry would split the truth.
+- **Constraint:** no new people registry (D-0102).
+
+### D-0003 · A signal stops the server · Implementation (Phase 0, commit `6c0c553`)
+- **Decision:** SIGINT and SIGTERM call `process.exit`. Cleanup lives on `"exit"` (`stopOnSignals` in `hosting.ts`).
+- **Why:** registering a signal listener cancels the runtime's default exit. The previous handlers tidied up and never exited, so Ctrl+C did nothing and a test server told to stop kept running. That caused the stale-server incident (`issues.md` I-P1).
+- **Affects:** `serve.ts`, `desktop.ts`, `door.ts`, `hosting.ts`.
+- **Constraint:** never add a SIGINT/SIGTERM listener that does not exit. Put cleanup on `"exit"`.
+
+### D-0004 · Every migration raises the schema level · Implementation (Phase 0, commit `76afbb6`)
+- **Decision:** `SHAPE_AT_LEVEL` records the schema's size per level, and a test fails if the schema grows without a level bump. Level raised to 3.
+- **Why:** the copy taken before a migration (`hearth.db.before-level-N`) only happens on a level change. Eight columns had arrived without one. R-Part IV requires a recovery point before migrations.
+- **Constraint:** a schema change must raise `SCHEMA_LEVEL` and record its shape. Migrations stay additive (existing test).
+
+### D-0005 · Identity linking of cards to story people · Approved (R3)
+- **Decision:**
+  - Remove the name-only library fallback.
+  - A shared previous conversation is **not** definitive, because alternate universes exist.
+  - Tags are supporting evidence only.
+  - Current-conversation evidence comes first.
+  - When a card can't be linked reliably, use the story's own NPC information and lore.
+  - Preserve aliases.
+  - Distinguish versions of the same character.
+- **Affects:** `wip/world-cast` (`cardOf`, `cardOfThisStory`). Phase 2.
+
+### D-0006 · Census of people from the story's sources · Approved with conditions (R4)
+- **Decision:** discover people from:
+  - character descriptions;
+  - linked lorebooks;
+  - relationships, aims and takes;
+  - appropriate Apocrypha.
+- **Conditions:**
+  - Reuse the Steward and the cast.
+  - No unrelated library scanning.
+  - Run only when a source changes.
+  - Existence ≠ relevance.
+  - Not every incidental name.
+  - Never as speaking members.
+  - Preserve Apocrypha's current-scene and spoiler boundaries.
+  - Reconcile with existing campaign lore.
+  - No approval step for ordinary discoveries.
+  - Ask only about genuine ambiguity after consulting evidence.
+  - No administrative workflow.
+- **Phase:** 4 (after the cast review).
+
+### D-0007 · Contradictions are reconciled against evidence · Approved (R5)
+- **Priority:**
+  1. User lore and authoritative sources over model assumptions.
+  2. The user's alternate-universe lore over franchise canon.
+- **Rules:**
+  - Uncertainty is preserved.
+  - Unsupported relationships don't propagate.
+  - Omission on re-reading is not contradiction.
+- **Example:** Arwyn sister/mother. Reconcile against the evidence first. Do not frame it as a question for the author before doing so.
+
+### D-0008 · The selected reply is canonical · Approved (R6)
+- **Decision:**
+  - Effects of a replaced reply deactivate unless supported elsewhere.
+  - Reselecting restores them **without** Steward rediscovery.
+  - This covers NPCs, locations and scenes, events, statuses, knowledge and witnesses, relationships, objectives, derived memories and lore, and tabletop state.
+  - Reversible, repeatable, no duplicates.
+  - Typo edits don't invalidate.
+  - Manual corrections, hidden NPCs, explicit undo and branch independence are preserved.
+- **Current state:** `architecture.md` §1. Gaps: `issues.md` I-D6, I-D7, I-AL1.
+
+### D-0009 · Auto-lore supersession · Approved (R7)
+- **Decision:**
+  - Invalidated notes are marked superseded, not destroyed, and excluded from recall and context.
+  - They are recoverable on source restore without duplicates.
+  - Curated lore is never silently removed.
+  - Auto-lore, the Steward and the Archives stay distinct systems (D-0105).
+
+### D-0010 · Knowledge boundaries · Approved (R8)
+- **Decision:**
+  - The narrator keeps what it needs.
+  - Characters act only on what they know or could infer.
+  - Private aims are attributed.
+  - Presence ≠ witnessed everything.
+  - Uncertainty stays uncertain.
+  - Spoiler-free is user-facing only.
+
+### D-0011 · Recovery extends the existing recycle bin · Approved (R9)
+- **Decision:**
+  - Extend `BIN_TABLES`; no new recovery system.
+  - Distinguish restore, reset-to-built-in and permanent delete.
+  - Cover classes, races, lorebooks, regex and others.
+  - Investigate restoring references.
+  - Never silently remove user content.
+- **Phase:** 1.
+
+### D-0012 · Cast rework stays isolated until reviewed · Approved process (Part IV, Phase 2)
+- **Decision:** `wip/world-cast` is corrected (per D-0005, D-0008), reviewed and **not merged** without approval.
+- **Known blockers:**
+  - the name-only fallback;
+  - `stillNamed` (superseded by semantic edit handling);
+  - no schema-level bump (D-0004 now enforces it).
+
+### D-0013 · Connections, presets and regex · Approved (R10)
+- **Approved:**
+  - Background models.
+  - A central model overview with inheritance.
+  - An independent scene-reactions toggle.
+  - Configurable regex per background system (not indiscriminate).
+  - The display/model regex separation stays.
+  - Optional Hearth preset markers.
+  - SillyTavern compatibility and default placement stay.
+- **Imported presets:** imported preset content must not be ignored. Hearth keeps its orchestration while respecting enabled user blocks and override behavior. This makes I-D1 a defect, not a design choice.
+- **Low priority:** the STT picker.
+
+### D-0014 · Backups, secrets and multiplayer privacy · Approved (R11)
+- **Backups:** the default portable backup excludes secrets. A credential-inclusive option is explained plainly. All secret storage is audited.
+- **Multiplayer:**
+  - Atmosphere and paid voice are independently host-configurable, with individual playback.
+  - Closing a table revokes access.
+  - A valid invitation or cookie does not grant unrelated library content or private host information.
+
+### D-0015 · Interface protection · Approved (R12)
+- **Protected:**
+  - the radial launcher (geometry, icons, opening animation);
+  - the physical bookshelf;
+  - the animated transition;
+  - the home title mode switch;
+  - the chat title rename;
+  - date → Story World;
+  - the existing contextual controls and gestures.
+- **Open:**
+  - panel organisation;
+  - mobile ergonomics;
+  - readability and density;
+  - styling. The colour scheme need not be preserved.
+- Hearth is mobile-first.
+- **Deferred:** the visual redesign (Phase 6). Its direction: ornate immersive fantasy, elven tavern plus Art Deco, not a minimal dashboard.
+
+---
+
+## Rejected — do not re-propose
+
+### D-0101 · Per-conversation mode · Rejected
+The audit's B3 proposed letting each chat carry its own mode. **Rejected:** modes are global (D-0001). Cross-mode navigation is handled by the transition, not by changing the mode model.
+
+### D-0102 · A new character membership / approval workflow · Rejected
+- **What was proposed:** an audit proposal (rev 2 §6.6, "recruit library characters") for a separate world-membership registry, populated from the library and approved by the user.
+- **Why rejected:**
+  - It duplicated the running cast.
+  - It would pull unrelated library characters into stories.
+  - It added an administrative burden.
+- **Instead:** D-0002, D-0006.
+
+### D-0103 · Retiring objectives on scene change or a new day · Rejected
+Intentions have horizons. A scene change never retires a significant objective. At most an *immediate* intention may be proposed for retirement.
+
+### D-0104 · "Mention = address" for speaker selection · Rejected
+Naming someone is not speaking to them. Speaker selection should read who is addressed (contextual selection, Phase 4).
+
+### D-0105 · Merging auto-lore into the Steward to save calls · Rejected
+They are different products: prose for recall versus typed state. They stay distinct.
+
+### D-0106 · Restricting narrator knowledge · Rejected
+The narrator keeps what it needs to orchestrate. Spoiler-free presentation is for the user only.
+
+### D-0107 · Witness fallback to "everyone present" · Rejected
+When the record can't say who saw something, the answer is "unknown", never "everyone present".
+
+### D-0108 · Apocrypha as a repository of character beliefs · Rejected
+Apocrypha is authorial guidance (the plan). Authorial intent, objective world state and individual knowledge are kept apart.
+
+### D-0109 · Name-only matching of story people to library cards · Rejected (R3)
+It was built on `wip/world-cast` as the last fallback in `cardOf`. It must be removed (D-0005).
+
+---
+
+## Open questions
+
+Only those not settled by R1–R12. Do not re-ask settled ones.
+
+- **Q-1:** Exactly how reselecting a swipe restores effects: re-activating undone rows, or keeping per-swipe derived state. This is a design choice inside D-0008, for the Phase 2/4 review.
+- **Q-2:** How restoring a binned item should restore references to it (for example, a restored lorebook's links). R9 says "investigate"; to be reported in Phase 1.

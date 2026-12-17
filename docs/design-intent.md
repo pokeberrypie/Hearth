@@ -1,146 +1,251 @@
 # Hearth — Design intent
 
-*The standing record of what each part of Hearth is for, and the rulings that protect it. Started December 2026 from the author's rulings during the application audit. Update it whenever a ruling is made. When code and this document disagree, the code is wrong or this document is out of date: ask, don't guess.*
+*What each part of Hearth is for, and the author's rulings that protect it. Started in December 2026 from the author's rulings during the application audit. Restructured the same month for the final rulings (R1–R12). **When code and this document disagree, either the code is wrong or this document is out of date. Ask; don't guess.***
 
-How to use it:
-- **Before proposing a change**, find the system here and check the proposal against its purpose and its "never" list.
-- **Before adding a registry, table, workflow or setting**, find what already exists (§2 lists the existing people infrastructure, which was overlooked once).
-- **Rulings are not a work order.** A ruling says what a system must be if it is changed. It does not authorise building every enhancement it permits.
+## How to use this document
+
+- **Before proposing a change:**
+  - Find the system here and check the proposal against its purpose and its "never" list.
+  - Then check [`decisions.md`](decisions.md): a rejected proposal must not come back.
+- **Before adding a registry, table, tracker, workflow, setting or subsystem:**
+  - Trace what already exists: [`architecture.md`](architecture.md) has each system's tables, producers and consumers.
+  - Say why it is insufficient.
+- **Rulings are not a work order.** A ruling says what a system must be if it is changed. It does not authorise building every enhancement it permits; [`issues.md`](issues.md) holds what is scheduled.
+- **Never promote a suggestion (§C) to a ruling (§A)** without the author's approval. Mark the source of anything you add.
+
+| § | Contains | Authority |
+|---|---|---|
+| **A** | The author's approved rulings | Binding |
+| **B** | Implementation decisions made while building approved work | Open to review |
+| **C** | Suggestions awaiting a ruling | None until approved |
+| **D** | Rejected proposals | Binding (do not re-propose) |
+| **E** | Unresolved questions | — |
+| **F** | Current implementation vs future or unmerged work | Fact, as of the commit named |
 
 ---
 
-## 1 · Modes
+## A · Approved rulings
 
-- **Story and Tabletop are global application modes**, chosen globally through the title and the animated door. There is no per-conversation mode, and none should be introduced.
-- **The animated mode transition is protected.**
-- **Characters and related library content are classified story / tabletop / both.** That classification is about *compatibility*: which room a card belongs in. It is not the mode.
-- Keep three things distinct:
-  - the **global mode** (which room you are in);
-  - **character compatibility** (which rooms a card belongs to);
-  - **cross-mode navigation** (what happens when you reach something from the other room).
-
-  Opening a conversation switching the global mode is a cross-mode navigation question. It is still open (see the audit). Do not settle it by changing the mode model.
-- Capabilities that need not belong to one mode should not be locked to one. Those that should be available in Story mode wherever appropriate, from **one authoritative state, never a second pipeline**:
+### A1 · Modes (R1)
+- **Story and Tabletop are global modes**, chosen at the title and through the animated door. **There is no per-conversation mode**, and none will be introduced.
+- **Entering a conversation exclusive to the other mode plays the animated transition** and switches the room. **"Both" characters cause no transition.** This is what `openChat` does today.
+- **Classification (story / tabletop / both) is compatibility**, meaning which room a card belongs in. It is not the mode.
+- **The Table panel in Story mode stays** as the way into Tabletop.
+- **Tabletop-exclusive management (e.g. Kinds) is hidden in Story mode.**
+- **All tabletop capabilities are preserved.**
+- **Mode-neutral world features work in both modes, from one authoritative state, never a second pipeline:**
+  - persistent NPCs (the running cast);
+  - location;
   - faction standing;
-  - persistent NPC information (the running cast, §2);
-  - location tracking;
-  - dynamic ambience.
+  - ambience.
+- **Mechanics stay at the table:** dice by default, hit points, turns, fights, locked edits and capped swipes.
 
-  Table mechanics stay at the table: dice by default, hit points, turns, fights, locked edits and capped swipes.
+### A2 · People: the running cast is the foundation (R2)
 
-## 2 · People: the running cast is the foundation
-
-**The existing infrastructure, which every people proposal must start from:**
+The existing infrastructure, which every people proposal must start from:
 
 | What | Where | What it is |
 |---|---|---|
-| Library | `characters` (with `world`) | Every card, across every story the user plays. **Not** a list of people in this story. |
-| Group membership | `chat_members` (with `muted` = away) | Who can *speak* in this chat. The speaker strip. |
-| **Running cast** | `npcs` (per chat) | Everyone this story has met or knows of, beyond the speakers. Name, brief, avatar, where they came from, and whether they have been met. Shown in "The scene", listed in the prompt, read by the Steward and the Offstage. |
+| Library | `characters` (with `world`) | Every card across every story. **Not** a list of people in this story. |
+| Group membership | `chat_members` (`muted` = away) | Who can *speak* in this chat: the speaker strip. |
+| **Running cast** | `npcs` (per chat) | Everyone this story has met or knows of, beyond the speakers. Shown in "The scene", listed in the prompt, read by the Steward and the Offstage. |
 | Founder | `chats.character_id` | The card the chat was started from. |
 | The player | `chats.persona_id` | |
 
-**Rulings**
-- **The running cast is Story World's list of people.** Expand it intelligently, but do not build a second registry beside it. Sources:
-  - the story itself;
-  - relevant lore;
-  - established relationships;
-  - character descriptions;
-  - Apocrypha;
-  - previously encountered NPCs.
-- **Keep four things distinct:**
-  1. **World membership:** someone exists in this story's world. This is the cast.
-  2. **Group chat membership:** someone speaks in this conversation (`chat_members`).
-  3. **Scene presence:** someone is here, now.
-  4. **Offstage relevance:** someone is worth the world moving this turn.
-
-  Adding someone to the world never makes them a speaking participant.
-- **Someone spoken of is known of, not met.** Being talked about is not being in the room. A known-of person is part of the world, can act offstage and be heard of, and is never counted as present on no evidence.
-- **No manual approval for ordinary discoveries.** The innkeeper, the lord spoken of and the sister who writes join the cast on their own. **Ask the author only for genuine ambiguity:**
-  - conflicting information;
-  - whether a library character belongs to this universe;
-  - two people who may be one.
-- **Never pull unrelated library characters into a story.** A card is linked to a cast member only when it plainly belongs to this story (for example, it has been in this story's company). A name match alone is not enough.
-- **Story World should find relevant people who are not yet in the cast,** including people established by the source material (cards, linked lore, Apocrypha) who have not yet appeared or been mentioned. Relationship data (bonds, aims, takes, knowings) should help find who matters offstage.
+- **The running cast plus group membership is Story World's list of people.** Expand it intelligently. **Never build a second registry beside it.**
+- **Keep these distinct:**
+  - library membership;
+  - world membership (the cast);
+  - group membership;
+  - scene presence;
+  - speaking participation;
+  - Offstage relevance;
+  - individual knowledge.
+- **Known-of ≠ met ≠ present.**
+  - Someone spoken of is known of: part of the world, able to act offstage and be heard of.
+  - They are never counted as present on no evidence.
+  - Adding someone to the world never makes them a speaking member.
+- **No manual approval for ordinary discoveries.** Ask the author only about genuine ambiguity, and only after consulting the existing evidence (A4, A5).
 - **Provenance:**
-  - Automatic additions keep where they came from (the narrator's mark, the Steward's reading, lore, a card, Apocrypha) and the message that brought them.
-  - A change to those words (a swipe, an edit, a delete) takes back whom they brought.
-  - The Steward reading the same words again does not.
+  - Automatic additions keep their source and the message that brought them.
+  - A change to those words takes back what they brought (A6).
+  - The Steward re-reading the same words does not.
   - Anything the user wrote, edited or hid is the user's, and nothing automatic removes it or brings it back.
-- **A mention is not an address.** Naming someone doesn't mean speaking to them. Speaker selection should read who is being addressed: interruptions, spontaneous reactions and silence are all legitimate.
+- **A mention is not an address.** Speaker selection reads who is being addressed; interruptions, spontaneous reactions and silence are all legitimate.
 
-## 3 · Knowledge boundaries
+### A3 · Identity: linking story people to library cards (R3)
+- **There is no name-only library fallback.** A name match alone never links a card.
+- **A shared previous conversation is not definitive.** Alternate universes exist, and the same card can be a different person in another story.
+- **Tags are supporting evidence only.**
+- **Current-conversation evidence comes first.**
+- **When a card can't be linked reliably, use the NPC information and lore from the current story.**
+- **Preserve aliases. Distinguish versions of the same character.**
 
-Separate boundaries, never merged:
+### A4 · Census: finding people the story hasn't reached yet (R4, approved with conditions)
+- **Reuse the Steward and the cast.**
+- **Sources:**
+  - character descriptions;
+  - linked lorebooks;
+  - relationships, aims and takes;
+  - appropriate Apocrypha.
+- **No unrelated library scanning.** **Run only when a source changes.**
+- **Existence ≠ relevance.** Not every incidental name in a lorebook becomes a person.
+- **Never as speaking members.**
+- **Preserve Apocrypha's current-scene and spoiler boundaries.**
+- **Reconcile with existing campaign lore.**
+- **No approval for ordinary discoveries.** Ask about genuine ambiguity only after consulting the evidence. **No administrative workflow.**
+
+### A5 · Contradictions (R5)
+- **Reconcile against the evidence first.**
+- **Priority:**
+  1. user lore and authoritative sources over model assumptions;
+  2. the user's alternate-universe lore over franchise canon.
+- **Preserve uncertainty.** Unsupported relationships do not propagate.
+- **Omission on re-reading is not contradiction.**
+
+### A6 · Swipes, edits and branches (R6)
+- **The selected reply is canonical.**
+- **The effects of a replaced reply deactivate**, unless they are supported elsewhere. **Reselecting restores them without Steward rediscovery.**
+- **This covers:**
+  - NPCs;
+  - locations and scenes;
+  - events and statuses;
+  - knowledge and witnesses;
+  - relationships and objectives;
+  - derived memories and lore;
+  - tabletop state.
+- **Reversible, repeatable, no duplicates.**
+- **Typo fixes don't invalidate.** An edit can change events without removing names. Handle the semantics and multiple sources.
+- **Preserve:**
+  - manual corrections;
+  - hidden NPCs;
+  - explicit undo states;
+  - branch independence.
+
+### A7 · Auto-lore (R7)
+- **Invalidated notes are marked superseded, not destroyed**, and excluded from recall and context.
+- **They are recoverable when their source is restored, without duplicates.**
+- **Curated lore is never silently removed.**
+- **The systems stay distinct** (A9).
+
+### A8 · Knowledge (R8)
 
 | Perspective | Knows |
 |---|---|
-| **Narrator / DM** | Everything it needs to orchestrate: private aims, takes, the current Apocrypha scene, offstage developments. **Never restrict narrator knowledge** in ways that compromise orchestration. Spoiler-free presentation is a *user-facing* option and must not reach the narrator. |
-| **Individual NPC** | Only what they witnessed, were told or could plausibly have heard. Uncertainty is preserved: "may have noticed" is not "knows", and nobody is a witness merely for being in the scene. |
+| **Narrator / DM** | What it needs to orchestrate: private aims, takes, the current Apocrypha scene, offstage developments. **Never restricted.** |
+| **Individual NPC** | Only what they witnessed, were told or could infer. **Private aims are attributed.** "May have noticed" is not "knows". |
 | **Player character** | What happened in front of them and what they were told. |
-| **User** | Whatever they choose to see. They may play blind to plans and secrets. |
-| **Multiplayer guest** | Only what the host's table shows them; an allow-list, not a deny-list. |
+| **User** | Whatever they choose to see. **Spoiler-free is user-facing only.** |
+| **Multiplayer guest** | Only what the host's table shows: an allow-list (A11). |
 
-Witnesses: when the record cannot say who saw something, the answer is "unknown". It is never "everyone present".
+**Presence ≠ witnessed everything.** When the record can't say who saw something, the answer is "unknown", never "everyone present". **Uncertainty stays uncertain.**
 
-## 4 · Story World systems: distinct responsibilities
+### A9 · Story World systems: distinct responsibilities
 
 | System | Responsibility | Never |
 |---|---|---|
 | **Archives** (lorebooks) | What is so: the user's reference material, activated by keywords | Silently rewritten or emptied by anything automatic |
-| **Auto-lore** | Notes the story established, filed into the chat's notes book for later recall | Merged into the Steward to save calls. It is a different product (prose for recall, not typed state). |
-| **Steward** | Typed state from the story: time, events, statuses, bonds, threads, factions, people met | Deciding the plan. It only *proposes* "scene done". |
+| **Auto-lore** | Notes the story established, filed for later recall | Merged into the Steward to save calls |
+| **Steward** | Typed state from the story: time, events, statuses, bonds, threads, factions, people | Deciding the plan. It only *proposes* "scene done". |
 | **Memory** (recall) | What to remind the narrator of, from what was recorded | A store of its own |
-| **Apocrypha** | **Authorial narrative guidance:** the plan of chapters and scenes, its setting, cast, purpose, beats and ending, at a chosen steering strength | A repository of character beliefs or alternate perceptions. Keep authorial intent, objective world state and individual knowledge apart. |
+| **Apocrypha** | **Authorial guidance:** the plan of chapters and scenes. The narrator sees only the current scene; the person advances it; blind mode hides scenes ahead from the user only. | A repository of character beliefs. Keep authorial intent, objective world state and individual knowledge apart. |
 | **Offstage** | The world moving out of sight: people pursuing their aims, news travelling | Moving people who don't belong to the story |
 
-- **Generated lore keeps its provenance and follows the canon.** A note the story no longer supports should not stand as fact.
-- **Manually authored or curated lore is never silently removed.**
-- **Intentions have horizons.** Immediate intentions, ongoing objectives, long-term ambitions, promises and unresolved plotlines are different things. A scene change or a new day never retires a long-term objective. At most an immediate intention is *proposed* for retirement.
-- **Apocrypha:**
-  - the narrator sees only the current scene;
-  - the person advances the plan;
-  - blind mode hides scenes ahead from the user only.
+- **Intentions have horizons.** Immediate intentions, ongoing objectives, long-term ambitions, promises and unresolved plotlines differ. **A scene end or a new day never retires a significant objective**; at most an immediate intention is *proposed* for retirement.
 
-## 5 · Models and connections
+### A10 · Recovery (R9)
+- **Extend the existing recycle bin.** No second recovery system.
+- **Distinguish restore, reset-to-built-in and permanent delete.**
+- **Cover classes, races, lorebooks, regex and other user content.** Investigate restoring references.
+- **Never silently remove user content.**
 
-- Background systems (Steward, Offstage, auto-lore, scene reactions) get **independently configurable models where appropriate**.
-- A **central model overview in Connection**, with each system inheriting the primary connection unless set, is welcome.
+### A11 · Connections, presets and regex (R10)
+- **Approved:**
+  - background models (Steward, Offstage, auto-lore, scene reactions) configurable independently;
+  - a **central model overview** in Connection, with inheritance from the primary connection;
+  - an **independent scene-reactions toggle**;
+  - **regex configurable per background system**, never applied indiscriminately;
+  - **display-only and model-facing regex stay distinct**;
+  - **optional Hearth preset markers**, with SillyTavern compatibility and the **default placement** (after the transcript) kept.
+- **Imported preset content must not be ignored.** Hearth keeps its orchestration while respecting enabled user blocks and override behavior.
+- **Low priority:** the STT model picker.
 
-## 6 · Presets and regex
+### A12 · Backups and multiplayer (R11)
+- **The default portable backup excludes secrets.** A credential-inclusive option is offered and clearly explained. **All secret storage is audited.**
+- **Multiplayer:**
+  - Music and ambience, and paid voice, are **each host-configurable independently**, and each listener keeps **individual playback controls**.
+  - **Closing a table revokes access.**
+  - **A valid invitation or cookie never grants unrelated library content or private host information.**
+- **Scene-responsive music is optional; manual control is always preserved.**
 
-- **Display-only and model-facing regex stay distinct.**
-- Applicability to background systems (Steward, Offstage, auto-lore) should be **configurable per system**, not every script applied everywhere.
-- **Optional Hearth-specific preset markers**, so a preset can place Story World, the tale and the table block, are welcome. The **existing default placement** (after the transcript) and SillyTavern compatibility stay.
+### A13 · Interface (R12)
+- **Protected. Change the inside, never these:**
+  - the radial launcher (geometry, icons, opening animation);
+  - the physical bookshelf;
+  - the animated mode transition;
+  - the home title mode switch;
+  - the chat title rename;
+  - date → Story World;
+  - the existing contextual controls and gestures.
+- **Open:**
+  - panel organisation;
+  - mobile ergonomics;
+  - readability and density;
+  - styling.
 
-## 7 · Music, voice and multiplayer
+  Hearth is **mobile-first**. The current colour scheme need not be preserved.
+- **The visual redesign is deferred** (Phase 6). Its direction: ornate, immersive fantasy, an elven tavern crossed with Art Deco. Not a generic minimal dashboard. **Do not begin it** without the author's go-ahead.
+- **Before any interface change,** check the inventory (`docs/inventory-2026-12.md`; regenerate with `scripts/inventory/`), so no control, setting, interaction or entry point is lost.
 
-- **Scene-responsive music is optional.** Manual control is always preserved.
-- **The host decides, independently:**
-  - whether guests share the atmosphere (music and ambience);
-  - whether guests can use paid voice.
-- Each listener keeps **individual playback controls**.
-
-## 8 · Data
-
-- **Backups are offered with and without credentials**, and the difference is explained plainly where you choose.
-
-## 9 · Interface: protected and open
-
-**Protected. Change the inside, never these:**
-- the radial launcher: its geometry, iconography and animations;
-- the physical bookshelf;
-- the animated mode transition;
-- the contextual title and date interactions (the title switches modes at home and renames inside a chat; the date opens Story World).
-
-**Open to improvement:**
-- internal panel organisation;
-- mobile usability (touch targets, the icon-only rail, density).
-
-**Before any redesign,** check `docs/inventory-2026-12.md`. Every existing control, setting, interaction and entry point is listed there, so none is lost by accident.
-
-## 10 · Process
-
+### A14 · Process (Directive Parts I and V)
 - Trace what exists before proposing anything new; reuse and extend.
-- Distinguish an intentional design from a defect. Where intent can't be established, ask; don't assume.
-- Complete the assessment before beginning remediation, when asked for one.
+- Distinguish an intentional design from a defect. Where intent can't be established, flag the uncertainty; don't present an assumption as an improvement.
+- **Investigation ≠ implementation.** Keep experiments isolated. **No merge, build or distribution without the author's approval.**
+- The full practice rules are in [`CLAUDE.md`](../CLAUDE.md).
+
+---
+
+## B · Implementation decisions (mine, within approved work; open to review)
+
+| Decision | Within | Where |
+|---|---|---|
+| SIGINT/SIGTERM exit; cleanup on `"exit"` | Part I (test environment) | `decisions.md` D-0003 |
+| Every migration raises the schema level, enforced by a test; level 3 | Part IV Phase 0 (recovery point) | D-0004 |
+| Test servers only through `scripts/test-server.sh` | Part I | CLAUDE.md |
+| Inventory routes read from `app.routes` at runtime | Part II (reproducible inventory) | `scripts/inventory/` |
+
+## C · Suggestions (not approved; do not build as if they were)
+
+- **How reselection restores effects** (re-activating undone rows vs per-swipe derived state). To be proposed in the Phase 2 review.
+- The specific cues for contextual speaker selection ("asked X", "turned to X", "eyes on X", "whispers to X"). A design proposal for Phase 4.
+- Marker names for optional Hearth preset blocks. Phase 4 design.
+
+## D · Rejected (binding)
+
+These are listed with their reasons in [`decisions.md`](decisions.md) §Rejected. In short:
+- per-conversation mode;
+- a new membership or approval workflow;
+- pulling library characters into a story by name;
+- retiring objectives on scene change;
+- mention = address;
+- merging auto-lore into the Steward;
+- restricting narrator knowledge;
+- the witness fallback to "everyone present";
+- Apocrypha as a store of beliefs.
+
+## E · Unresolved questions
+
+Only those R1–R12 leave open. Do not re-ask settled ones.
+- `decisions.md` Q-1 (reselection mechanism) and Q-2 (restoring references from the bin).
+
+## F · Current implementation vs future work (as of `76afbb6`)
+
+| Area | Current (merged) | Future / unmerged |
+|---|---|---|
+| Running cast | `npcs` without provenance; written by `[[npc:]]` at the table and by the user | `wip/world-cast`: provenance, known-of/met, card linking. **Not merged, not approved; needs correction** (issues I-W4). |
+| Undo | `undone_at` per entry; swipe, edit and delete retract by `message_id` | The dependents cascade (on `wip/world-cast`); restore on reselection (Phase 2) |
+| Auto-lore | Notes without provenance | Supersession (Phase 4) |
+| Mode-neutral world | Mostly tabletop verbs | Phase 4 |
+| Bin | characters, chats, personas, presets | kits, lorebooks, regex (Phase 1) |
+| Backups | Include all secrets | Credential-free default (Phase 1) |
+| Models | One primary connection for everything | Per-system with an overview (Phase 4) |

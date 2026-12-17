@@ -6,6 +6,8 @@ This is a list, not an assessment. Findings about these controls are in `docs/au
 
 ## How this was built
 
+> **Regenerate** with `scripts/inventory/` (see its README): `extract.ts` (routes from the running app, settings, menus), `controls.py` (static markup), `crawl.cjs` (runtime crawl). Checked in Phase 0: they reproduce §4 (451 controls), §5 (3 menus), §6 (96 keys) and §7 (233 endpoints) exactly. Inventory coverage is **not** test coverage; see the coverage matrix in `issues.md`.
+
 Every section was produced mechanically from the source or the running app, so no control depends on someone's memory:
 
 | Part | Source | Method |
