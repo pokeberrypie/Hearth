@@ -173,6 +173,13 @@ The rulings themselves, in full, are in [`design-intent.md`](design-intent.md). 
   - readability and density;
   - styling. The colour scheme need not be preserved.
 - Hearth is mobile-first.
+
+### D-0016 · A card exports as it came, with Hearth's edits laid over it · Implementation (I-D4, Phase 1)
+- **Chosen:** export starts from `raw_card` and overwrites only the fields Hearth edits. Anything Hearth doesn't model (creator notes, version, other programs' `extensions`, V3 fields) passes through untouched, and the spec version is kept.
+- **Not chosen:** adding columns for each card field. It would be a schema change for data Hearth never reads, and it would still lose whatever the next spec adds.
+- **The book is the live bound book, not the stored one.** Edits made on the shelf must leave with the card; a book the user deleted must not come back on export.
+- **Whether the book came in is a column, `characters.card_book_at` (level 4).** Traced first: the only existing record was the `character` link, which the shelf's unbind control and the bin's purge both delete, after which the card would offer its book again (a duplicate) and export its original over the user's choice. No existing field records it, and `raw_card` must stay the untouched original. Books bound before the column are marked at start (`markCardBooksIn`); a data fix is not allowed in `ALTER_TABLES` (the additive-migrations test).
+- **A book left behind by older imports is offered, not added.** Bringing lore into an existing character silently would change what a campaign under way is told (R7's spirit: lore is not altered behind the author's back). The offer is a line in the character editor; it disappears once taken or once a bound book has been deleted. No setting and no reimport.
 - **Deferred:** the visual redesign (Phase 6). Its direction: ornate immersive fantasy, elven tavern plus Art Deco, not a minimal dashboard.
 
 ---

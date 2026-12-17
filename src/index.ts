@@ -74,7 +74,7 @@ import { readZip, planBackup, eachZipEntry, SCRUB_SECRETS, SECRET_FILES, type En
 import { listDir, collect, places, isWanted } from "./localfs";
 import { audioKind, playlistOf, rangeOf, titleOf } from "./music";
 import { A_PERSON, NOT_A_PERSON, nonPeople } from "./persons";
-import { normaliseBook, normaliseEntry, activate, place, stampEntries, recencyOf, type LoreEntry } from "./lore";
+import { normaliseBook, normaliseEntry, activate, place, stampEntries, recencyOf, toCharacterBook, type LoreEntry } from "./lore";
 import {
   PRESET_FIELDS, DEFAULT_BLOCKS, fromHearth, fromSillyTavern, isHearthPreset, keptOnly, normaliseBlocks,
   toSillyTavernPreset, type PresetData, type PromptBlock,
@@ -639,8 +639,20 @@ const worldWhere = (table = "characters") =>
 api.get("/characters/:id", (c) => {
   const row = db.query(
     "SELECT * FROM characters WHERE id = ? AND deleted_at IS NULL",
-  ).get(c.req.param("id"));
-  return row ? c.json(row) : c.json({ error: "No such character." }, 404);
+  ).get(c.req.param("id")) as any;
+  // A book the card brought that was never brought in (cards imported one at a time, before that was fixed): offered,
+  // never added on its own — lore changes what a story is told, and a campaign already under way did not have it.
+  return row ? c.json({ ...row, card_book_waiting: cardBookWaiting(row) }) : c.json({ error: "No such character." }, 404);
+});
+
+api.post("/characters/:id/card-book", (c) => {
+  const row = db.query("SELECT * FROM characters WHERE id = ? AND deleted_at IS NULL").get(c.req.param("id")) as any;
+  if (!row) return c.json({ error: "No such character." }, 404);
+  if (!cardBookWaiting(row)) return c.json({ error: "This card has no book waiting to be brought in." }, 409);
+  let raw: any = null;
+  try { raw = JSON.parse(row.raw_card || "null"); } catch {}
+  bringInCardBook(row.id, row.name, (raw?.data ?? raw)?.character_book);
+  return c.json({ ok: true });
 });
 
 api.get("/characters", (c) =>
@@ -2369,6 +2381,44 @@ api.get("/wallpapers", async () => {
 
 // ---- imports --------------------------------------------------------------
 
+/**
+ * A card can carry its own lorebook (`character_book`). Brought in as a book of the library's own, bound to the
+ * character, the way the SillyTavern folder import always did — the single-card import kept it only inside
+ * `raw_card`, where nothing reads it. Returns whether a book was made.
+ */
+function bringInCardBook(characterId: string, characterName: string, book: any): boolean {
+  const entries = book ? normaliseBook(book) : [];
+  if (!entries.length) return false;
+  const bookId = uid();
+  db.query("INSERT INTO lorebooks (id, name, entries, created_at) VALUES (?,?,?,?)")
+    .run(bookId, String(book?.name ?? "").trim() || `${characterName}'s lore`, JSON.stringify(entries), now());
+  db.query("INSERT INTO lorebook_links (id, book_id, scope, target_id) VALUES (?,?,?,?)")
+    .run(uid(), bookId, "character", characterId);
+  db.query("UPDATE characters SET card_book_at = ? WHERE id = ?").run(now(), characterId);
+  return true;
+}
+
+/**
+ * Whether this character's card book has come in. Marked since level 4; before that, any character-scope link is the
+ * only record (the folder import always brought books in). Once in, what becomes of the book is the user's: unbound
+ * or deleted, it is neither offered again nor exported in its original form.
+ */
+function cardBookIn(row: any): boolean {
+  if (row?.card_book_at) return true;
+  return !!db.query("SELECT 1 FROM lorebook_links WHERE scope = 'character' AND target_id = ? LIMIT 1").get(row.id);
+}
+
+/** The book a card arrived with, if it has one that was never brought in. */
+function cardBookWaiting(row: any): { name: string; entries: number } | null {
+  let raw: any = null;
+  try { raw = JSON.parse(row?.raw_card || "null"); } catch {}
+  const book = (raw?.data ?? raw)?.character_book;
+  const n = book ? normaliseBook(book).length : 0;
+  if (!n) return null;
+  if (cardBookIn(row)) return null;
+  return { name: String(book?.name ?? "").trim() || `${row.name}'s lore`, entries: n };
+}
+
 /** Character cards: PNG (V1/V2/V3) or JSON. The PNG itself becomes the avatar. */
 api.post("/import/characters", async (c) => {
   const form = await c.req.formData();
@@ -2406,6 +2456,7 @@ api.post("/import/characters", async (c) => {
         // A card brought in at the table belongs to the table.
         currentWorld(),
       );
+      bringInCardBook(id, card.name, card.character_book);
       imported.push(card.name);
     } catch (e: any) {
       failed.push({ name: file.name, reason: e?.message ?? "Could not read that file." });
@@ -2921,10 +2972,25 @@ export function dropOrphans(): number {
   return n;
 }
 
+/**
+ * Books that came in before `card_book_at` was kept (level 4): the folder import always brought a card's book in,
+ * bound with a character link, and that link was the only record. Marked, so unbinding one later does not bring the
+ * offer back or let the original slip out on export. Safe to run every start, which also covers a library restored
+ * from an older backup. Only a card that carries a book, and only one bound to a book now.
+ */
+export function markCardBooksIn(): number {
+  return db.query(
+    `UPDATE characters SET card_book_at = created_at
+      WHERE card_book_at IS NULL AND raw_card LIKE '%character_book%'
+        AND id IN (SELECT target_id FROM lorebook_links WHERE scope = 'character')`,
+  ).run().changes;
+}
+
 export function ensureStarterCharacter() {
   dropOrphans();
   repairBranchReading();
   repairBranchLinks();
+  markCardBooksIn();
   if (!libraryIsEmpty(db)) return;
   db.query(
     `INSERT INTO characters
@@ -3944,7 +4010,17 @@ const download = (name: string, body: any, type = "application/json") =>
 api.get("/characters/:id/export", async (c) => {
   const row = db.query("SELECT * FROM characters WHERE id = ?").get(c.req.param("id")) as any;
   if (!row) return c.json({ error: "Character not found." }, 404);
-  const card = toCard(row);
+  /*
+   * The card's book as it stands in Hearth: every live book bound to this character, edits and all, as one (a card
+   * holds one). None bound: if the card's book came in and was since let go, none; if it never came in, the original.
+   */
+  const books = db.query(
+    `SELECT lorebooks.name, lorebooks.entries FROM lorebook_links JOIN lorebooks ON lorebooks.id = lorebook_links.book_id
+     WHERE lorebook_links.scope = 'character' AND lorebook_links.target_id = ? AND lorebooks.deleted_at IS NULL
+     ORDER BY lorebooks.created_at`,
+  ).all(row.id) as { name: string; entries: string }[];
+  const entries = books.flatMap((b) => { try { return normaliseBook(JSON.parse(b.entries || "[]")); } catch { return []; } });
+  const card = toCard(row, books.length ? toCharacterBook(books[0].name, entries) : cardBookIn(row) ? null : undefined);
 
   if (c.req.query("format") !== "json" && row.avatar?.startsWith("/uploads/")) {
     try {
@@ -10048,16 +10124,7 @@ api.post("/import/backup", async (c) => {
           charIds.set(ch.file.replace(/\.png$/i, ""), id);
 
           // A card can carry its own book. Bring it in bound to this character.
-          const book = (k.character_book ?? null) as any;
-          const bookEntries = book ? normaliseBook(book) : [];
-          if (bookEntries.length) {
-            const bookId = uid();
-            db.query("INSERT INTO lorebooks (id, name, entries, created_at) VALUES (?,?,?,?)")
-              .run(bookId, book?.name?.trim() || `${k.name}'s lore`, JSON.stringify(bookEntries), now());
-            db.query("INSERT INTO lorebook_links (id, book_id, scope, target_id) VALUES (?,?,?,?)")
-              .run(uid(), bookId, "character", id);
-            count.lorebooks++;
-          }
+          if (bringInCardBook(id, k.name, k.character_book)) count.lorebooks++;
           count.characters++;
           step(`Characters — ${k.name}`);
           if (count.characters % 10 === 0) await breathe();

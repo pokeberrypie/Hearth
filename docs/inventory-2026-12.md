@@ -6,7 +6,7 @@ This is a list, not an assessment. Findings about these controls are in `docs/au
 
 ## How this was built
 
-> **Regenerate** with `scripts/inventory/` (see its README): `extract.ts` (routes from the running app, settings, menus), `controls.py` (static markup), `crawl.cjs` (runtime crawl). Checked in Phase 0: they reproduce §4 (451 controls), §5 (3 menus), §6 (96 keys) and §7 (233 endpoints) exactly. Inventory coverage is **not** test coverage; see the coverage matrix in `issues.md`.
+> **Regenerate** with `scripts/inventory/` (see its README): `extract.ts` (routes from the running app, settings, menus), `controls.py` (static markup), `crawl.cjs` (runtime crawl). Checked in Phase 0: they reproduce §4 (451 controls), §5 (3 menus), §6 (96 keys) and §7 (233 endpoints) exactly; the card-book button and route (I-D4) and the backup's keys checkbox (I-S1) brought these to 453 and 234. Inventory coverage is **not** test coverage; see the coverage matrix in `issues.md`.
 
 Every section was produced mechanically from the source or the running app, so no control depends on someone's memory:
 
@@ -15,10 +15,10 @@ Every section was produced mechanically from the source or the running app, so n
 | §1 Entry points and navigation | `public/app.js`, `index.html` | Traced by hand (these are behaviours, not elements) |
 | §2 Gestures, keys and contextual interactions | `public/app.js` event handlers | Every `keydown`, `touch*` and `pointer*` listener and every class-gated click, read by hand |
 | §3 What the app shows, surface by surface | The running app on a copy of a real campaign | Browser crawl (Playwright): every visible button, link, input, select, summary and `role=button`, in **story** and **tabletop** mode, at **phone 390×844** and **desktop 1366×900**. Collapsed `<details>` were opened first. Items not present in all four combinations say where they appear. |
-| §4 Every control in the page markup | `public/index.html` | Parsed: 451 static controls, including those inside dialogs and hidden sections the crawl could not open |
+| §4 Every control in the page markup | `public/index.html` | Parsed: 453 static controls, including those inside dialogs and hidden sections the crawl could not open |
 | §5 Popup menus | `popMenu(…)` call sites | Extracted |
 | §6 Settings | `DEFAULTS` in `src/schema.ts` | Each of the 96 keys, with the control that sets it, or "no" |
-| §7 Server routes | `src/index.ts` | All 233 `api.*` and `app.*` routes, grouped |
+| §7 Server routes | `src/index.ts` | All 234 `api.*` and `app.*` routes, grouped |
 
 The crawl shows the state of one campaign (a group chat, a persona, five library characters). Library rows, chat rows and Story World entries are data, and are included only so their per-row controls (delete, select, open) are visible.
 
@@ -896,6 +896,7 @@ Includes controls in dialogs and hidden sections the crawl could not open: the c
   - `input:file` #looseImport Or pick files by hand
 - **Your own backup**
   - `button` #exportBtn Download everything as a zip
+  - `input:checkbox` #exportKeys Include my API keys (default off: the backup leaves keys and live invitations out; I-S1)
 - **Recently deleted**
   - `button` #binPurge Empty the bin permanently
 - **Start over**
@@ -1030,6 +1031,7 @@ Includes controls in dialogs and hidden sections the crawl could not open: the c
   - `textarea` #c_scenario Scene
   - `textarea` #c_first Opening message
   - `select` #c_voice Voice
+  - `button` #c_cardBookBtn Bring it in
   - `button`  Cancel
   - `button`  Save
   - `button` #toastUndo Undo
@@ -1375,12 +1377,12 @@ Keys the server reads that are not in DEFAULTS (2): `host_key`, `scene_takes`
 
 ## 7 · Server routes
 
-233 routes in 45 groups.
+234 routes in 45 groups.
 
 - **settings** (2): `GET /api/settings`, `PUT /api/settings`
 - **voice** (7): `GET /api/voice/status`, `GET /api/voice/cast`, `GET /api/voice/models`, `GET /api/voice/voices`, `POST /api/voice/lines`, `POST /api/voice/speak`, `POST /api/voice/hear`
 - **test** (1): `POST /api/test`
-- **characters** (10): `GET /api/characters/:id`, `GET /api/characters`, `PUT /api/characters/:id/world`, `POST /api/characters`, `PUT /api/characters/:id`, `DELETE /api/characters/:id`, `POST /api/characters/:id/default-persona`, `POST /api/characters/delete`, `GET /api/characters/:id/export`, `POST /api/characters/:id/avatar`
+- **characters** (11): `GET /api/characters/:id`, `GET /api/characters`, `PUT /api/characters/:id/world`, `POST /api/characters`, `PUT /api/characters/:id`, `DELETE /api/characters/:id`, `POST /api/characters/:id/default-persona`, `POST /api/characters/delete`, `GET /api/characters/:id/export`, `POST /api/characters/:id/avatar`, `POST /api/characters/:id/card-book`
 - **cast** (2): `GET /api/cast/elsewhere`, `GET /api/cast`
 - **chats** (55): `GET /api/chats`, `POST /api/chats`, `GET /api/chats/:id`, `DELETE /api/chats/:id`, `PUT /api/chats/:id`, `GET /api/chats/:id/export`, `POST /api/chats/import`, `POST /api/chats/group`, `GET /api/chats/:id/members`, `POST /api/chats/:id/members`, `POST /api/chats/:id/auto`, `POST /api/chats/:id/turns`, `POST /api/chats/:id/stop`, `GET /api/chats/:id/running`, `POST /api/chats/:id/generate`, `PUT /api/chats/:id/music`, `POST /api/chats/delete`, `POST /api/chats/:id/carry-on`, `POST /api/chats/:id/inspect`, `GET /api/chats/:id/apocrypha`, `GET /api/chats/:id/chronicle`, `POST /api/chats/:id/chronicle`, `PUT /api/chats/:id/calendar`, `GET /api/chats/:id/factions/:key/arms.svg`, `GET /api/chats/:id/offstage`, `POST /api/chats/:id/offstage/goal`, `POST /api/chats/:id/offstage/trait`, `POST /api/chats/:id/offstage/person`, `POST /api/chats/:id/offstage/dead`, `POST /api/chats/:id/offstage/goal/:goal`, `GET /api/chats/:id/offstage/news`, `POST /api/chats/:id/offstage/news/:news`, `DELETE /api/chats/:id/offstage/goal/:goal`, `POST /api/chats/:id/offstage/goals/clear`, `POST /api/chats/:id/offstage/whispers/tidy`, `POST /api/chats/:id/offstage/run`, `POST /api/chats/:id/offstage/stir`, `POST /api/chats/:id/steward/now`, `GET /api/chats/:id/steward`, `POST /api/chats/:id/steward/history`, `GET /api/chats/:id/own-notes`, `POST /api/chats/:id/own-notes`, `PUT /api/chats/:id/apocrypha`, `POST /api/chats/:id/apocrypha/advance`, `POST /api/chats/:id/apocrypha/locate`, `PUT /api/chats/:id/autolore`, `GET /api/chats/:id/autolore`, `GET /api/chats/:id/lore`, `PUT /api/chats/:id/campaign`, `GET /api/chats/:id/rolls`, `GET /api/chats/:id/npcs`, `DELETE /api/chats/:id/fight`, `PUT /api/chats/:id/fight/turn`, `PUT /api/chats/:id/location`, `POST /api/chats/:id/roll`
 - **messages** (5): `POST /api/messages/delete`, `DELETE /api/messages/:id`, `POST /api/messages/:id/swipe`, `PUT /api/messages/:id`, `POST /api/messages/:id/branch`

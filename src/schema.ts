@@ -392,6 +392,13 @@ export const ALTER_TABLES: string[] = [
   // Who answers when the player sends, in a group: "" the quietest; "list" down the cast in order; "named"
   // whoever the player's message names first.
   "ALTER TABLE chats ADD COLUMN turn_order TEXT NOT NULL DEFAULT ''",
+
+  /*
+   * When the book a card carried was brought in as a lorebook of its own (index.ts, bringInCardBook). The record that
+   * it came in, kept on the character rather than read from the links: the user can unbind the book or empty it out
+   * of the bin, and neither should make the card offer the same book again or export the original in its place.
+   */
+  "ALTER TABLE characters ADD COLUMN card_book_at INTEGER",
 ];
 
 /** Group chats. A chat keeps its `character_id` as the one it was started

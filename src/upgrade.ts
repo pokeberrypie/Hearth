@@ -31,8 +31,9 @@
  *   3  voices, music, the offstage's and the Steward's clocks, Apocrypha steering, turn order — eight columns that
  *      arrived while the level stayed at 2, so no copy was taken before them. Raised so one is taken before the
  *      next; from here SHAPE_AT_LEVEL and its test make the bump impossible to forget.
+ *   4  when a card's own lorebook was brought in (characters.card_book_at)
  */
-export const SCHEMA_LEVEL = 3;
+export const SCHEMA_LEVEL = 4;
 
 /**
  * How big the schema is at each level: migration statements plus the tables, indexes, views and triggers the
@@ -41,7 +42,7 @@ export const SCHEMA_LEVEL = 3;
  * remembered or not. Adding a migration: raise SCHEMA_LEVEL, add its line to the list above, and add the new shape
  * here; the failing test prints it.
  */
-export const SHAPE_AT_LEVEL: Record<number, number> = { 3: 89 };
+export const SHAPE_AT_LEVEL: Record<number, number> = { 3: 89, 4: 90 };
 
 /** The size of a schema, for SHAPE_AT_LEVEL: every migration statement, and every object the CREATE text makes. */
 export function schemaShape(creates: string[], alters: string[]): number {

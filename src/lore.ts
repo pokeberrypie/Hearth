@@ -61,29 +61,39 @@ export function looksLikeRecap(comment: string, content: string): boolean {
     || /^\s*what has happened so far in\b/i.test(content);
 }
 
-/** Accepts a SillyTavern entry or one of ours. */
+/**
+ * Accepts a SillyTavern world-info entry, an entry from a card's embedded `character_book` (the V2 card spec spells
+ * several fields differently — `secondary_keys`, `case_sensitive`, `insertion_order` — and SillyTavern keeps its own
+ * extras for a card's book under `extensions`), or one of ours. Reading only the world-info spellings lost a card
+ * book's secondary keys and case sensitivity on the way in.
+ */
 export function normaliseEntry(raw: any): LoreEntry {
   const num = (v: unknown, d: number) => (Number.isFinite(+v!) ? +v! : d);
+  const x = raw?.extensions && typeof raw.extensions === "object" ? raw.extensions : {};
+  const first = (...vs: unknown[]) => vs.find((v) => v !== undefined && v !== null);
+  // A card book's own `position` can only say before or after the character; SillyTavern keeps the real one (at a
+  // depth, say) in `extensions.position`, so that one wins when it is there.
+  const pos = first(x.position, raw.position);
+  const whole = first(raw.wholeWords, raw.matchWholeWords, x.match_whole_words);
+  const scan = first(raw.scanDepth, x.scan_depth);
   return {
     id: String(raw.id ?? raw.uid ?? nextId()),
     keys: arr(raw.keys ?? raw.key),
-    secondary: arr(raw.secondary ?? raw.keysecondary),
-    logic: typeof raw.logic === "string" ? raw.logic : ST_LOGIC[num(raw.selectiveLogic, 0)] ?? "and_any",
+    secondary: arr(raw.secondary ?? raw.keysecondary ?? raw.secondary_keys),
+    logic: typeof raw.logic === "string" ? raw.logic : ST_LOGIC[num(first(raw.selectiveLogic, x.selectiveLogic), 0)] ?? "and_any",
     content: String(raw.content ?? ""),
-    comment: String(raw.comment ?? raw.title ?? ""),
+    comment: String(raw.comment ?? raw.title ?? raw.name ?? ""),
     constant: !!(raw.constant ?? false),
     enabled: raw.enabled !== undefined ? !!raw.enabled : !(raw.disable ?? false),
     order: num(raw.order ?? raw.insertion_order, 100),
-    position: typeof raw.position === "string" ? raw.position
-      : ST_POSITION[num(raw.position, 1)] ?? "after_char",
-    depth: num(raw.depth, 4),
-    probability: raw.useProbability === false ? 100 : num(raw.probability, 100),
-    caseSensitive: !!(raw.caseSensitive ?? false),
-    wholeWords: raw.wholeWords !== undefined ? !!raw.wholeWords
-      : raw.matchWholeWords !== undefined ? !!raw.matchWholeWords : true,
-    scanDepth: raw.scanDepth === null || raw.scanDepth === undefined ? null : num(raw.scanDepth, 4),
-    excludeRecursion: !!(raw.excludeRecursion ?? false),
-    preventRecursion: !!(raw.preventRecursion ?? false),
+    position: typeof pos === "string" ? (pos as Position) : ST_POSITION[num(pos, 1)] ?? "after_char",
+    depth: num(first(raw.depth, x.depth), 4),
+    probability: first(raw.useProbability, x.useProbability) === false ? 100 : num(first(raw.probability, x.probability), 100),
+    caseSensitive: !!(raw.caseSensitive ?? raw.case_sensitive ?? x.case_sensitive ?? false),
+    wholeWords: whole !== undefined ? !!whole : true,
+    scanDepth: scan === undefined ? null : num(scan, 4),
+    excludeRecursion: !!(raw.excludeRecursion ?? x.exclude_recursion ?? false),
+    preventRecursion: !!(raw.preventRecursion ?? x.prevent_recursion ?? false),
     recap: raw.recap !== undefined ? !!raw.recap : looksLikeRecap(String(raw.comment ?? raw.title ?? ""), String(raw.content ?? "")),
     added_at: num(raw.added_at, 0),
     changed_at: num(raw.changed_at, 0),
@@ -124,6 +134,44 @@ export function normaliseBook(raw: any): LoreEntry[] {
   const list = Array.isArray(raw) ? raw : Array.isArray(raw?.entries) ? raw.entries
     : raw?.entries && typeof raw.entries === "object" ? Object.values(raw.entries) : [];
   return list.map(normaliseEntry);
+}
+
+/**
+ * Our entries as a card's embedded book (the V2 card spec's `character_book`), for a card going out. The spec's own
+ * fields carry what the spec has; what it has no field for goes under each entry's `extensions` in SillyTavern's
+ * spelling, which is where SillyTavern looks and what normaliseEntry reads back — so a book survives the round trip.
+ */
+export function toCharacterBook(name: string, entries: LoreEntry[]) {
+  const ST_LOGIC_NUM: Record<string, number> = { and_any: 0, not_all: 1, not_any: 2, and_all: 3 };
+  const ST_POS_NUM: Record<string, number> = { before_char: 0, after_char: 1, at_depth: 4 };
+  return {
+    name,
+    extensions: {},
+    entries: entries.map((e, i) => ({
+      id: i,
+      keys: e.keys,
+      secondary_keys: e.secondary,
+      comment: e.comment,
+      content: e.content,
+      constant: e.constant,
+      selective: e.secondary.length > 0,
+      insertion_order: e.order,
+      enabled: e.enabled,
+      position: e.position === "before_char" ? "before_char" : "after_char",
+      case_sensitive: e.caseSensitive,
+      extensions: {
+        position: ST_POS_NUM[e.position] ?? 1,
+        depth: e.depth,
+        probability: e.probability,
+        useProbability: true,
+        selectiveLogic: ST_LOGIC_NUM[e.logic] ?? 0,
+        match_whole_words: e.wholeWords,
+        scan_depth: e.scanDepth,
+        exclude_recursion: e.excludeRecursion,
+        prevent_recursion: e.preventRecursion,
+      },
+    })),
+  };
 }
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

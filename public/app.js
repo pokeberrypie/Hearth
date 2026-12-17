@@ -5749,6 +5749,20 @@ async function editChar(ch) {
   // The voice it speaks in on a call (public/call.js): offered only once there is a key to speak with.
   if (typeof window.hearthCharacterVoice === "function") window.hearthCharacterVoice(ch).catch?.(() => {});
   charFace.reset(ch?.avatar ?? "");
+  // A book the card arrived with that never came in (cards imported one at a time used to leave it behind). Offered,
+  // not added: lore changes what a story is told, and a campaign under way has been played without it.
+  const waiting = ch?.card_book_waiting;
+  $("#c_cardBook").hidden = !waiting;
+  if (waiting) {
+    $("#c_cardBookText").textContent =
+      `This card carries a lorebook, "${waiting.name}" (${waiting.entries} ${waiting.entries === 1 ? "entry" : "entries"}), that was never brought in.`;
+    $("#c_cardBookBtn").onclick = async () => {
+      const r = await api(`/characters/${ch.id}/card-book`, { method: "POST" });
+      if (r?.error) return toast(r.error);
+      $("#c_cardBook").hidden = true;
+      toast(`"${waiting.name}" is on the shelf, bound to ${ch.name}.`);
+    };
+  }
   $("#charDialog").showModal();
 }
 /* ---- what the game is about -------------------------------------------------

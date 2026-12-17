@@ -204,32 +204,53 @@ export function writeCardPng(png: Uint8Array, card: unknown): Uint8Array {
   return out;
 }
 
-/** Our stored columns back into a V2 card object. */
-export function toCard(row: any) {
+/**
+ * A library row as a card to take away.
+ *
+ * Built on the card it came from (`raw_card`), with Hearth's editable fields laid over it, so everything Hearth does
+ * not edit leaves as it arrived: creator notes, the version, `extensions` (other apps' data, depth prompts, talkativeness
+ * …), V3's own fields, and the embedded book. It used to be rebuilt from Hearth's columns alone, and a card that went
+ * through Hearth came out without its lorebook, its notes or anything another program had stored in it.
+ *
+ * `book` is the card's lorebook as Hearth has it: an object replaces the original's (the linked book, edits and all);
+ * `null` means none (it was brought in and the user has since deleted it, which is theirs to decide); left out, the
+ * original's book goes out untouched (it was never brought in).
+ */
+export function toCard(row: any, book?: object | null) {
   // Both callers want a list. A NULL column parses as `null` rather than
   // throwing, so check the shape as well as the parse — a card that leaves with
   // `alternate_greetings: null` is not a valid V2 card.
   const j = (v: any, d: string[]): string[] => {
     try { const out = JSON.parse(v); return Array.isArray(out) ? out : d; } catch { return d; }
   };
-  return {
-    spec: "chara_card_v2",
-    spec_version: "2.0",
-    data: {
-      name: row.name,
-      description: row.description ?? "",
-      personality: row.personality ?? "",
-      scenario: row.scenario ?? "",
-      first_mes: row.first_message ?? "",
-      mes_example: row.mes_example ?? "",
-      system_prompt: row.system_prompt ?? "",
-      post_history_instructions: row.post_history ?? "",
-      alternate_greetings: j(row.alternate_greetings, []),
-      tags: j(row.tags, []),
-      creator: row.creator ?? "",
-      character_version: "",
-      creator_notes: "",
-      extensions: {},
-    },
+  let raw: any = null;
+  try { raw = JSON.parse(row.raw_card || "null"); } catch {}
+  const v3 = raw?.spec === "chara_card_v3";
+  // A V1 card is its fields at the top level; V2 and V3 wrap them in `data`.
+  const was: Record<string, any> = raw && typeof raw === "object"
+    ? (raw.data && typeof raw.data === "object" ? raw.data : raw) : {};
+  const data: Record<string, any> = {
+    ...was,
+    name: row.name,
+    description: row.description ?? "",
+    personality: row.personality ?? "",
+    scenario: row.scenario ?? "",
+    first_mes: row.first_message ?? "",
+    mes_example: row.mes_example ?? "",
+    system_prompt: row.system_prompt ?? "",
+    post_history_instructions: row.post_history ?? "",
+    alternate_greetings: j(row.alternate_greetings, []),
+    tags: j(row.tags, []),
+    creator: row.creator ?? "",
+    character_version: typeof was.character_version === "string" ? was.character_version : "",
+    creator_notes: typeof was.creator_notes === "string" ? was.creator_notes : "",
+    extensions: was.extensions && typeof was.extensions === "object" && !Array.isArray(was.extensions) ? was.extensions : {},
   };
+  // V1 spellings the overlay has replaced, so the card does not say two things.
+  for (const old of ["char_name", "char_persona", "world_scenario", "char_greeting", "example_dialogue"]) delete data[old];
+  if (book) data.character_book = book;
+  else if (book === null || !was.character_book) delete data.character_book;
+  return v3
+    ? { spec: "chara_card_v3", spec_version: typeof raw.spec_version === "string" ? raw.spec_version : "3.0", data }
+    : { spec: "chara_card_v2", spec_version: "2.0", data };
 }

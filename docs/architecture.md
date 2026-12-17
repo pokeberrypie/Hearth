@@ -133,15 +133,15 @@ sequenceDiagram
 | | |
 |---|---|
 | Files | `src/cards.ts` (PNG `chara`/`ccv3` and JSON reading), `src/starter.ts`, `src/localfs.ts` + `src/backup.ts` (SillyTavern folder import), `public/guided.js`, `public/avatar*.js`, `src/avatar.ts` |
-| Tables | `characters` (`world` = story / tabletop / both; `raw_card` keeps the imported JSON; `voice`; `default_persona_id`), `personas` (`world`, `voice`) |
+| Tables | `characters` (`world` = story / tabletop / both; `raw_card` keeps the imported JSON; `card_book_at` when the card's book came in; `voice`; `default_persona_id`), `personas` (`world`, `voice`) |
 | Producers | Import (cards, ST folders, backups), the editor, guided description, the avatar maker |
 | Consumers | Prompt assembly, group membership, the shelf, the Steward/Offstage (as members), voice |
 
 - **Classification is compatibility, not mode** (ruling 1). `worldWhere()` filters lists by the global mode.
-- **Export loses fields** (I-D4: `character_book` and other fields are not round-tripped). `raw_card` holds the original and is the likely recovery source. Phase 1.
+- **Round trip** (I-D4). Export is `toCard(row, book)`: the card as imported (`raw_card`) with Hearth's edited fields laid over it, so creator notes, version, other programs' `extensions` and V3 fields leave as they came, and a V3 card stays V3. Its `character_book` is the live book(s) bound to the character with scope `character` (`toCharacterBook` in `lore.ts`); a bound book since deleted means no book; never bound means the original book. Import binds the card's book (`bringInCardBook`, used by `/import/characters` and the folder import). A book left only in `raw_card` by older imports is reported as `card_book_waiting` on `GET /characters/:id` and brought in only when the user asks (`POST /characters/:id/card-book`). **Whether a card's book has come in** is `cardBookIn`: `characters.card_book_at` (set by `bringInCardBook`; level 4), or, for books bound before it was kept, a `character` link. `markCardBooksIn` (start-up) makes the second lasting, so unbinding or purging a book later neither re-offers it nor lets the original slip out on export.
 - **Delete** soft-deletes into the bin (§12).
 
-**Tests:** `cards`, `characteredit`, `starter`, `imports`, `guided`, `avatar`, `avatarparts`, `charges`, `ownemblems`.
+**Tests:** `cards`, `cardroundtrip`, `characteredit`, `starter`, `imports`, `guided`, `avatar`, `avatarparts`, `charges`, `ownemblems`.
 
 ---
 
@@ -319,7 +319,7 @@ Reads `/chats/:id/chronicle` and related routes; shows time, events, statuses, b
 | Bin | `BIN_TABLES = ["characters","chats","personas","presets"]` (`index.ts` 2846). `deleted_at` is set on delete; restore clears it (2942). Kits, lorebooks and regex scripts are deleted **outside** the bin (Phase 1: ruling 9). |
 | Backup | `GET /backup/export` streams a zip of `hearth.db` + `uploads/`. **Default: without credentials.** It streams a scrubbed copy (`scrubbedCopy` in `db.ts` / `db.mobile.ts`, running `SCRUB_SECRETS` from `backup.ts`, then VACUUM) and leaves out `SECRET_FILES`. `?credentials=1` streams the live file plus `SECRET_FILES` (`…-WITH-KEYS.zip`). Restore (`POST /import/backup` → `mergeDatabase`) merges rows with INSERT OR REPLACE, so secrets are left out of the copy as rows, never blanked. |
 | Import | SillyTavern folders or archives (`localfs.ts`, `backup.ts`), cards (`cards.ts`), presets (`presets.ts`), regex. |
-| Export | Chat (`/chats/:id/export`), card (loses fields, I-D4), backup. |
+| Export | Chat (`/chats/:id/export`), card (round trip, §3), backup. |
 
 **Tests:** `restore`, `imports`, `chatio`, `cards`, `badinput`.
 
@@ -331,9 +331,10 @@ Reads `/chats/:id/chronicle` and related routes; shows time, events, statuses, b
   - `ALTER_TABLES` (additive only; a test forbids drop/rename/update/delete);
   - settings defaults.
 - **Levels** (`src/upgrade.ts`):
-  - `SCHEMA_LEVEL` (now 3). When a library's stored level is lower, it is copied to `hearth.db.before-level-N` **before** any migration runs, on both platforms.
+  - `SCHEMA_LEVEL` (now 4: `characters.card_book_at`, I-D4). When a library's stored level is lower, it is copied to `hearth.db.before-level-N` **before** any migration runs, on both platforms.
   - `SHAPE_AT_LEVEL` plus its test make it impossible to add a migration without raising the level (D-0004).
   - An older Hearth opening a newer library ignores what it doesn't know.
+- **Start-up repairs** (`ensureStarterCharacter`, every entry point: `serve.ts`, `desktop.ts`, `serve.mobile.ts`): `dropOrphans`, `repairBranchReading`, `repairBranchLinks`, `markCardBooksIn`. Data fixes live here, not in `ALTER_TABLES`, and each is safe to run every start.
 - **Android** also keeps a last-known-good snapshot and recovers torn writes (`mobile/server/dbrecover.ts`).
 - **Per-request memory:** `src/memory.ts` (caches by chat; cleared by tests).
 

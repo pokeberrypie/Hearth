@@ -54,9 +54,10 @@
 
 | ID | Issue | Evidence | Status |
 |---|---|---|---|
-| **I-D4** | **Card export drops `character_book`, creator notes and extensions; library import drops the embedded book.** `raw_card` keeps the imported JSON and is the likely recovery source for cards already imported. Avoid asking for reimports. | [Live] | planned, Phase 1 |
+| **I-D4** | **Card export dropped `character_book`, creator notes, version, `extensions` and every V3 field; the single-card import dropped the embedded book.** **Now:** `toCard(row, book)` (`cards.ts`) starts from the card as imported (`raw_card`) and lays Hearth's edited fields over it, so anything Hearth doesn't edit leaves as it came; a V3 card stays V3. The book on export is the live book(s) bound to the character (`toCharacterBook`, `lore.ts`), edits included; a book the user deleted stays out; a card whose book never came in leaves with its original. `/import/characters` now brings the book in, bound to the character (`bringInCardBook`, shared with the folder import). `normaliseEntry` reads the card spellings (`secondary_keys`, `case_sensitive`, and SillyTavern's `extensions.position/depth/probability/selectiveLogic/…`), so an at-depth entry keeps its depth. Whether the book came in is recorded on the character (`card_book_at`, schema **level 4**; books bound by the folder import before that are marked at start by `markCardBooksIn`), because the link alone is lost when the user unbinds or purges the book, and the offer would come back as a duplicate (found in review; regression-tested). **Recovery:** a card whose book sits only in `raw_card` is **offered, not added** (`card_book_waiting` on `GET /characters/:id`; "Bring it in" in the editor; `POST /characters/:id/card-book`, 409 once in). Not automatic because lore changes what a campaign under way is told. No reimport needed. The author's library copy has no such card (6 of 7 cards have no `raw_card`; they export as plain V2, as before). | [Test] `cardroundtrip.test.ts` (14; 10 of the first 11 fail on the old code; the unbind test fails without the marker). [Live] real server, disposable library copy: V3 JSON card and a PNG card imported through the route, book bound with depth kept, exported JSON and PNG read back with notes, version, other apps' extensions and book intact (PNG CRCs valid); all 8 existing cards still export; level 2 → 4 upgrade took `before-level-4`; a legacy-bound book marked at start, then unbound: not re-offered, not exported. [Browser] Chromium: the offer shows on a waiting card, brings the book in once, then is gone; not shown on a card with its book; no page errors. | **merged** (not built) |
 | **I-D1** | **An imported preset's Main Prompt and Post-History Instructions are ignored.** `main` is always the card's system prompt or Hearth's framing (`prompt.ts` 92); `jailbreak` is always `buildPostHistory(char)`. R10 makes this a defect. **To verify:** content, enabled state, order, roles, placement, card overrides, Hearth framing, the outgoing request. **To investigate:** whether existing imported presets kept the content (in `presets.data`) or lost it at import. | [Live + Code] | planned, Phase 1 |
 | **I-D5** | **Deleted kinds (classes, races), lorebooks and regex scripts can't be recovered.** They are soft-deleted (`deleted_at`) outside `BIN_TABLES` (2846), with no undo. Deleting a built-in kind can't be undone at all. R9: extend the bin, and distinguish restore / reset-to-built-in / permanent delete. Reference restoration is to be investigated (decisions Q-2). | [Live + Code] | planned, Phase 1 |
+| **I-D13** | **`writeCardPng` writes the same JSON under both `chara` and `ccv3`, whatever the spec.** A V2 card therefore also sits under the V3 key. Readers tolerate it (SillyTavern and Hearth read `data` either way). Found verifying I-D4; predates it; not widened into that change. | [Live] | open, low |
 
 ---
 
@@ -70,7 +71,7 @@
 | **I-D7** | **Reselecting a swipe doesn't restore its effects** (people, marks, chronicle entries). The next Steward reading may rediscover them from the prose, which R6 rules out as the mechanism. | [Live] | Phase 2 |
 | **I-AL1** | **Auto-lore notes have no provenance.** `takeNote` appends entries without the messages they came from, so a swipe, edit or delete can't supersede them (R7). | [Code] | Phase 4 |
 | **I-W3** | **Branches copy npcs without provenance or cut-off.** Every live npc is copied to the branch, including those brought by messages after the branch point (`index.ts` ~2578). | [Code] | Phase 2 |
-| **I-W4** | **`wip/world-cast` blockers:** the name-only library fallback in `cardOf` (R3; D-0109); `cardOfThisStory` treats a shared chat as definitive (R3 says it isn't); `stillNamed` deletes people an edit no longer names (superseded by R6's semantic handling); **four `npcs` columns with no schema-level bump** (the D-0004 guard now fails on that branch, as intended). | [Code] | Phase 2 |
+| **I-W4** | **`wip/world-cast` blockers:** the name-only library fallback in `cardOf` (R3; D-0109); `cardOfThisStory` treats a shared chat as definitive (R3 says it isn't); `stillNamed` deletes people an edit no longer names (superseded by R6's semantic handling); **four `npcs` columns with no schema-level bump** (the D-0004 guard now fails on that branch, as intended). Level 4 is now taken by `card_book_at` (I-D4), so the branch's columns need level 5. | [Code] | Phase 2 |
 | **I-W5** | **The PERSON "here/away" rule's effect is unproven.** The stricter rule (stale-server change A) has one fresh live sample. The audit text called it "fixed"; that overstated it. | [Live, 1 sample] | Phase 2: needs repeated readings on fixtures |
 | **I-W6** | **Contradiction: Arwyn as sister vs mother.** R5 requires reconciling against the evidence (user lore, card, prior story) before anything is put to the author. Audit rev 3 framed it as a question; that is superseded. | [Live] | Phase 4 (reconciliation) |
 | **I-W7** | **Witnesses are over-granted** (§2.2). `witnessScene` gives everyone present a "saw it". R8: presence ≠ witnessed; unknown stays unknown. | [Live + Code] | Phase 4 |
@@ -146,7 +147,6 @@ These are known gaps. "Not tested" is not "broken", and it is not "works".
 - **Long campaigns:** chronicle folding and accumulation are unmeasured beyond one desktop measurement (15k rows: `/inspect` 197ms, `/offstage` 144ms). 63 `chronicleOf` call sites refold on each call.
 - **Client code:** no executed functional browser tests of `app.js` / `storyworld.js` behaviour. The crawl proves presence, not function.
 - **Providers other than the test connection;** a live voice call end to end on a phone; screen reader and keyboard-only use beyond the basics; Tabletop workflows end to end; multiplayer with more than one guest; individual playback controls.
-- **Card round trip:** no test (I-D4).
 - **Backup restore of a real library** with the result compared to the original.
 
 ---
@@ -177,7 +177,7 @@ What has actually been checked, by kind of evidence, per system, as of `76afbb6`
 | Prompt assembly | ✔ | ✔ (prompt 76, promptorder, presetmarkers, planblocks) | ✔ `/inspect` on a live campaign | — | — | — | ◐ |
 | Presets | ✔ | ✔ | ◐ sampling, custom block, bound regex live; Main/PHI ignored (I-D1) | ◐ crawl | — | — | — |
 | Regex | ✔ | ✔ (25) | ✔ both directions, live | ◐ crawl | — | — | — |
-| Characters, cards, import/export | ✔ | ◐ (cards 20; **no round trip**) | ◐ export live (I-D4) | ◐ crawl | — | — | — |
+| Characters, cards, import/export | ✔ | ✔ (cards 20, cardroundtrip 14) | ✔ import → export JSON and PNG, live (I-D4) | ◐ book offer in Chromium | — | — | — |
 | Lorebooks, auto-lore | ✔ | ✔ (lore 48, autolore 19) | ◐ | ◐ crawl | — | — | — |
 | Apocrypha | ✔ | ✔ (19) | ◐ | ◐ crawl | — | — | — |
 | Steward | ✔ | ✔ (98) | ✔ live readings (fresh server only counted) | — | — | — | — |
@@ -197,3 +197,5 @@ What has actually been checked, by kind of evidence, per system, as of `76afbb6`
 **Baseline at `592c526`, before Phase 0:** `tsc` clean; `bun test` 1,511 pass, 0 fail; chaos slow suite 2 pass (23.7s). Build prerequisites verified: keystore SHA-256 matches, apksig present, Java present, Bun 1.4.4. **A full build was not run** (I-P4).
 
 **At `76afbb6`:** `tsc` clean; 1,515 pass, 0 fail.
+
+**After I-D4:** `tsc` clean; 1,540 pass across 101 files, 0 fail.
