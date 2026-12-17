@@ -190,8 +190,11 @@ describe("writing", () => {
     expect(back.creator).toBe(CARD.data.creator);
   });
 
-  test("writes under both keys so old and new readers find it", () => {
-    expect(cardChunkKeys(writeCardPng(png(), CARD)).sort()).toEqual(["ccv3", "chara"]);
+  test("a V2 card is written under chara only; a V3 card under both, so old and new readers find it (I-D13)", () => {
+    expect(cardChunkKeys(writeCardPng(png(), CARD))).toEqual(["chara"]);
+    const v3 = { ...CARD, spec: "chara_card_v3", spec_version: "3.0" };
+    expect(cardChunkKeys(writeCardPng(png(), v3)).sort()).toEqual(["ccv3", "chara"]);
+    expect(readCard(writeCardPng(png(), v3), "a.png").name).toBe(CARD.data.name);
   });
 
   test("the image survives: signature and chunk order are intact", () => {
@@ -206,20 +209,20 @@ describe("writing", () => {
       if (types[types.length - 1] === "IEND") break;
       p += 12 + len;
     }
-    expect(types).toEqual(["IHDR", "tEXt", "tEXt", "IDAT", "IEND"]);
+    expect(types).toEqual(["IHDR", "tEXt", "IDAT", "IEND"]);
   });
 
   test("re-exporting replaces the old card instead of stacking another", () => {
     const once = writeCardPng(png(), CARD);
     const twice = writeCardPng(once, { ...CARD, data: { ...CARD.data, name: "Renamed" } });
-    expect(cardChunkKeys(twice).sort()).toEqual(["ccv3", "chara"]);
+    expect(cardChunkKeys(twice)).toEqual(["chara"]);
     expect(readCard(twice, "a.png").name).toBe("Renamed");
     expect(twice.length).toBeLessThanOrEqual(once.length + 16);
   });
 
   test("an inherited card chunk is stripped whatever its casing", () => {
     const stale = png(tEXt("Chara", "garbage"), tEXt("CHARA", "garbage"));
-    expect(cardChunkKeys(writeCardPng(stale, CARD)).sort()).toEqual(["ccv3", "chara"]);
+    expect(cardChunkKeys(writeCardPng(stale, CARD))).toEqual(["chara"]);
   });
 
   test("unrelated text chunks are left alone", () => {

@@ -182,7 +182,9 @@ export function writeCardPng(png: Uint8Array, card: unknown): Uint8Array {
     }
 
     if (type === "IDAT" && !wrote) {
-      for (const key of ["chara", "ccv3"]) {
+      // Under ccv3 only what is a V3 card (I-D13); chara always, which every reader looks for.
+      const v3 = (card as any)?.spec === "chara_card_v3";
+      for (const key of v3 ? ["chara", "ccv3"] : ["chara"]) {
         const payload = new Uint8Array(key.length + 1 + b64.length);
         for (let i = 0; i < key.length; i++) payload[i] = key.charCodeAt(i);
         payload[key.length] = 0;
