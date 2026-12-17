@@ -249,3 +249,7 @@ Only those not settled by R1–R12. Do not re-ask settled ones.
 
 - Rows that people make (Apocrypha books, tracks, sheets) use `deleted_at` like the other bin tables. A sheet is binned by `owner_id`; making a new one for the same owner replaces the binned one.
 - Files (wallpapers, avatar packs, own emblems) are moved, not copied, to `uploads/.bin/<id>-<name>` and recorded in `binned_files (kind, name, label, meta)`, so the bin, undo and purge treat them like rows and a backup carries them. Considered: a JSON index beside the folder (a second registry outside the database).
+
+### D-0021 · The census reads background material once, by fingerprint · Implementation (D-0006, A4)
+
+The Steward's turn ends with a census: room cards, persona, linked lore, the current Apocrypha scene and relation lines naming unknown people are fingerprinted (`chats.census`, level 7), and only changed sources (at most 4 per turn) go to the Steward's model. A person is added to the running cast as heard-of (`seen 0`, `source` = the material's kind) only if the quoted evidence is in the source and names them, and they are not already known. No user step; identity then resolves as D-0019. The leading `PERSON |` label is optional because the live model dropped it; the quote check is the guard. The tabletop narrator lists met and heard-of people separately so census people never push out met ones.

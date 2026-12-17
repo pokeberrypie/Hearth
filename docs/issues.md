@@ -104,7 +104,7 @@
 ## 6 · Approved improvements (Phase 4, after the cast review)
 
 All of these are approved in principle by R1–R12. Each still needs its design reviewed before it is built, if it goes beyond the ruling.
-- Discovery (census, D-0006).
+- Discovery (census, D-0006). **Implemented and tested (D-0021):** `src/census.ts`, `census.test.ts` (unit/route); live check on a disposable library copy added Senelle and Ser Barristan Selmy from a card description and skipped incidental names. Also fixed: a branch copied people set aside with a swiped-away take (`worldcast.test.ts`).
 - Identity and fact reconciliation (D-0005, D-0007).
 - Mode-neutral marks; scene and location persistence; faction standing in Story.
 - Witness certainty; objective horizons.

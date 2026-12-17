@@ -1,4 +1,5 @@
 import { decide as decideIdentity, type Story } from "./identity";
+import { CENSUS_SYSTEM, censusPrompt, changed as censusChanged, fingerprint, readCensus, unknownNamesIn, type Source as CensusSource } from "./census";
 import { Hono } from "hono";
 import { held_ } from "./memory";
 import { elevenTrouble, voiceSteadiness, linesOf, voiceBase } from "./voice";
@@ -2704,7 +2705,8 @@ api.post("/messages/:id/branch", (c) => {
   // The people met so far — the running cast — as far as the fork: someone a later reply brought in has not been
   // met on this branch. Each keeps where they came from, tied to the copy of the message that brought them, so a
   // swipe here takes back what it brought, as there; and someone the user hid stays hidden.
-  const npcs = (db.query("SELECT name, brief, avatar, created_at, source, message_id, seen, character_id, deleted_at FROM npcs WHERE chat_id = ?")
+  // Not those set aside with a take swiped away (parked): the branch has only the takes that were chosen.
+  const npcs = (db.query("SELECT name, brief, avatar, created_at, source, message_id, seen, character_id, deleted_at FROM npcs WHERE chat_id = ? AND parked = 0")
     .all(src.id) as any[]).filter((n) => !n.message_id || kept.has(n.message_id));
   const addNpc = db.query("INSERT INTO npcs (id, chat_id, name, brief, avatar, created_at, source, message_id, seen, character_id, deleted_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)");
   db.transaction(() => {
@@ -2717,7 +2719,7 @@ api.post("/messages/:id/branch", (c) => {
   // And where its keepers had got to. The Steward had read the parent as far as it had — never past the fork,
   // which is as far as this one goes — so the copied messages are not all "unread" to be read and paid for again;
   // and the Offstage's day is the day the story stands at here.
-  db.query("UPDATE chats SET turn_order = ? WHERE id = ?").run(src.turn_order ?? "", newId);
+  db.query("UPDATE chats SET turn_order = ?, census = ? WHERE id = ?").run(src.turn_order ?? "", src.census ?? "{}", newId);
   db.query("UPDATE chats SET steward_at = ?, offstage_day = ? WHERE id = ?").run(
     Math.min(Number(src.steward_at) || 0, m.created_at),
     (Number(src.offstage_day) ?? -1) >= 0 ? clockOf(calendarOf(newId), chronicleOf(newId)).day : -1, newId);
@@ -3909,10 +3911,11 @@ ${DICE_BRIEF}` : DICE_BRIEF;
      * in practice is everyone still in the scene plus a few who wandered off.
      */
     const here = db.query("SELECT location FROM chats WHERE id = ?").get(chat.id) as any;
-    const cast = npcsIn(chat.id).slice(-12);
+    const cast = npcsIn(chat.id);
     const world: string[] = [];
     if (here?.location) world.push(`Where everyone is: ${here.location}`);
-    const met = cast.filter((n) => n.seen !== 0), heardOf = cast.filter((n) => n.seen === 0);
+    // Bounded each on its own: the people met are never pushed out by a crowd only known of (the census finds many).
+    const met = cast.filter((n) => n.seen !== 0).slice(-10), heardOf = cast.filter((n) => n.seen === 0).slice(-6);
     if (met.length) {
       world.push("People met so far — keep them consistent:");
       for (const n of met) world.push(`- ${n.name}${n.brief ? ` — ${n.brief}` : ""}`);
@@ -7767,6 +7770,95 @@ export async function stewardTurn(chatId: string) {
   // The day it may just have turned is the Offstage's cue. Asked after each reply too, it asked before this
   // reading was done — so a new day was only ever noticed a reply late.
   if (!total.problem && !(total as any).yielded) await offstageTurn(chatId).catch(() => {});
+  // Last, who the story's own sources name — read again only where a source changed (src/census.ts), so after the
+  // aims and takes just written, which are one of its sources.
+  if (!total.problem && !(total as any).yielded) await censusTurn(chatId).catch(() => {});
+}
+
+/**
+ * The census's sources for a chat (D-0006): the room's cards and the persona, lore bound to the chat or the room,
+ * the Apocrypha scene the story is in now (never a later one), and what the story's people want, think and feel.
+ */
+function censusSources(chatId: string): CensusSource[] {
+  const chat = db.query("SELECT * FROM chats WHERE id = ?").get(chatId) as any;
+  if (!chat) return [];
+  const room = [chat.character_id, ...(db.query("SELECT character_id FROM chat_members WHERE chat_id = ?").all(chatId) as any[]).map((r) => r.character_id)]
+    .filter(Boolean) as string[];
+  const out: CensusSource[] = [];
+  const clipTo = (t: string, n: number) => (t.length > n ? t.slice(0, n) : t);
+  for (const id of [...new Set(room)]) {
+    const c = db.query("SELECT name, description, scenario FROM characters WHERE id = ? AND deleted_at IS NULL").get(id) as any;
+    if (c) out.push({ key: `card:${id}`, kind: "card", label: `who ${c.name} is`, text: clipTo(`${c.description ?? ""}\n${c.scenario ?? ""}`.trim(), 6000) });
+  }
+  const persona = chat.persona_id ? db.query("SELECT name, description FROM personas WHERE id = ?").get(chat.persona_id) as any : null;
+  if (persona?.description) out.push({ key: "persona", kind: "card", label: `who ${persona.name} (the player's character) is`, text: clipTo(persona.description, 4000) });
+  const books = new Set<string>([
+    ...(db.query("SELECT book_id FROM lorebook_links WHERE scope = 'chat' AND target_id = ?").all(chatId) as any[]).map((r) => r.book_id),
+    ...(room.length ? db.query(`SELECT book_id FROM lorebook_links WHERE scope = 'character' AND target_id IN (${room.map(() => "?").join(",")})`).all(...room) as any[] : []).map((r: any) => r.book_id),
+  ]);
+  for (const b of books) {
+    const row = db.query("SELECT name, entries FROM lorebooks WHERE id = ? AND deleted_at IS NULL").get(b) as any;
+    if (!row) continue;
+    let text = "";
+    try { text = (JSON.parse(row.entries || "[]") as any[]).filter((e) => !e?.disable && !e?.recap).map((e) => String(e?.content ?? "")).join("\n\n"); } catch {}
+    if (text.trim()) out.push({ key: `lore:${b}`, kind: "lore", label: `the lorebook "${row.name}"`, text: clipTo(text, 12000) });
+  }
+  // Only the scene the story is in now: a later scene's people are the plan, not yet the story (spoilers).
+  const { book, mark } = taleOf(chatId);
+  const scene = book && mark?.scene ? scenesOf(book).find(({ scene }) => scene.id === mark.scene)?.scene : null;
+  if (scene && (scene.cast || scene.setting)) out.push({ key: `scene:${scene.id}`, kind: "apocrypha", label: "the scene the story is in now", text: `${scene.setting}\n${scene.cast}`.trim() });
+  // What the story's people want, think and feel: the names they care about.
+  const entries = chronicleOf(chatId);
+  const live = liveEntries(entries);
+  const lines = [
+    ...agendasOf(entries).filter((g) => g.status === "active").map((g) => `${g.who} wants: ${g.goal}${g.why ? ` (${g.why})` : ""}`),
+    ...live.filter((e) => e.kind === "take" && e.subject && e.title).slice(-12).map((e) => `${e.subject} thinks: ${e.title}`),
+    ...bondsOf(entries).filter((b) => b.label || b.memory).map((b) => `${b.from} on ${b.to}: ${b.label}${b.memory ? ` — ${b.memory}` : ""}`),
+  ];
+  // Only the lines naming someone not yet known: takes change every reading, and the rest would ask for nothing new.
+  const known = [...room.map((id) => (db.query("SELECT name FROM characters WHERE id = ?").get(id) as any)?.name ?? ""), persona?.name ?? "",
+    ...(db.query("SELECT name FROM npcs WHERE chat_id = ? AND parked = 0").all(chatId) as any[]).map((r) => r.name)].filter(Boolean);
+  const unknown = unknownNamesIn(lines, known);
+  if (unknown.length) out.push({ key: "relation", kind: "relation", label: "what the story's people want, think and feel", text: clipTo(unknown.join("\n"), 6000) });
+  return out;
+}
+
+/** The census for one chat: reads the sources that changed and puts who they name into the cast, as known of. */
+export async function censusTurn(chatId: string): Promise<{ found: number; read: number; problem?: string }> {
+  const s = getSettings();
+  if (s.story_world === "0" || s.steward_on !== "1") return { found: 0, read: 0 };
+  const chat = db.query("SELECT persona_id, census FROM chats WHERE id = ?").get(chatId) as any;
+  if (!chat) return { found: 0, read: 0 };
+  const seen: Record<string, string> = (() => { try { return JSON.parse(chat.census || "{}"); } catch { return {}; } })();
+  const fresh = censusChanged(censusSources(chatId), seen).slice(0, 4);   // the rest next time
+  if (!fresh.length) return { found: 0, read: 0 };
+  const player = whoAmI(chat.persona_id)?.name ?? "";
+  const roomNames = ((db.query(`SELECT name FROM characters WHERE id IN (SELECT character_id FROM chats WHERE id = ? UNION SELECT character_id FROM chat_members WHERE chat_id = ?)`)
+    .all(chatId, chatId)) as any[]).map((r) => r.name);
+  const cast = (db.query("SELECT name FROM npcs WHERE chat_id = ? AND parked = 0").all(chatId) as any[]).map((r) => r.name);
+  const known = [...roomNames, ...cast];
+  const conn = stewardConnection(s);
+  let said = "", thought = "", stop = "";
+  try {
+    ({ said, thought, stop } = await askOffstage(conn, needsFoldedSystem(conn.model), CENSUS_SYSTEM, censusPrompt(fresh, known, player),
+      (x, th) => /PERSON\s*\||^\W*NONE\W*$/im.test(x + th)));
+  } catch (e: any) {
+    return { found: 0, read: 0, problem: e?.message || "Story World could not be reached." };
+  }
+  const answer = fielded(withoutThinking(said).trim() || thought);
+  if (!answer.trim()) return { found: 0, read: 0, problem: emptyAnswer(said, stop) };
+  const found = readCensus(answer, fresh, known, player);
+  let t = now();
+  const add = db.query("INSERT INTO npcs (id, chat_id, name, brief, avatar, created_at, source, message_id, seen, character_id) VALUES (?,?,?,?,?,?,?,?,?,?)");
+  db.transaction(() => {
+    for (const f of found) add.run(uid(), chatId, f.name, f.who, null, t++, f.from.kind, null, 0, null);
+    const next = { ...seen };
+    for (const src of fresh) next[src.key] = fingerprint(src.text);
+    db.query("UPDATE chats SET census = ? WHERE id = ?").run(JSON.stringify(next), chatId);
+  })();
+  for (const f of found) resolveIdentity(chatId, f.name);
+  if (found.length) worldChanged(chatId);
+  return { found: found.length, read: fresh.length };
 }
 
 /** Whether the Steward is on, what became of its last reading, and how many messages until the next. */
@@ -7806,6 +7898,7 @@ api.post("/chats/:id/steward/now", async (c) => {
   }
   if (!total.problem) await sceneTakes(chatId).catch(() => {});
   if (!total.problem) await offstageTurn(chatId).catch(() => {});
+  if (!total.problem) await censusTurn(chatId).catch(() => {});
   return c.json({ ...chronicleState(chatId), read: { ...total, read, left: Math.max(0, fresh.length - read) } });
 });
 

@@ -367,3 +367,7 @@ They are all listed in the inventory with their handlers.
 ## The bin (after Phase 3)
 
 `BIN_TABLES` in `index.ts`: characters, chats, personas, presets, lorebooks, regex_scripts, kits, extensions, apocrypha, tracks, sheets (keyed by `owner_id`), binned_files. `softDelete` sets `deleted_at` and returns an undo ticket; `POST /undo` clears it (for `binned_files`, `unbinFile` moves the file home); `GET /bin` lists `deleted_at > 0`; `POST /bin/purge` deletes rows and, for tracks and binned files, their files. Reads of each table filter `deleted_at IS NULL`.
+
+## The census (Phase 4, D-0021)
+
+`src/census.ts` (prompt, reader, fingerprints); `censusSources`/`censusTurn` in `src/index.ts`. Producer: the end of `stewardTurn` and `/chats/:id/steward/now`, when story_world and the Steward are on. Writes `npcs` (heard-of) and `chats.census`. Consumers: the cast, identity resolution, the narrator's heard-of list. Branch: copies `census`. Swipe/edit: no effect (it reads background material, not messages, except relation lines).

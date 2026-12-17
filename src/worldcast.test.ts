@@ -229,6 +229,17 @@ describe("a branch takes the cast as it stood at the fork", () => {
   });
 });
 
+test("a branch leaves out people set aside with a swiped-away take", async () => {
+  seed();
+  answers = [MEET];
+  await stewardTurn("ch");
+  db.query("UPDATE messages SET swipes = ?, swipe_index = 0 WHERE id = 'm3'").run(JSON.stringify([LINES[2], "Nobody waits at the gate."]));
+  await send("/api/messages/m3/swipe", "POST", { index: 1 });
+  const r = await (await send("/api/messages/m3/branch", "POST")).json();
+  const id = r.id ?? r.chat?.id;
+  expect((db.query("SELECT name FROM npcs WHERE chat_id = ?").all(id) as any[]).map((x) => x.name)).toEqual(["Cersei Lannister"]);
+});
+
 describe("the undo cascade", () => {
   const e = (id: string, kind: string, data: any = {}, undone = 0) =>
     ({ id, kind, data: JSON.stringify(data), undone_at: undone || null, proposed: 0, created_at: 1 } as any);

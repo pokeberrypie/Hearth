@@ -254,6 +254,8 @@ export const ALTER_TABLES: string[] = [
   ),
   // And the rest of what a person makes, into the same bin (I-D15).
   ...["apocrypha", "tracks", "sheets"].map((t) => `ALTER TABLE ${t} ADD COLUMN deleted_at INTEGER`),
+  // The census's fingerprints of the sources it has read, by source (src/census.ts): it reads only what changed.
+  "ALTER TABLE chats ADD COLUMN census TEXT NOT NULL DEFAULT '{}'",
 
   ...[
     "parent_chat_id TEXT",

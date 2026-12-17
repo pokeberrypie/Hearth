@@ -28,6 +28,11 @@ let answers: (string | number)[] = [];
 function provider() {
   sent = [];
   globalThis.fetch = (async (_url: any, init: any) => {
+    // The census (src/census.ts, tested in census.test.ts) asks after a reading; it is not what these tests are
+    // about, so it is answered NONE here and neither takes a queued answer nor counts as a reading.
+    if (JSON.stringify(JSON.parse(init.body).messages ?? []).includes("list the people it names who matter")) {
+      return new Response(JSON.stringify({ choices: [{ message: { content: "NONE" } }] }), { headers: { "content-type": "application/json" } });
+    }
     sent.push(JSON.parse(init.body));
     const next = answers.shift() ?? "NONE";
     if (typeof next === "number") return new Response("upstream on fire", { status: next });
