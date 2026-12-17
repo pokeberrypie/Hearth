@@ -67,10 +67,10 @@ flowchart LR
 
 | Operation | What happens to derived state today |
 |---|---|
-| **Swipe away** (`/messages/:id/swipe`, 1904) | `forgetSteward([id])` marks undone every chronicle entry with that `message_id` and source `steward`/`narrator`/`offstage`, rewinds `steward_at`, rewinds the Offstage day, puts news that reply "brought in" back on the road, and releases threats it played. **Swiping back does not restore them** (I-D7). npcs and `chats.location` from `[[npc:]]`/`[[scene:]]` have no provenance and stay (I-D6). |
+| **Swipe away** (`/messages/:id/swipe`, 1904) | `forgetSteward([id])` marks undone every chronicle entry with that `message_id` and source `steward`/`narrator`/`offstage`, rewinds `steward_at`, rewinds the Offstage day, puts news that reply "brought in" back on the road, and releases threats it played. Those rows are first **parked** with their take (`swipe`, `parked`); choosing the take again un-parks them and skips the re-read (D-0018). News, threats and the Offstage day are re-derived, not restored. `chats.location` from `[[scene:]]` has no provenance and stays (I-D6). |
 | **Edit** (`PUT /messages/:id`, 2024–2040) | `forgetSteward([id], true, false)` undoes only the Steward's own reading, then **targeted** undo: an entry with `evidence` goes only if its evidence was in the old text and not the new; an opening time-skip goes only if the opening clause changed; narrator marks go only if the marks changed. A typo fix therefore keeps everything (ruling 6). |
 | **Delete** (1051/1064) | `forgetSteward(ids, false)` (narrator marks included), then the rows are deleted. |
-| **Branch** (2525) | New chat; messages copied with **new ids** mapped by `kept: Map<old,new>`; the chronicle is copied through `forBranch(…, kept, cutoff)` so entries follow their messages; members, lorebook links and live npcs are copied (npcs **without** provenance — they are not filtered by the cut-off); `steward_at`/`offstage_day` are recomputed; the branch gets its own notes book. Fights are not copied. |
+| **Branch** (2525) | New chat; messages copied with **new ids** mapped by `kept: Map<old,new>`; the chronicle is copied through `forBranch(…, kept, cutoff)` so entries follow their messages; members, lorebook links and live npcs up to the cut-off are copied with their provenance (I-W3); `steward_at`/`offstage_day` are recomputed; the branch gets its own notes book. Fights are not copied. |
 | **Carry on** (2678) | A fresh chat seeded with a recap. Not traced in detail. |
 
 `tieNarration()` (8879) attaches narrator-source chronicle entries written during a generation to the saved message id, so the operations above can find them.
@@ -228,7 +228,7 @@ flowchart TB
 |---|---|---|
 | Library | `characters` | The user |
 | Group membership (speakers) | `chat_members` (`muted` = away) | The user |
-| **Running cast** (met / known of, beyond the speakers) | `npcs` (per chat: `name`, `brief`, `avatar`, `deleted_at`) | Added only by `[[npc:]]` in `applyVerbs` (tabletop only, today). The user edits and hides them (`PUT`/`DELETE /npcs/:id`) but cannot add one. Read by `GET /chats/:id/npcs` |
+| **Running cast** (met / known of, beyond the speakers) | `npcs` (per chat: `name`, `brief`, `avatar`, `seen`, `source`, `message_id`, `character_id`, `swipe`, `parked`, `deleted_at`) | Added by `[[npc:]]` in `applyVerbs` (tabletop) and by the Steward's `PERSON` lines (both modes). The user edits, hides and links a card (`PUT`/`DELETE /npcs/:id`). Read by `GET /chats/:id/npcs`, which adds a `suggest` card (D-0018) |
 | Founder | `chats.character_id` | |
 | Player | `chats.persona_id` | |
 | Presence | `inSceneByRecord` / `inScene` (derived from the chronicle and location) | |

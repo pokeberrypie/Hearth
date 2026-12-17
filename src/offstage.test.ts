@@ -169,6 +169,8 @@ describe("a day offstage", () => {
   test("Cersei schemes; the narrator is handed what became true and what could be noticed — and nothing else", async () => {
     seed();
     await goal("Cersei Lannister", "stop Jaime's marriage to Yvenna", "jealousy, and fear of losing him");
+    // Her card is hers because the user said so (the cast's "Their card?"), not because the name matches (R3).
+    db.query("INSERT INTO npcs (id, chat_id, name, character_id, source, created_at) VALUES ('nc', 'ch', 'Cersei Lannister', 'c', 'user', 1)").run();
     answers = [CERSEI_PLOTS];
     const r = await (await send("/api/chats/ch/offstage/run", "POST")).json();
     expect(r).toMatchObject({ acted: 1, threats: 0 });

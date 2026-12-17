@@ -2880,8 +2880,10 @@ async function refreshWorld() {
       ? `<ul class="metlist">${cast.map((n) => `
           <li data-npc="${n.id}">
             <span class="metrow">
-              <span class="metname">${esc(n.name)}</span>
+              <span class="metname">${esc(n.name)}${n.seen === 0 ? ` <span class="metbrief">· known of</span>` : ""}</span>
               ${n.brief ? `<span class="metbrief">${esc(n.brief)}</span>` : ""}
+              ${n.suggest ? `<button class="chip" data-link="${n.id}" data-card="${esc(n.suggest.id)}"
+                  title="Use the card ${esc(n.suggest.name)} for them">Their card?</button>` : ""}
             </span>
             <button class="ico" data-forget="${n.id}" title="Forget them"
                     aria-label="Forget ${esc(n.name)}">
@@ -2895,6 +2897,15 @@ async function refreshWorld() {
   for (const b of section.querySelectorAll("[data-forget]")) {
     b.onclick = async () => {
       await api(`/npcs/${b.dataset.forget}`, { method: "DELETE" });
+      refreshWorld();
+    };
+  }
+
+  // A card with their name is only a guess until the user says it is them.
+  for (const b of section.querySelectorAll("[data-link]")) {
+    b.onclick = async () => {
+      if (!(await ask(`Is ${b.title.replace(/^Use the card /, "").replace(/ for them$/, "")}'s card this person? Their description goes to the narrator when they matter.`))) return;
+      await api(`/npcs/${b.dataset.link}`, { method: "PUT", body: JSON.stringify({ character_id: b.dataset.card }) });
       refreshWorld();
     };
   }

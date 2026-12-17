@@ -62,7 +62,7 @@ import { STARTER, libraryIsEmpty, narratorMissing } from "./starter";
 import { WRITE_APOC_SYSTEM, catchUpTo, steeringOf, advance, apocFieldPrompt, apocWritePrompt, cleanField, briefFor, jumpTo, normaliseChapters, readBookmark, readImport, readOutline, scenesOf, startBookmark, toOutline, type Apocryphon, type Bookmark } from "./apocrypha";
 import { BUILTINS, UNDATED, builtin, format as formatDate, fromParts, later, minutesPerDay, normaliseCalendar, partOf, readSpan, type Calendar } from "./calendar";
 import { armsFromName, chargeFor, drawArms, normaliseBlazon, uploadProblem, UPLOAD_GUIDE, withContrast, type Blazon } from "./heraldry";
-import { BOND_START, BOND_STEP, STATUS_FIELDS, clip, bondsOf, clockOf, factionsOf, threadsOf, live as liveEntries, forBranch, forCarryOn, messageRefs, normaliseEntry as normaliseChronicleEntry, pending, statusOf, view as chronicleView, type Entry as ChronicleEntry } from "./chronicle";
+import { BOND_START, BOND_STEP, STATUS_FIELDS, clip, bondsOf, clockOf, factionsOf, threadsOf, live as liveEntries, forBranch, forCarryOn, fallen, DEPENDENT as DEPENDENT_KINDS, messageRefs, normaliseEntry as normaliseChronicleEntry, pending, statusOf, view as chronicleView, type Entry as ChronicleEntry } from "./chronicle";
 import { ACTORS_PER_RUN, OFFSTAGE_SYSTEM, identityOf, levelOf, names as namesIn, offstagePrompt, pressureOf, protectionOf, readDecision,
          resolve as resolveAttempt, saysNothing, daysIn, rule as ruleOn, traceOf, discretionOf, type Discretion, type Agenda, type View } from "./offstage";
 import { DEFAULT_LIMITS, checkAnswer, fieldOf, findEvidence, groupKey, needsFoldedSystem, storyOnly, stewardRequest, wayOf, withoutSheets, withoutThinking, type Claim, type Passage, type Person } from "./steward";
@@ -1866,7 +1866,7 @@ api.post("/chats/:id/generate", async (c) => {
           ).run(full, JSON.stringify(list), list.length - 1, think, tokens, ms, wait, read, swipeTarget.id);
           savedId = swipeTarget.id;
           // What the Steward made of the reply this one replaced no longer happened.
-          forgetSteward([swipeTarget.id]);
+          forgetSteward([swipeTarget.id], true, true, { from: swipeTarget.swipe_index ?? 0 });
           tieNarration(chatId, swipeTarget.id, t0);
           openingTime(chatId, swipeTarget.id, full);
           send({ done: true, id: swipeTarget.id, text: full, swipes: list.length, index: list.length - 1, thrown, ...stats });
@@ -1942,9 +1942,12 @@ api.post("/messages/:id/swipe", async (c) => {
   if (!m) return c.json({ error: "Message not found." }, 404);
   const list = swipesOf(m);
   if (!list[index]) return c.json({ error: "No such alternate." }, 400);
-  if (index !== m.swipe_index) forgetSteward([m.id]);
+  // Back to a take already read: its world is put back as it was, with nothing read again.
+  const back = index !== m.swipe_index && takeParked(m.id, index);
+  if (index !== m.swipe_index) forgetSteward([m.id], !back, true, { from: m.swipe_index });
   db.query("UPDATE messages SET content = ?, swipe_index = ? WHERE id = ?")
     .run(list[index], index, m.id);
+  if (back) { unparkTake(m.id, index); worldChanged(m.chat_id); }
   // The take chosen opens on its own time — "Two days later" — read as a new reply's is.
   if (index !== m.swipe_index && m.role === "assistant") openingTime(m.chat_id, m.id, String(list[index] ?? ""));
   return c.json({ ok: true, content: list[index] });
@@ -2063,6 +2066,7 @@ api.put("/messages/:id", async (c) => {
   const settled = m?.role === "assistant" ? newsSettledBy(id) : [];
   // The Steward's reading of the words is taken back, and read again from the new ones.
   forgetSteward([id], true, false);
+  // People stay through an edit (R6: a corrected typo must not unmake anyone); the Steward's re-read adds whoever is new.
   // The words changed: a reading of the old ones still under way is not kept, and who is here is read again.
   if (m) { changedAt.set(id, ++storyChanges); worldChanged(m.chat_id); }
   if (m) {
@@ -2655,12 +2659,8 @@ api.post("/messages/:id/branch", (c) => {
   const addMember = db.query(
     "INSERT INTO chat_members (id, chat_id, character_id, position, muted) VALUES (?,?,?,?,?)",
   );
-  const npcs = db.query("SELECT name, brief, avatar, created_at FROM npcs WHERE chat_id = ? AND deleted_at IS NULL")
-    .all(src.id) as any[];
-  const addNpc = db.query("INSERT INTO npcs (id, chat_id, name, brief, avatar, created_at) VALUES (?,?,?,?,?,?)");
   db.transaction(() => {
     for (const x of members) addMember.run(uid(), newId, x.character_id, x.position, x.muted ?? 0);
-    for (const n of npcs) addNpc.run(uid(), newId, n.name, n.brief, n.avatar, n.created_at);
   })();
 
   /*
@@ -2696,6 +2696,17 @@ api.post("/messages/:id/branch", (c) => {
       ins.run(copy, newId, r.role, r.name, r.content, r.created_at, r.swipes, r.swipe_index,
               r.reasoning ?? "", r.tokens ?? 0, r.ms ?? 0);
     }
+  })();
+
+  // The people met so far — the running cast — as far as the fork: someone a later reply brought in has not been
+  // met on this branch. Each keeps where they came from, tied to the copy of the message that brought them, so a
+  // swipe here takes back what it brought, as there; and someone the user hid stays hidden.
+  const npcs = (db.query("SELECT name, brief, avatar, created_at, source, message_id, seen, character_id, deleted_at FROM npcs WHERE chat_id = ?")
+    .all(src.id) as any[]).filter((n) => !n.message_id || kept.has(n.message_id));
+  const addNpc = db.query("INSERT INTO npcs (id, chat_id, name, brief, avatar, created_at, source, message_id, seen, character_id, deleted_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)");
+  db.transaction(() => {
+    for (const n of npcs) addNpc.run(uid(), newId, n.name, n.brief, n.avatar, n.created_at, n.source ?? "narrator",
+      n.message_id ? kept.get(n.message_id)! : null, n.seen ?? 1, n.character_id ?? null, n.deleted_at ?? null);
   })();
 
   // The story so far, exactly as far as the fork and no further.
@@ -3831,9 +3842,15 @@ ${DICE_BRIEF}` : DICE_BRIEF;
     const cast = npcsIn(chat.id).slice(-12);
     const world: string[] = [];
     if (here?.location) world.push(`Where everyone is: ${here.location}`);
-    if (cast.length) {
+    const met = cast.filter((n) => n.seen !== 0), heardOf = cast.filter((n) => n.seen === 0);
+    if (met.length) {
       world.push("People met so far — keep them consistent:");
-      for (const n of cast) world.push(`- ${n.name}${n.brief ? ` — ${n.brief}` : ""}`);
+      for (const n of met) world.push(`- ${n.name}${n.brief ? ` — ${n.brief}` : ""}`);
+    }
+    // Spoken of, written to, but not yet met: part of the world, not in the room unless the story brings them.
+    if (heardOf.length) {
+      world.push("Known of but not yet met — not here unless the story brings them:");
+      for (const n of heardOf) world.push(`- ${n.name}${n.brief ? ` — ${n.brief}` : ""}`);
     }
     if (world.length) table.push(world.join("\n"));
     table.push(VERB_BRIEF);
@@ -4672,7 +4689,10 @@ function inSceneByRecord(chat: any, entries: ChronicleEntry[]): (name: string) =
       if (near) { here.add(n); grew = true; }
     }
   }
-  return (name: string) => name === player || !where(name) || here.has(name);
+  // Someone only known of — spoken about, written to — is not in the room on no word at all: being talked about is
+  // not being here. Once the record places them, where it places them decides, as for anyone.
+  const unmet = new Set((db.query("SELECT name FROM npcs WHERE chat_id = ? AND deleted_at IS NULL AND parked = 0 AND seen = 0").all(chat.id) as any[]).map((r) => r.name));
+  return (name: string) => name === player || (where(name) ? here.has(name) : !unmet.has(name));
 }
 
 function worldRoom() {
@@ -4888,7 +4908,17 @@ function markUndone(c: any, undone: number | null) {
 function undoEntry(id: string, undone: number | null): string | null {
   const row = db.query("SELECT chat_id, kind, title, subject, proposed, evidence, message_id, undone_at FROM chronicle WHERE id = ?").get(id) as any;
   if (!row) return null;
+  // Whether it had fallen with what it followed from, before this: only then is putting it back a word that it holds
+  // on its own. Put back after being taken back by hand, it is simply as it was, and falls with its grounds again.
+  const hadFallen = DEPENDENT_KINDS.has(row.kind) && !row.undone_at && fallen(chronicleOf(row.chat_id)).has(id);
   db.query("UPDATE chronicle SET undone_at = ? WHERE id = ?").run(undone, id);
+  // Put back by hand, something that had fallen with what it followed from stands on its own from now: the author
+  // has said it still holds. Taken back by hand, that word is withdrawn.
+  if (DEPENDENT_KINDS.has(row.kind) && (hadFallen || undone !== null)) {
+    const d = (() => { try { return JSON.parse((db.query("SELECT data FROM chronicle WHERE id = ?").get(id) as any)?.data || "{}"); } catch { return {}; } })();
+    if (undone === null) d.stands = true; else delete d.stands;
+    db.query("UPDATE chronicle SET data = ? WHERE id = ?").run(JSON.stringify(d), id);
+  }
   // A death that was said yes to, taken back: what followed it goes with it — the goals it ended, and what the world
   // came to want because of it. Put back, it follows again. A question still waiting has had nothing follow it.
   if (row.kind === "status" && row.title === "dead" && row.subject && !row.proposed) {
@@ -5297,7 +5327,7 @@ function viewFor(chat: any, who: string, entries: ChronicleEntry[], cal: Calenda
   const live = liveEntries(entries);
   const at = clockOf(cal, entries);
   const status = statusOf(entries)[who] ?? {};
-  const card = db.query("SELECT description, personality FROM characters WHERE name = ? LIMIT 1").get(who) as any;
+  const card = cardOf(chat.id, who);
   const mine = live.filter((e) => e.kind === "offstage" && e.subject === who);
   // Events they were at. Where the Steward wrote down who was there, that is who knows it: "Yvenna plans her escape
   // from Locke" names Locke, and he was not in the room. Without a list, being named in it is the best there is.
@@ -6121,7 +6151,7 @@ async function offstageTurnOf(chatId: string, o: { manual?: boolean; midday?: bo
       offstageProblems.set(chatId, emptyAnswer(said, stop));
       continue;
     }
-    const card = db.query("SELECT description, personality FROM characters WHERE name = ? LIMIT 1").get(person) as any;
+    const card = cardOf(chatId, person);
     const theirFactions = factionsOf(entries).filter((f) => f.members.includes(person)).map((f) => f.name);
     const identity = identityOf(person, `${card?.description ?? ""} ${card?.personality ?? ""}`, theirFactions);
     const r = ruleOn(d, { who: person, player, protection, goals: theirs, identity, others: [...new Set([...cast, ...peopleOfChat(chatId)])] });
@@ -7190,8 +7220,8 @@ function peopleOf(chat: any): Person[] {
     const founder = db.query("SELECT name FROM characters WHERE id = ?").get(chat.character_id) as any;
     if (founder?.name) out.push({ name: founder.name, present: true });
   }
-  for (const n of db.query("SELECT name FROM npcs WHERE chat_id = ? AND deleted_at IS NULL ORDER BY created_at").all(chat.id) as any[]) {
-    out.push({ name: n.name, note: "met in the story", present: true });
+  for (const n of db.query("SELECT name, seen FROM npcs WHERE chat_id = ? AND deleted_at IS NULL AND parked = 0 ORDER BY created_at").all(chat.id) as any[]) {
+    out.push({ name: n.name, note: n.seen ? "met in the story" : "known of, not yet met", present: true });
   }
   const me = whoAmI(chat.persona_id);
   if (me?.name) out.push({ name: me.name, note: "the player", present: true });
@@ -7288,17 +7318,44 @@ function asIfUnsaid(entries: ChronicleEntry[], id: string | null): ChronicleEntr
   });
 }
 
-function forgetSteward(messageIds: string[], reread = true, narrator = true) {
+/**
+ * A take swiped away: what it brought — the chronicle's readings and marks, the people — is parked under its swipe
+ * number rather than unmade (Q-1, R6). Rows not yet stamped belong to the take being left.
+ */
+function parkTake(id: string, from: number, t = now()) {
+  db.query(`UPDATE chronicle SET swipe = COALESCE(swipe, ?), parked = 1, undone_at = ?
+            WHERE message_id = ? AND source IN ('steward', 'narrator', 'offstage') AND undone_at IS NULL`).run(from, t, id);
+  db.query(`UPDATE npcs SET swipe = COALESCE(swipe, ?), parked = 1
+            WHERE message_id = ? AND source IN ('steward', 'narrator') AND parked = 0 AND deleted_at IS NULL`).run(from, id);
+}
+
+/** A take chosen again: what it had brought stands again, as it was. Returns how many rows came back. */
+function unparkTake(id: string, to: number): number {
+  return db.query("UPDATE chronicle SET parked = 0, undone_at = NULL WHERE message_id = ? AND parked = 1 AND swipe = ?").run(id, to).changes
+    + db.query("UPDATE npcs SET parked = 0 WHERE message_id = ? AND parked = 1 AND swipe = ?").run(id, to).changes;
+}
+
+/** Whether a take has anything parked to come back to — then it needs no reading again. */
+const takeParked = (id: string, at: number) =>
+  !!(db.query("SELECT 1 FROM chronicle WHERE message_id = ? AND parked = 1 AND swipe = ? LIMIT 1").get(id, at)
+    || db.query("SELECT 1 FROM npcs WHERE message_id = ? AND parked = 1 AND swipe = ? LIMIT 1").get(id, at));
+
+function forgetSteward(messageIds: string[], reread = true, narrator = true, take?: { from: number }) {
   const t = now();
+  if (take && messageIds.length === 1) parkTake(String(messageIds[0]), take.from, t);
   // The Steward reading the same words again replaces its own; only a change to the words moves the story on.
   if (narrator) for (const id of messageIds) changedAt.set(String(id), ++storyChanges);
   // The narrator's own marks go with the words they were written in, as the Steward's readings do —
   // when the words change. The Steward reading the same words again replaces only its own.
   const undo = db.query(`UPDATE chronicle SET undone_at = ? WHERE message_id = ? AND source IN (${narrator ? "'steward', 'narrator', 'offstage'" : "'steward'"}) AND undone_at IS NULL`);
   const rewind = db.query("UPDATE chats SET steward_at = MIN(steward_at, ?) WHERE id = ?");
+  // People are not readings: the Steward reading the same words again does not unmake someone it found in them —
+  // a model that names Lord Mace on one reading and passes him over on the next has not changed the story, and he
+  // would vanish with whatever the world had made of him. Only a change to the words takes back whom they brought.
+  const retract = narrator ? db.query("DELETE FROM npcs WHERE message_id = ? AND source IN ('steward', 'narrator') AND parked = 0") : null;
   // A day the Offstage acted on because of these words is a day it has not acted on any more:
   // its marker goes back with them, so the day gets its turn again from whatever replaces them.
-  const offstageDays = db.query("SELECT data FROM chronicle WHERE message_id = ? AND kind = 'offstage' AND undone_at IS NULL");
+  const offstageDays = db.query("SELECT data FROM chronicle WHERE message_id = ? AND kind = 'offstage' AND (undone_at IS NULL OR (parked = 1 AND undone_at = ?))");
   const unturn = db.query("UPDATE chats SET offstage_day = MIN(offstage_day, ?) WHERE id = ? AND offstage_day >= 0");
   const chats = new Set<string>();
   db.transaction(() => {
@@ -7306,11 +7363,14 @@ function forgetSteward(messageIds: string[], reread = true, narrator = true) {
       const m = db.query("SELECT chat_id, created_at FROM messages WHERE id = ?").get(id) as any;
       if (!m) continue;
       if (narrator) {
-        const days = (offstageDays.all(id) as any[]).map((r) => { try { return Number(JSON.parse(r.data || "{}").day); } catch { return NaN; } })
+        const days = (offstageDays.all(id, t) as any[]).map((r) => { try { return Number(JSON.parse(r.data || "{}").day); } catch { return NaN; } })
           .filter(Number.isFinite);
         if (days.length) unturn.run(Math.min(...days) - 1, m.chat_id);
       }
       undo.run(t, id);
+      // And the people these words brought into the cast, if something automatic brought them — never anyone the
+      // user wrote, edited or put away. Read again, the Steward brings back whoever is still there to be found.
+      retract?.run(id);
       // News these words brought in has not arrived after all: back on the road, with its patience whole again. Only
       // when the words themselves changed — swiped, edited, removed — never when the Steward reads them again: that
       // is the same reply, and what it brought in is still brought in.
@@ -7415,7 +7475,9 @@ async function stewardRun(chat: any, rows: any[], s: Record<string, string>) {
   const isHere = inScene(chat, before);
   const people = peopleOf(chat).map((p) => ({
     ...p,
-    elsewhere: p.present && !isHere(p.name) ? String((known[p.name] as any)?.location?.title ?? "").slice(0, 80) || undefined : undefined,
+    elsewhere: p.present && !isHere(p.name)
+      ? String((known[p.name] as any)?.location?.title ?? "").slice(0, 80) || (p.note === "known of, not yet met" ? "away from this scene" : undefined)
+      : undefined,
     known: Object.fromEntries(Object.entries(known[p.name] ?? {}).map(([f, e]) => [f, e!.title])),
   }));
   // Factions it should not propose again: those that exist, and those already waiting on a person.
@@ -7505,7 +7567,7 @@ async function stewardRun(chat: any, rows: any[], s: Record<string, string>) {
     const timed = new Set(liveEntries(chronicleOf(chat.id))
       .filter((e) => e.kind === "time" && e.source !== "steward" && e.message_id).map((e) => e.message_id));
     // In story order, and within one message: time first, then what happened, then how everyone is after it.
-    const rank = { time: 0, event: 1, status: 2, death: 2, bond: 3, faction: 4, thread: 5, scene: 6 } as const;
+    const rank = { time: 0, person: 1, event: 1, status: 2, death: 2, bond: 3, faction: 4, thread: 5, scene: 6 } as const;
     const story = [...checked.claims].filter((c) => !(c.kind === "time" && timed.has(c.message_id))).sort((a, b) =>
       order.get(a.message_id)! - order.get(b.message_id)! || rank[a.kind] - rank[b.kind]);
     let at = start;
@@ -7551,6 +7613,9 @@ async function stewardRun(chat: any, rows: any[], s: Record<string, string>) {
           evidence: claim.evidence, source: "steward", created_at: t++,
           data: { people: namedIn(`${claim.name} ${claim.evidence}`, people.map((p) => p.name)) },
         }));
+      } else if (claim.kind === "person") {
+        // Into the running cast, which is the one list of people the story has met or knows of — not a second one.
+        castPerson(chat.id, claim);
       } else if (claim.kind === "death") {
         // A death is asked about, never simply taken: read wrong — "I'll see you dead", a dream, a lie told to a
         // guard — it would end everything that person wanted and set the world after revenge. Accepted, it is
@@ -8919,10 +8984,49 @@ api.delete("/sheets/:ownerId", (c) => {
    Parsing lives in src/verbs.ts, where it is tested without a database; the
    database is here, because that is what a side effect is. */
 
+
+/**
+ * Someone the Steward found the story naming, into the running cast — the one list of people the story has met or
+ * knows of. Not a second registry: the same rows the narrator's [[npc:]] marks make, marked as the Steward's and tied
+ * to the message, so a swipe or an edit takes them back. Someone already in it is left as they are, except that
+ * someone known of who is now here has been met. Someone the user put away stays away.
+ */
+function castPerson(chatId: string, claim: { name: string; who: string; here: boolean; message_id: string }) {
+  const row = db.query("SELECT id, brief, seen, deleted_at FROM npcs WHERE chat_id = ? AND name = ? COLLATE NOCASE AND parked = 0 ORDER BY deleted_at IS NOT NULL LIMIT 1")
+    .get(chatId, claim.name) as any;
+  if (row) {
+    if (row.deleted_at) return;
+    if (claim.here && !row.seen) db.query("UPDATE npcs SET seen = 1 WHERE id = ?").run(row.id);
+    if (!String(row.brief ?? "").trim() && claim.who) db.query("UPDATE npcs SET brief = ? WHERE id = ?").run(claim.who, row.id);
+    return;
+  }
+  db.query("INSERT INTO npcs (id, chat_id, name, brief, avatar, created_at, source, message_id, seen, character_id) VALUES (?,?,?,?,?,?,?,?,?,?)")
+    .run(uid(), chatId, claim.name, claim.who, null, now(), "steward", claim.message_id, claim.here ? 1 : 0, null);
+}
+
+/**
+ * Who someone is, for whoever has to play them offstage: their own card if they are in the room; the card the cast
+ * links them to; else the few words the story gave when they were met — Lord Leyton is "Yvenna's father, lord of the
+ * Hightower", not a blank the model fills from what a name suggests; and only then a card by that name, as before.
+ */
+function cardOf(chatId: string, who: string): { description: string; personality: string } | null {
+  const pick = (id: string | null) => id ? db.query("SELECT description, personality FROM characters WHERE id = ?").get(id) as any : null;
+  const member = db.query(
+    `SELECT ch.id FROM characters ch WHERE ch.name = ? AND (ch.id = (SELECT character_id FROM chats WHERE id = ?)
+       OR ch.id IN (SELECT character_id FROM chat_members WHERE chat_id = ?)) LIMIT 1`).get(who, chatId, chatId) as any;
+  const npc = db.query("SELECT brief, character_id FROM npcs WHERE chat_id = ? AND name = ? COLLATE NOCASE AND deleted_at IS NULL AND parked = 0 LIMIT 1").get(chatId, who) as any;
+  const card = pick(member?.id ?? null) ?? pick(npc?.character_id ?? null);
+  if (card) return { description: String(card.description ?? ""), personality: String(card.personality ?? "") };
+  // No card found by name alone (R3): a library holds people from many stories. The user links one (cardSuggestion).
+  if (npc && String(npc.brief ?? "").trim()) return { description: String(npc.brief), personality: "" };
+  return null;
+}
+
+
 /** Everyone this game has met, oldest first — the order they walked in. */
 function npcsIn(chatId: string) {
   return db.query(
-    "SELECT * FROM npcs WHERE chat_id = ? AND deleted_at IS NULL ORDER BY created_at",
+    "SELECT * FROM npcs WHERE chat_id = ? AND deleted_at IS NULL AND parked = 0 ORDER BY created_at",
   ).all(chatId) as any[];
 }
 
@@ -9060,6 +9164,9 @@ function recordNarrated(chatId: string, fields: Record<string, unknown>) {
 /** The reply is saved: whatever the narrator marked in it now belongs to it. */
 function tieNarration(chatId: string, messageId: string, since: number) {
   db.query("UPDATE chronicle SET message_id = ? WHERE chat_id = ? AND source = 'narrator' AND message_id IS NULL AND created_at >= ?")
+    .run(messageId, chatId, since);
+  // So are the people its [[npc:]] marks brought in: swiped away, the reply takes them with it.
+  db.query("UPDATE npcs SET message_id = ? WHERE chat_id = ? AND source = 'narrator' AND message_id IS NULL AND created_at >= ?")
     .run(messageId, chatId, since);
 }
 
@@ -9258,17 +9365,19 @@ export function applyVerbs(chatId: string, text: string, playerId?: string | nul
       continue;
     }
     const existing = db.query(
-      "SELECT id, brief FROM npcs WHERE chat_id = ? AND name = ? COLLATE NOCASE AND deleted_at IS NULL",
+      "SELECT id, brief FROM npcs WHERE chat_id = ? AND name = ? COLLATE NOCASE AND deleted_at IS NULL AND parked = 0",
     ).get(chatId, intent.name) as any;
     if (existing) {
       if (intent.brief && intent.brief.length > String(existing.brief).length) {
         db.query("UPDATE npcs SET brief = ? WHERE id = ?").run(intent.brief, existing.id);
       }
+      // Known of until now, and here at last.
+      db.query("UPDATE npcs SET seen = 1 WHERE id = ?").run(existing.id);
       continue;
     }
     db.query(
-      "INSERT INTO npcs (id, chat_id, name, brief, avatar, created_at) VALUES (?,?,?,?,?,?)",
-    ).run(uid(), chatId, intent.name, intent.brief, null, now());
+      "INSERT INTO npcs (id, chat_id, name, brief, avatar, created_at, source, seen, character_id) VALUES (?,?,?,?,?,?,?,?,?)",
+    ).run(uid(), chatId, intent.name, intent.brief, null, now(), "narrator", 1, null);
   }
 
   /*
@@ -9291,8 +9400,20 @@ export function applyVerbs(chatId: string, text: string, playerId?: string | nul
 api.get("/chats/:id/npcs", (c) => {
   const id = c.req.param("id");
   const chat = db.query("SELECT location FROM chats WHERE id = ?").get(id) as any;
-  return c.json({ npcs: npcsIn(id), location: chat?.location ?? "", fight: fightIn(id) });
+  return c.json({ npcs: npcsIn(id).map((n) => ({ ...n, suggest: n.character_id ? null : cardSuggestion(id, n.name) })),
+    location: chat?.location ?? "", fight: fightIn(id) });
 });
+
+/**
+ * A card that may be this person — offered, never assumed (D-0018). Only when exactly one live card has the
+ * name and it is not already in the room; the user says whether it is them.
+ */
+function cardSuggestion(chatId: string, name: string): { id: string; name: string } | null {
+  const rows = db.query(`SELECT id, name FROM characters WHERE lower(trim(name)) = lower(trim(?)) AND deleted_at IS NULL
+    AND id NOT IN (SELECT character_id FROM chats WHERE id = ? AND character_id IS NOT NULL
+                   UNION SELECT character_id FROM chat_members WHERE chat_id = ?) LIMIT 2`).all(name, chatId, chatId) as any[];
+  return rows.length === 1 ? { id: rows[0].id, name: rows[0].name } : null;
+}
 
 /**
  * Calling a fight off by hand.
@@ -9329,7 +9450,15 @@ api.put("/npcs/:id", async (c) => {
   const b = await c.req.json().catch(() => ({}));
   const cur = db.query("SELECT * FROM npcs WHERE id = ?").get(c.req.param("id")) as any;
   if (!cur) return c.json({ error: "No such person." }, 404);
-  db.query("UPDATE npcs SET name = ?, brief = ?, avatar = ? WHERE id = ?").run(
+  // Touched by hand, they are the user's: nothing automatic takes them away after this.
+  if (b.character_id !== undefined) {
+    // Linking is the user's word that this card is them; unlinking undoes it. Nothing links by itself.
+    const to = b.character_id === null ? null : String(b.character_id);
+    if (to && !db.query("SELECT 1 FROM characters WHERE id = ? AND deleted_at IS NULL").get(to))
+      return c.json({ error: "No such card." }, 400);
+    db.query("UPDATE npcs SET character_id = ? WHERE id = ?").run(to, c.req.param("id"));
+  }
+  db.query("UPDATE npcs SET name = ?, brief = ?, avatar = ?, source = 'user' WHERE id = ?").run(
     b.name !== undefined ? String(b.name).slice(0, 60) : cur.name,
     b.brief !== undefined ? String(b.brief).slice(0, 400) : cur.brief,
     b.avatar !== undefined ? String(b.avatar) : cur.avatar,
@@ -9342,7 +9471,8 @@ api.put("/npcs/:id", async (c) => {
 // left behind three towns ago should stop crowding the prompt without being
 // unmade — they may walk back in.
 api.delete("/npcs/:id", (c) => {
-  db.query("UPDATE npcs SET deleted_at = ? WHERE id = ?").run(now(), c.req.param("id"));
+  // Kept as the user's, hidden: so the Steward reading the story again does not bring back someone they put away.
+  db.query("UPDATE npcs SET deleted_at = ?, source = 'user' WHERE id = ?").run(now(), c.req.param("id"));
   return c.json({ ok: true });
 });
 

@@ -231,3 +231,9 @@ Only those not settled by R1–R12. Do not re-ask settled ones.
 
 - **Q-1:** Exactly how reselecting a swipe restores effects: re-activating undone rows, or keeping per-swipe derived state. This is a design choice inside D-0008, for the Phase 2/4 review.
 - **Q-2 (answered, I-D5):** soft delete keeps references, so restore brings back a book's links and a script's preset binding; delete-for-good drops a book's links. No extra mechanism needed.
+
+### D-0018 · A swipe parks its take; a card is offered, never assumed · Implementation (Phase 2: I-D7, I-W4, Q-1)
+
+- **Per-take rows.** `npcs` and `chronicle` gain `swipe` (the take that made them) and `parked`. Swiping away parks the current take's Steward/narrator/Offstage rows (chronicle rows are also `undone_at`); choosing that take again un-parks them and skips the re-read. Considered: re-reading on reselect (costs a model call and can disagree with what the user already saw; R6 rules out rediscovery as the mechanism). Limit: news, threats and the Offstage day are re-derived, not restored.
+- **No automatic card links.** `cardOf` uses only the room's cards or a user-made link, then the cast's brief. `GET /chats/:id/npcs` offers `suggest` when exactly one live card has the name and isn't in the room; `PUT /npcs/:id {character_id}` links it. Considered: linking cards from chats that shared a character (R3: a shared chat is not proof).
+- **Edits take nobody back** (R6). Swipes and deletions still do.

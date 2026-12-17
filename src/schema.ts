@@ -399,6 +399,25 @@ export const ALTER_TABLES: string[] = [
    * of the bin, and neither should make the card offer the same book again or export the original in its place.
    */
   "ALTER TABLE characters ADD COLUMN card_book_at INTEGER",
+  // The running cast (npcs) as the story's one list of people besides the room. Where each came from — the
+  // narrator's [[npc:]] mark, the Steward reading the story, or the user — so what a swiped or edited reply
+  // brought in goes with it, and what a person wrote or kept is never taken away by anything automatic.
+  "ALTER TABLE npcs ADD COLUMN source TEXT NOT NULL DEFAULT 'narrator'",
+  // The message that brought them in, when something automatic did.
+  "ALTER TABLE npcs ADD COLUMN message_id TEXT",
+  // 1 once they have been in a scene with the player; 0 while they are only known of — spoken about, sent word by.
+  // Known-of people belong to the world, can act offstage and be heard of, but are never counted in the room.
+  "ALTER TABLE npcs ADD COLUMN seen INTEGER NOT NULL DEFAULT 1",
+  // Their card in the library, linked by the user (R3: never inferred from a name or a shared chat).
+  "ALTER TABLE npcs ADD COLUMN character_id TEXT",
+  /*
+   * Which take of its message a derived row came from (Q-1, R6). Swiping away parks a take's rows (`parked` 1,
+   * hidden as though undone); choosing that take again un-parks them, with nothing read again.
+   */
+  "ALTER TABLE npcs ADD COLUMN swipe INTEGER",
+  "ALTER TABLE npcs ADD COLUMN parked INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE chronicle ADD COLUMN swipe INTEGER",
+  "ALTER TABLE chronicle ADD COLUMN parked INTEGER NOT NULL DEFAULT 0",
 ];
 
 /** Group chats. A chat keeps its `character_id` as the one it was started

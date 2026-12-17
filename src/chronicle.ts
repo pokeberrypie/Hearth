@@ -171,7 +171,44 @@ export function normaliseEntry(raw: any): Entry {
 
 /** The ones that count: not taken back, not waiting on anyone, in the order they were written. */
 export function live(entries: Entry[]): Entry[] {
-  return entries.filter((e) => !e.undone_at && !e.proposed).sort((a, b) => a.created_at - b.created_at);
+  const gone = fallen(entries);
+  return entries.filter((e) => !e.undone_at && !e.proposed && !gone.has(e.id)).sort((a, b) => a.created_at - b.created_at);
+}
+
+/** The kinds that are about another entry, and so stand only while it does. */
+export const DEPENDENT = new Set(["knows", "gossip", "news", "take"]);
+
+/** What an entry stands on: the entry a knowing, a rumour or word on the road is of, the events a take was about. */
+export function groundsOf(e: Entry): string[] {
+  if (!DEPENDENT.has(e.kind) || !e.data || (!e.data.includes('"of"') && !e.data.includes('"events"'))) return [];
+  try {
+    const d = JSON.parse(e.data);
+    if (Array.isArray(d.events)) return d.events.map(String).filter(Boolean);
+    return d.of ? [String(d.of)] : [];
+  } catch { return []; }
+}
+
+/**
+ * Entries that are still on the record but have nothing left to stand on: every entry they are about, among these,
+ * has been taken back — and what stood on those, in turn. Taking back "Arys learns the letter names a spy" used to
+ * leave both knights knowing it, their thoughts about it, and the rumour of it on its way round the realm. Read so,
+ * not written: put the event back and all of it stands again, with nothing to restore by hand. An entry about
+ * something not among these — copied from another chat, or gone for good — is left as it is.
+ */
+export function fallen(entries: Entry[]): Set<string> {
+  const byId = new Map(entries.map((e) => [e.id, e]));
+  const out = new Set<string>();
+  // One put back by hand after its grounds were taken back stands on its own: the author's word on it outranks
+  // the cascade (see the restore route). Taken back by hand, it stays taken back whatever becomes of its grounds.
+  const stands = (e: Entry) => { try { return !!JSON.parse(e.data || "{}").stands; } catch { return false; } };
+  const deps = entries.map((e) => [e, groundsOf(e).filter((id) => byId.has(id))] as const).filter(([e, g]) => g.length && !e.undone_at && !stands(e));
+  if (!deps.length) return out;
+  const down = (id: string) => !!byId.get(id)?.undone_at || out.has(id);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const [e, g] of deps) if (!out.has(e.id) && g.every(down)) { out.add(e.id); grew = true; }
+  }
+  return out;
 }
 
 /**

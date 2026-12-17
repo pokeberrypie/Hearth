@@ -34,6 +34,7 @@
 import { fielded } from "./fields";
 import { later, readSpan, type Calendar, type Moment } from "./calendar";
 import { BOND_STEP, STATUS_FIELDS, type StatusField } from "./chronicle";
+import { namedAsThing } from "./persons";
 
 /** Someone the Steward may refer to, by number. */
 export type Person = {
@@ -58,7 +59,8 @@ export type Claim =
   | { kind: "faction"; name: string; description: string; symbol: string; evidence: string; message_id: string }
   | { kind: "thread"; name: string; open: boolean; evidence: string; message_id: string }
   | { kind: "scene"; evidence: string; message_id: string; to?: string }
-  | { kind: "death"; subject: string; evidence: string; message_id: string };
+  | { kind: "death"; subject: string; evidence: string; message_id: string }
+  | { kind: "person"; name: string; who: string; here: boolean; evidence: string; message_id: string };
 
 export type Dropped = { line: string; why: string };
 
@@ -134,6 +136,7 @@ export function stewardSystem(o: Options = { tracking: true }): string {
     'EVENT | a short title for something that happened | "the exact words from the story that show it"',
     ...(o.tracking ? ['STATUS | person number | what | how they are now | "the exact words from the story that show it"'] : []),
     'DEATH | person number, or their name if they are not listed | "the exact words from the story that show it"',
+    'PERSON | their name | who they are, in a few words | here or away | "the exact words from the story that name them"',
     'BOND | person number | person number | + or - | what they are to each other now | "the exact words from the story that show it"',
     'FACTION | its name | what it is, in a few words | one word for its emblem, if the story gives one | "the exact words from the story that show it"',
     'THREAD | open or settled | a short name for it | "the exact words from the story that show it"',
@@ -149,6 +152,7 @@ export function stewardSystem(o: Options = { tracking: true }): string {
       "- For STATUS, \"what\" is one of: physical (injuries, health, tiredness), mental (mood, state of mind), clothes (what they wear), location (where they are), inventory (what they carry). Say how they are now in a few words.",
     ] : []),
     "- DEATH when anyone dies in this part of the story — whoever and wherever they are, in the scene or far from it. Only a death that happens here: not wounded, not dying, not feared dead, not a death remembered from before.",
+    "- PERSON for someone the story names who is not on the list and could matter again: someone who appears, or a real person spoken of who lives somewhere in this world — a lord, a queen, a rival, a messenger with a name. Their name as the story gives it. here only if they are present in this scene with the player — seen, speaking or acting there; away if they are only spoken of, written to, remembered, or said to be somewhere else, even nearby (Lord Leyton up in his tower while they wait at the gate is away). Not crowds, not someone only remembered as dead, not animals, not a title with no name. At most three.",
     "- BOND when how the first person feels about the second changes: + warmer, - colder. It goes one way: write it twice if both change.",
     "- FACTION only for a group the story names — a house, guild, order, company — that is not already listed. Leave the emblem empty if the story gives none.",
     "- THREAD open for something the story leaves hanging that should come back: a promise, a secret, a debt, a question, a letter not yet answered. THREAD settled when one of the open threads listed is resolved here — use its name exactly as listed.",
@@ -220,7 +224,8 @@ export function stewardRequest(model: string, people: Person[], nowText: string,
 
 // ---- reading the answer ---------------------------------------------------
 
-const KIND_WORDS: Record<string, "time" | "event" | "status" | "bond" | "faction" | "thread" | "scene" | "death" | "none"> = {
+const KIND_WORDS: Record<string, "time" | "event" | "status" | "bond" | "faction" | "thread" | "scene" | "death" | "person" | "none"> = {
+  PERSON: "person", NEWPERSON: "person", CHARACTER: "person", NPC: "person", NEWCHARACTER: "person",
   DEATH: "death", DIED: "death", DEAD: "death", DIES: "death", KILLED: "death", SLAIN: "death",
   SCENE: "scene", SCENEDONE: "scene",
   THREAD: "thread", THREADS: "thread", PLOTTHREAD: "thread", HOOK: "thread", LOOSEEND: "thread",
@@ -271,6 +276,7 @@ export type Parsed = {
   threads: { state: string; name: string; evidence: string }[];
   scene: { state: string; evidence: string }[];
   deaths: { who: string; evidence: string }[];
+  people: { name: string; who: string; here: boolean; evidence: string }[];
   none: boolean;
   dropped: Dropped[];
   /** Lines that were not findings at all — chatter, headings — counted, not judged. */
@@ -279,7 +285,7 @@ export type Parsed = {
 
 /** The answer as lines, before anything is checked against the story. */
 export function parseAnswer(raw: string): Parsed {
-  const out: Parsed = { time: [], events: [], status: [], bonds: [], factions: [], threads: [], scene: [], deaths: [], none: false, dropped: [], noise: 0 };
+  const out: Parsed = { time: [], events: [], status: [], bonds: [], factions: [], threads: [], scene: [], deaths: [], people: [], none: false, dropped: [], noise: 0 };
   const text = fielded(withoutThinking(raw).replace(/```[a-z]*\n?/gi, ""));
   for (const original of text.split(/\r?\n/)) {
     const line = tidyLine(original);
@@ -304,6 +310,12 @@ export function parseAnswer(raw: string): Parsed {
       out.scene.push({ state: first, evidence });
     } else if (kind === "death") {
       out.deaths.push({ who: first, evidence });
+    } else if (kind === "person") {
+      // "here" or "away" before the quote, if it was given: without it, someone named is only known of — being
+      // spoken of is not being in the room, and the room is the narrator's to fill, not the Steward's to assume.
+      const middle = parts.slice(2, -1).map(unquote);
+      const place = middle.length && /^(here|present|in the scene|away|elsewhere|absent|offstage)$/i.test(middle[middle.length - 1].trim()) ? middle.pop()!.trim() : "";
+      out.people.push({ name: first, who: middle.join(" "), here: /^(here|present|in the scene)$/i.test(place), evidence });
     } else if (kind === "thread") {
       if (parts.length < 4) { out.dropped.push({ line: original.trim(), why: "a THREAD line needs open or settled, a name, and a quote" }); continue; }
       out.threads.push({ state: first, name: unquote(parts.slice(2, -1).join(" ")), evidence });
@@ -581,6 +593,26 @@ export function checkAnswer(
     if (!at) { dropped.push({ line, why: "the quote is not in the story" }); continue; }
     died.add(name);
     claims.push({ kind: "death", subject: name, evidence: dth.evidence, message_id: at });
+  }
+
+  // Someone new to the world: named in the story, not on the list, and a name rather than a description.
+  const met = new Set<string>();
+  for (const n of p.people) {
+    const line = `PERSON | ${n.name} | ${n.who} | ${n.here ? "here" : "away"} | "${n.evidence}"`;
+    const name = n.name.replace(/\s+/g, " ").replace(/^(the|a|an)\s+/i, "").trim().slice(0, 60);
+    const own = words(name);
+    if (whoIs(name, people)) { dropped.push({ line, why: "already on the list" }); continue; }
+    if (!own.length || own.length > 5 || !/^[A-Z\u00C0-\u024F]/.test(name) || !story.includes(own[own.length - 1])) {
+      dropped.push({ line, why: "not a name the story uses" }); continue;
+    }
+    if (namedAsThing(name)) { dropped.push({ line, why: "not someone who can talk" }); continue; }
+    if (died.has(name) || claims.some((c) => c.kind === "death" && c.subject === name)) { dropped.push({ line, why: "dies here" }); continue; }
+    if (met.has(own.join(" "))) { dropped.push({ line, why: "the same person twice" }); continue; }
+    if (met.size >= 3) { dropped.push({ line, why: "more new people than allowed in one go" }); continue; }
+    const at = findEvidence(n.evidence, passages);
+    if (!at) { dropped.push({ line, why: "the quote is not in the story" }); continue; }
+    met.add(own.join(" "));
+    claims.push({ kind: "person", name, who: n.who.replace(/\s+/g, " ").trim().slice(0, 120), here: n.here, evidence: n.evidence, message_id: at });
   }
 
   return { claims, dropped, none: p.none && !claims.length, noise: p.noise };

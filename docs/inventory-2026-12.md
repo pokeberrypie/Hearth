@@ -43,6 +43,7 @@ The crawl shows the state of one campaign (a group chat, a persona, five library
 | **Cast row** (`#castBar`) | Above the thread in a group | Speaker strip; choose who answers next | Turn-order control ("quietest replies next") at its end. |
 | **Composer** | Bottom | `+` tray (guide, write my turn, continue, another reply, skip ahead in time, throw in a twist, select messages), call, dice, send, stop | Send with an empty box = a silent turn. |
 | **Scene card** ("The scene") | Side section | Where everyone is, who was met (cast), the fight tracker | Tabletop only today (audit §4). |
+| **"Their card?"** (`[data-link]` in a cast row) | Scene card, a person with one same-named card not in the room | Confirms that card is them (`PUT /npcs/:id {character_id}`) | Added in Phase 2 (D-0018). |
 | **Apocrypha scene bar** | Above the composer when a chat follows a story | Previous scene / Scene done, next scene | |
 | **Carry-on prompt** | Above the composer on long chats | Sum up and carry on / Not now | |
 | **Chat tree** | Chat options → Where this story forked | Zoom out / fit / zoom in, drag, pinch, double-tap | |
