@@ -112,7 +112,7 @@ All of these are approved in principle by R1–R12. Each still needs its design 
 - Per-system regex. **Implemented (D-0026):** a script's `systems` (Steward, Offstage, scene reactions, auto-lore), none by default; each reader applies only its own; the spell editor's "Story World's readers" fold. Route (`regexsystems.test.ts`), browser 390px (found and fixed: a readers-only script was saved as shown+sent).
 - Contextual speaker selection (audit §2.4: "asked X", "turned to X", "eyes on X", "whispers to X" are misread). **Implemented (D-0027):** `turnedTo` reads the telling's address cues after vocatives and before the first name; the audit's four lines now pick Arys. `namedturns.test.ts` had pinned the defect ("turned to Brienne" → Jaime) and now expects Brienne. **Still open:** interruptions, spontaneous reactions and choosing to stay silent (need a model reading; not built).
 - A central model config with inheritance. **Implemented (D-0028).**
-- Optional Hearth preset markers.
+- Optional Hearth preset markers. **Implemented (D-0029).** Browser-checked at 390px: the "Add a block" menu, placement before the history, save, and `/inspect`. The check found two older client defects, both fixed: the global menu closer hid any popMenu opened by a click that bubbled to the window, and choosing a popMenu item inside the drawer folded the drawer on a phone.
 - Multiplayer music, ambience and voice permissions.
 
 **Demonstrate that Offstage consequences reach the narrative.**

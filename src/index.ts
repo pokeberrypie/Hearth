@@ -80,7 +80,7 @@ import { audioKind, playlistOf, rangeOf, titleOf } from "./music";
 import { A_PERSON, NOT_A_PERSON, nonPeople } from "./persons";
 import { normaliseBook, normaliseEntry, activate, place, stampEntries, recencyOf, toCharacterBook, supersedeNotes, restoreNotes, type LoreEntry } from "./lore";
 import {
-  PRESET_FIELDS, DEFAULT_BLOCKS, fromHearth, fromSillyTavern, isHearthPreset, keptOnly, normaliseBlocks,
+  PRESET_FIELDS, DEFAULT_BLOCKS, HEARTH_MARKERS, fromHearth, fromSillyTavern, isHearthPreset, keptOnly, normaliseBlocks,
   toSillyTavernPreset, type PresetData, type PromptBlock,
 } from "./presets";
 import { TABLE_PRESET, tablePresetOn } from "./tablepreset";
@@ -3653,8 +3653,14 @@ function assembleWith(
 
   const pieces: string[] = [];
   let notePlaced = false;
+  // Hearth's optional markers a preset placed before the transcript: a hold for each, filled once the part is built.
+  const hearthPlaced = new Set<string>();
   for (const b of head) {
     if (b.marker === "chatHistory") continue;
+    if ((HEARTH_MARKERS as readonly string[]).includes(b.marker ?? "")) {
+      if (!hearthPlaced.has(b.marker!)) { hearthPlaced.add(b.marker!); pieces.push(`\u0000${b.marker}\u0000`); }
+      continue;
+    }
     if (b.marker === "jailbreak") continue;            // handled after the history
     if (b.marker === "authorsNote") {
       if (noteText && noteDepth === 0) {
@@ -3679,6 +3685,13 @@ function assembleWith(
     if (t) { pieces.push(`# ${b.name}\n${t}`); note(`Preset block — ${b.name}`, t); }
   }
   let system = pieces.join("\n\n");
+  /** A Hearth part into the place the preset gave it, if it gave one; false leaves it to the default placement. */
+  const placeHearth = (marker: string, text: string, label: string): boolean => {
+    if (!hearthPlaced.has(marker) || !system.includes(`\u0000${marker}\u0000`)) return false;
+    system = system.replace(`\u0000${marker}\u0000`, () => text);
+    note(`${label} (where the preset put it)`, text);
+    return true;
+  };
 
   if (mode === "silent") {
     const silent = `${me.name} stays quiet this turn. Let the scene move on without them — ` +
@@ -3912,8 +3925,8 @@ ${DICE_BRIEF}` : DICE_BRIEF;
     }
     // A plan of the player's own sits beside the campaign: what the game is,
     // then the scene of it being played.
-    if (tale) table.push(tale);
-    if (storyWorld) table.push(storyWorld);
+    if (tale && !placeHearth("hearthScene", tale, "The planned scene")) table.push(tale);
+    if (storyWorld && !placeHearth("hearthWorld", storyWorld, "Story World")) table.push(storyWorld);
 
     table.push(DICE_BRIEF);
 
@@ -3930,7 +3943,7 @@ ${DICE_BRIEF}` : DICE_BRIEF;
     table.push(difficultyForPrompt(s.tabletop_difficulty));
 
     // Who is playing, built above and shared with story mode — see whoIsPlaying.
-    if (roster) table.push(roster);
+    if (roster && !placeHearth("hearthTable", roster, "Who is playing")) table.push(roster);
 
     /*
      * Where everyone is, and who is standing there.
@@ -3991,13 +4004,18 @@ ${DICE_BRIEF}` : DICE_BRIEF;
      * instruction holds.
      */
     // What is so, then who is here, then where it is going.
-    const block = [storyWorld, roster, tale].filter(Boolean).join("\n\n");
+    const w = storyWorld && !placeHearth("hearthWorld", storyWorld, "Story World") ? storyWorld : "";
+    const r = roster && !placeHearth("hearthTable", roster, "Who is playing") ? roster : "";
+    const tl = tale && !placeHearth("hearthScene", tale, "The planned scene") ? tale : "";
+    const block = [w, r, tl].filter(Boolean).join("\n\n");
     const last = messages[messages.length - 1];
-    if (last?.role === "user") last.content += `\n\n[${block}]`;
-    else messages.push({ role: "user", content: `[${block}]` });
-    if (storyWorld) note("Story World", storyWorld);
-    if (roster) note("Who is playing", roster);
-    if (tale) note("Where the story is headed", tale);
+    if (block) {
+      if (last?.role === "user") last.content += `\n\n[${block}]`;
+      else messages.push({ role: "user", content: `[${block}]` });
+    }
+    if (w) note("Story World", w);
+    if (r) note("Who is playing", r);
+    if (tl) note("Where the story is headed", tl);
   }
 
   /*
@@ -4068,7 +4086,8 @@ ${DICE_BRIEF}` : DICE_BRIEF;
   if (prefill) note("Continuing this reply", prefill);
 
   return {
-    system, messages, prefill, sections,
+    // A hold whose part was empty this turn leaves nothing behind, not even a blank line.
+    system: system.replace(/\n*\u0000hearth[A-Za-z]+\u0000\n*/g, "\n\n").replace(/^\n+|\n+$/g, ""), messages, prefill, sections,
     /** Whose sheet this chat plays with; see resolveChecks in generate. */
     playerId: me.id,
     lore: active.map((a) => ({

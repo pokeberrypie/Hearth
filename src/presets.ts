@@ -27,11 +27,17 @@ export type PromptBlock = {
   marker?: string;
 };
 
+/** Hearth's optional markers: Story World's brief, who is playing, the planned Apocrypha scene. */
+export const HEARTH_MARKERS = ["hearthWorld", "hearthTable", "hearthScene"] as const;
+
 /** SillyTavern identifiers we know how to stand in for. */
 export const MARKERS = new Set([
   "main", "worldInfoBefore", "charDescription", "charPersonality", "scenario",
   "personaDescription", "dialogueExamples", "worldInfoAfter", "chatHistory",
   "authorsNote", "jailbreak",
+  // Hearth's own, optional (A11): where a preset wants Story World, who is playing, or the planned scene. A preset
+  // without them sends each after the transcript, as always; SillyTavern ignores identifiers it does not know.
+  ...HEARTH_MARKERS,
 ]);
 
 /**

@@ -399,3 +399,8 @@ They are all listed in the inventory with their handlers.
 ## Model choice (Phase 4, D-0028)
 
 `stewardConnection`, `offstageConnection`, `takesConnection` (sceneTakes), `notesConnection` (takeNote) in `src/index.ts`; `modelsOverview` → `GET /api/model-overview`. Client: Story World `model()` pickers (steward, offstage, takes), Archives `#notes_provider`/`#notes_model`, Connection `#modelsFold` (`paintModels`).
+
+## Hearth preset markers (Phase 4, D-0029)
+
+`HEARTH_MARKERS` in `src/presets.ts` (part of `MARKERS`, not of `DEFAULT_BLOCKS`). In the prompt assembly in `src/index.ts`, the head loop leaves a placeholder for each placed marker, and `placeHearth(marker, text, label)` fills it for the tale/Story World, roster and scene. Unfilled placeholders are stripped. A switched-off or after-history marker falls back to the after-transcript block. Client: `HEARTH_MARKER_LABEL`, `markerLabel()`, and `#addBlockBtn` → `popMenu` in `public/app.js`. A popMenu is exempt from `closeAllMenus` and from the drawer's click-away.
+

@@ -802,7 +802,7 @@ Includes controls in dialogs and hidden sections the crawl could not open: the c
   - `summary`  Kept for SillyTavern
 - **Prompt Blocks**
   - `select` #blocksPick Preset
-  - `button` #addBlockBtn Add a block
+  - `button` #addBlockBtn Add a block. Opens a menu: "Your own text" and "Place for Story World / Who is playing / The planned scene" (each shown while that marker is missing).
   - `button` #blocksRevert Discard
   - `button` #blocksSave Save
 

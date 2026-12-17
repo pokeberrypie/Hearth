@@ -5453,7 +5453,7 @@ $("#scrim").onclick = closeDrawer;
  */
 addEventListener("click", (e) => {
   if (!panelShowing()) return;
-  if (e.target.closest("#drawer, .chain, .chainveil, #menuBtn, dialog, .palette")) return;
+  if (e.target.closest("#drawer, .chain, .chainveil, #menuBtn, dialog, .palette, .popmenu")) return;
   retractPanel();
 }, true);
 
@@ -7225,6 +7225,12 @@ const MARKER_LABEL = {
   jailbreak: "Card instructions",
 };
 const DEFAULT_ORDER = Object.keys(MARKER_LABEL);
+/**
+ * Hearth's optional places (A11): not in the default list, so a preset without them sends each after the
+ * conversation as always. Added from "Add a block", removable like any block of your own.
+ */
+const HEARTH_MARKER_LABEL = { hearthWorld: "Story World", hearthTable: "Who is playing", hearthScene: "The planned scene" };
+const markerLabel = (m) => MARKER_LABEL[m] || HEARTH_MARKER_LABEL[m] || m;
 const defaultBlocks = () =>
   DEFAULT_ORDER.map((marker) => ({ id: marker, name: marker, role: "system", content: "", enabled: true, marker }));
 
@@ -7309,7 +7315,7 @@ function renderBlocks() {
     const fixed = isPlaceholder(b);
     const row = document.createElement("div");
     row.className = "blockcard" + (b.enabled ? "" : " off") + (b.marker ? " marker" : "");
-    const label = b.marker ? (MARKER_LABEL[b.marker] || b.marker) : "";
+    const label = b.marker ? markerLabel(b.marker) : "";
     const title = b.marker && (b.name === b.marker || !b.name) ? label : b.name;
     const size = fixed
       ? `built in · ${label}`
@@ -7361,8 +7367,8 @@ function blockMenu(anchor, i) {
       setBlocksDirty(true);
       renderBlocks();
     } },
-    !b.marker && { label: "Remove", icon: ICON.del, danger: true, run: async () => {
-      if (!(await ask(`Remove the block "${b.name}"? It is gone once you save.`))) return;
+    (!b.marker || HEARTH_MARKER_LABEL[b.marker]) && { label: "Remove", icon: ICON.del, danger: true, run: async () => {
+      if (!(await ask(`Remove the block "${b.marker ? markerLabel(b.marker) : b.name}"? It is gone once you save.`))) return;
       blocks.splice(i, 1);
       setBlocksDirty(true);
       renderBlocks();
@@ -7372,7 +7378,7 @@ function blockMenu(anchor, i) {
 
 dragSort($("#blockList"), ".blockcard", ".grip", (from, to) => moveBlock(from, to));
 
-$("#addBlockBtn").onclick = () => {
+function addOwnBlock() {
   blocks.push({
     id: crypto.randomUUID(),
     name: `Block ${blocks.length + 1}`,
@@ -7383,6 +7389,22 @@ $("#addBlockBtn").onclick = () => {
   setBlocksDirty(true);
   renderBlocks();
   openBlock(blocks.length - 1);
+}
+
+$("#addBlockBtn").onclick = (e) => {
+  // Your own text, or one of Hearth's places not yet in the list. Placed before the conversation, where a place
+  // means something; moved like any block.
+  const free = Object.keys(HEARTH_MARKER_LABEL).filter((m) => !blocks.some((b) => b.marker === m));
+  if (!free.length) return addOwnBlock();
+  popMenu(e.currentTarget, [
+    { label: "Your own text", icon: ICON.edit, run: addOwnBlock },
+    ...free.map((m) => ({ label: `Place for ${HEARTH_MARKER_LABEL[m]}`, icon: ICON.grip, run: () => {
+      const seam = blocks.findIndex((b) => b.marker === "chatHistory");
+      blocks.splice(seam === -1 ? blocks.length : seam, 0, { id: m, name: m, role: "system", content: "", enabled: true, marker: m });
+      setBlocksDirty(true);
+      renderBlocks();
+    } })),
+  ]);
 };
 
 $("#blocksRevert").onclick = async () => {
@@ -7435,7 +7457,9 @@ function openBlock(i) {
   $("#bd_textRow").hidden = fixed;
   $("#bd_marker").hidden = !b.marker;
   $("#bd_marker").textContent = fixed
-    ? `${MARKER_LABEL[b.marker] || b.marker}: Hearth fills this in from the chat. It has no text of its own — only a place in the list and a switch.`
+    ? HEARTH_MARKER_LABEL[b.marker]
+      ? `${markerLabel(b.marker)}: Hearth puts it here instead of after the conversation. Switched off, or not in the list, it goes after the conversation as usual.`
+      : `${markerLabel(b.marker)}: Hearth fills this in from the chat. It has no text of its own — only a place in the list and a switch.`
     : b.marker === "main"
       ? `${MARKER_LABEL.main}: SillyTavern's Main Prompt, with text you write. Left empty, Hearth's own framing is sent. ` +
         `A card with its own system prompt takes its place, unless this preset says otherwise.`
@@ -11782,7 +11806,7 @@ function wirePanelChrome() {
  * tree, and they were being woken twenty-six times to be told nothing.
  */
 function closeAllMenus() {
-  for (const m of document.querySelectorAll(".moremenu")) if (!m.hidden) m.hidden = true;
+  for (const m of document.querySelectorAll(".moremenu:not(.popmenu)")) if (!m.hidden) m.hidden = true;
   for (const b of document.querySelectorAll(".panelmore")) {
     if (b.getAttribute("aria-expanded") === "true") b.setAttribute("aria-expanded", "false");
   }

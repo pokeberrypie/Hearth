@@ -146,7 +146,7 @@ The rulings themselves, in full, are in [`design-intent.md`](design-intent.md). 
   - An independent scene-reactions toggle.
   - Configurable regex per background system (not indiscriminate).
   - The display/model regex separation stays.
-  - Optional Hearth preset markers.
+  - Optional Hearth preset markers. (Done, D-0029.)
   - SillyTavern compatibility and default placement stay.
 - **Imported presets:** imported preset content must not be ignored. Hearth keeps its orchestration while respecting enabled user blocks and override behavior. This makes I-D1 a defect, not a design choice.
 - **Low priority:** the STT picker.
@@ -283,3 +283,8 @@ In "named" turn order, after a vocative (`addressed`), `turnedTo` now looks for 
 ### D-0028 · Every background model is choosable and inherits; one read-only overview · Implementation (A11, R10)
 
 The Steward and the Offstage already had their own provider and model, inheriting in the order Offstage → Steward → storyteller. Scene reactions now have their own too (`takes_*`, inheriting from the Offstage, whose model they used silently before), and so do auto-lore notes (`notes_*`, inheriting from the storyteller). The new pickers sit where each system is already set: reactions beside the Offstage's in Living World, notes in the Archives' "How lore fires". Connection gains a read-only fold, "Which model does what", served by `GET /api/model-overview` from the same functions the systems call, so it cannot drift. It has no controls, so there is no second place to set a model. The route was first written as `/models` and shadowed the provider model list. The inventory check caught this, and a test now pins both routes.
+
+### D-0029 · Optional preset markers place Hearth's world, table and scene; the default placement stays · Implementation (A11)
+
+A preset may carry three new markers: `hearthWorld` (Story World), `hearthTable` (who is playing) and `hearthScene` (the planned scene). Where one is in the block list, switched on and before the history, the section is written there and `/inspect` labels it "… (where the preset put it)". Otherwise the section goes where it always went, after the transcript. So SillyTavern presets and existing presets behave exactly as before, and nothing is added to `DEFAULT_BLOCKS`. They are added from "Add a block", which now offers "Your own text" plus a "Place for …" row for each missing marker, inserted before Chat History. They are removed like any block. **The marker names are a suggestion for the author to confirm**: design-intent lists them as unsettled Phase 4 design.
+
