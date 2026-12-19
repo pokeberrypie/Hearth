@@ -5348,7 +5348,7 @@ api.get("/chats/:id/factions/:key/arms.svg", async (c) => {
 
 
 /** The Offstage's own connection: its own if set, then the Steward's, then the story's. */
-function offstageConnection(s: Record<string, string>) {
+export function offstageConnection(s: Record<string, string>) {
   const provider = s.offstage_provider || s.steward_provider || s.provider;
   return { ...connectionFrom(s, provider), model: s.offstage_model || s.steward_model || modelFor(s, provider) };
 }
@@ -6497,10 +6497,14 @@ async function offstageTurnOf(chatId: string, o: { manual?: boolean; midday?: bo
       closeness: (() => { const b = new Map(bondsOf(entries).map((x) => [`${x.from}\u0000${x.to}`, x.score])); return (f: string, t: string) => b.get(`${f}\u0000${t}`) ?? 50; })(),
       together: (() => { const fs = factionsOf(entries).map((f) => f.members); return (x: string, y: string) => fs.some((m) => m.includes(x) && m.includes(y)); })(),
       acquainted: acquaintance(entries), confides: confidants(entries), juice: (of: string) => juice.get(of),
-      where: placeFinder(chat, entries), samePlace });
+      where: placeFinder(chat, entries), samePlace,
+      // Whom a telling touches beside its doers: whom it names, and whom it blames (I-W16).
+      about: (k: Knowing) => [...new Set([...[player, ...cast].filter((n) => n && meansPerson(k.version, n)), ...(k.blames ? [k.blames] : [])])] });
     const base = { message_id: trigger, day: at.day, minute: at.minute, source: "offstage", visibility: "private" };
     // Each telling in the teller's words: a sentence that says who and what, drifting as far as the telling garbled it.
-    const worded = fresh.length ? await retell(fresh, conn, fold, cast) : fresh;
+    // Each teller's feelings, as the story records them, score and words both: the words carry what a score cannot.
+    const feel = new Map(bondsOf(entries).map((b) => [`${b.from}\u0000${b.to}`, b]));
+    const worded = fresh.length ? await retell(fresh, conn, fold, [player, ...cast].filter(Boolean), (a, b) => feel.get(`${a}\u0000${b}`)) : fresh;
     if (movedOn([trigger], asOf)) return setAside();
     if (worded.length) copyChronicle(worded.map((k) => knowingEntry(k, base, t++)), chatId);
   }
@@ -6542,24 +6546,28 @@ function knowingsOf(entries: ChronicleEntry[]): Knowing[] {
  * his men taking the wine") went round the realm with nobody able to say whose men. Each now says who and what as far
  * as the teller would know it, and drifts as far as the telling garbled it. Nothing comes back: the words stand.
  */
-async function retell(fresh: Knowing[], conn: any, fold: boolean, names: string[]): Promise<Knowing[]> {
+export async function retell(fresh: Knowing[], conn: any, fold: boolean, names: string[], feel: (from: string, to: string) => { score: number; label: string } | undefined = () => undefined): Promise<Knowing[]> {
   const told = fresh.map((k, i) => ({ k, i })).filter(({ k }) => k.source === "told" && k.version.trim()).slice(0, 10);
   if (!told.length) return fresh;
   const how = (d: number) => (d >= 50 ? "badly" : d >= 20 ? "a little" : "none");
-  const system = "You put rumours into the words people pass them on in. Only the numbered lines asked for.";
+  const considered = told.map(({ k }) => tellerStance(k, names, feel));
+  const system = "You write down what one person actually said to another, passing on something they knew. Only the numbered lines asked for.";
   const prompt = [
     names.length ? `People in this story: ${names.slice(0, 40).join(", ")}.` : "",
-    "Each of these was just passed on from one person to another. Say each as the one who heard it would now repeat it.",
-    ...told.map(({ k }, n) => `${n + 1}. ${holderName(k)} heard it from ${k.from || "someone"} — garbled: ${how(k.distortion)}${k.blames ? ` — they now think ${k.blames} was behind it` : ""} — what was said: «${k.version.replace(/\s+/g, " ").slice(0, 500)}»`),
+    "Each teller below has just told someone something they knew. Write what the teller actually said: their words, from what they know, shaped by how they feel about the people it touches and how far they trust the one they are telling.",
+    ...told.map(({ k }, n) => `${n + 1}. ${k.from || "someone"} told ${holderName(k)} — what ${k.from || "they"} knew${k.via ? `, as ${k.via} told it to them (an I or me in it is ${k.via})` : ""}: «${k.version.replace(/\s+/g, " ").slice(0, 500)}» — slips in this telling: ${how(k.distortion)}${k.blames ? ` — it comes out laid at ${k.blames}'s door` : ""}\n   ${considered[n]}`),
     "",
     "Answer with one line for each, and nothing else:",
-    "N | the rumour, as they would now tell it",
+    "N | what the teller said",
+    "N | SILENT   (if, feeling as they do, they would keep it to themselves after all)",
     "",
     "Rules:",
-    "- A whole sentence or two that stands on its own: who it is about and what happened, as far as they could know it — by name, or as they would describe the person (\"one of the Kingsguard\", \"Lord Bolton's man\"). Never a bare he or his with nobody named; where the words do not say who, keep it vague, never guess a name.",
-    "- garbled none: the same facts, only made whole. a little: one detail drifts — a number, a time, a place, who was with whom. badly: it has grown in the telling — exaggerated, details swapped, a motive guessed at — but still the same event underneath.",
-    "- Where they now think someone was behind it, the telling puts it on them.",
-    "- In plain words, the way gossip is said — the juicy part first; no quotation marks.",
+    "- A whole sentence or two that stands on its own: who it is about and what happened, as far as the teller knows it, by name or as they would describe the person (\"one of the Kingsguard\"). Never a bare he or his with nobody named.",
+    "- The teller may leave a name out, defend someone they care for, run down someone they dislike, or tell a careful truth that still sounds worse than it was. Loyalty usually wins; people also misjudge whom they are talking to, and let things slip.",
+    "- Only what the teller says. Never what the listener makes of it, suspects or reads into it: that is the listener's own, not the teller's.",
+    "- Where what they knew is in the words of whoever told them, the teller does not speak as that person: they pass on what was said about them, in their own voice.",
+    "- slips none: what they know, in their words. a little: one detail drifts as they tell it — a number, a time, a place, who was with whom. badly: it grows as they tell it — exaggerated, a motive guessed at — but still the same event underneath.",
+    "- In plain words, the way people talk; no quotation marks.",
   ].filter((l) => l !== null).join("\n");
   let said = "", thought = "";
   try {
@@ -6567,14 +6575,32 @@ async function retell(fresh: Knowing[], conn: any, fold: boolean, names: string[
   } catch {
     return fresh; // the gossip still happens, in the words it came in
   }
-  const out = [...fresh];
+  const out: (Knowing | null)[] = [...fresh];
   for (const raw of fielded(withoutThinking(said).trim() || thought).split(/\r?\n/)) {
     const m = /^\W*(\d+)\W*\|\s*(.+)$/.exec(raw.trim());
-    const hit = m ? told[Number(m[1]) - 1] : undefined;
+    const n = m ? Number(m[1]) - 1 : -1;
+    const hit = told[n];
     const text = m ? clip(m[2].replace(/\s*\|\s*$/, "").replace(/^["“«]+|["”»]+$/g, "").trim(), 400) : "";
-    if (hit && text.length >= 12) out[hit.i] = { ...hit.k, version: text };
+    if (!hit) continue;
+    // Kept to themselves: they thought better of it, and the listener heard nothing.
+    if (/^silent\b/i.test(text)) { out[hit.i] = null; console.log(`[gossip] ${hit.k.from} → ${hit.k.holder}: kept it to themselves (${considered[n]})`); continue; }
+    if (text.length >= 12) { out[hit.i] = { ...hit.k, version: text }; console.log(`[gossip] ${hit.k.from} → ${hit.k.holder}: «${text}» (${considered[n]})`); }
   }
-  return out;
+  return out.filter((k): k is Knowing => !!k);
+}
+
+/**
+ * How a teller stands toward everyone a telling touches, and toward the one they tell (I-W16): the story's bonds,
+ * score and words both, since the words carry what a score of 54 cannot ("vows to guard her even against the Queen").
+ * Whom it touches: those who did it, whom it blames, and whom it names. Someone unnamed is unknown, not distrusted.
+ */
+export function tellerStance(k: Knowing, names: string[], feel: (from: string, to: string) => { score: number; label: string } | undefined): string {
+  const teller = k.from;
+  if (!teller || isRole(teller)) return `${teller || "The teller"} has no recorded feelings about anyone.`;
+  const touched = [...new Set([...k.by, ...(k.blames ? [k.blames] : []), ...names.filter((n) => meansPerson(k.version, n))])].filter((p) => p && p !== teller);
+  const toward = (p: string) => { const b = feel(teller, p); return b ? `${p} ${b.score}/100${b.label ? ` ("${b.label}")` : ""}` : `${p} unrecorded`; };
+  const listener = isRole(k.holder) ? `${holderName(k)}: no history, trust unknown` : toward(k.holder);
+  return `${teller}'s feelings — about those it touches: ${touched.length ? touched.map(toward).join("; ") : "nobody named"}; toward the listener, ${listener}.`;
 }
 
 /**

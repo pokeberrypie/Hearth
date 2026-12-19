@@ -964,11 +964,59 @@ describe("Living World, joined up: participants, discretion, the author's plan, 
       } finally { Math.random = roll; }
       const told = (await ledger()).whispers.find((k: any) => k.source === "told");
       expect(told.version).toBe("The maid says the Lannister guards were caught drinking the cellar dry");
-      const asked = sent.filter((b) => !b.stream).map((b) => JSON.stringify(b.messages)).find((m) => m.includes("pass them on"));
+      const asked = sent.filter((b) => !b.stream).map((b) => JSON.stringify(b.messages)).find((m) => m.includes("passing on something they knew"));
       expect(asked).toContain("caught his men at the wine");
       // Rated once, and shown with it.
       expect(told.juice).toBe(3);
     });
+  });
+});
+
+describe("what a teller says, by how they feel (I-W16)", () => {
+  const act = (lines: string) => `CHOOSE | it | x\nACT | ${lines}`;
+  // The stairwell: Arys saw it; Jaime did it; it is about Yvenna; he tells a washerwoman at the inn.
+  const stairwell = async (reply: string) => {
+    seed();
+    setSettings({ gossip_level: "chaotic" });
+    db.query("UPDATE chats SET location = 'the taproom of the inn at the Honeywine ford' WHERE id = 'ch'").run();
+    const bond = (id: string, from: string, to: string, amount: number, title: string) =>
+      db.query("INSERT INTO chronicle (id, chat_id, kind, subject, object, amount, title, source, visibility, created_at, message_id) VALUES (?, 'ch', 'bond', ?, ?, ?, ?, 'steward', 'table', 1, ?)").run(id, from, to, amount, title, "m1");
+    bond("b1", "Ser Arys Oakheart", "Yvenna Hightower", 5, "vows to guard her and her letter even against the Queen");
+    bond("b2", "Ser Arys Oakheart", "Jaime Lannister", -5, "distrusts the Lannister's word");
+    db.query("INSERT INTO chronicle (id, chat_id, kind, title, source, visibility, created_at, day) VALUES ('ev', 'ch', 'event', 'Jaime confronts Arys on the stairwell; Arys stands guard at Yvenna''s door all night', 'steward', 'table', 1, 0)").run();
+    db.query("INSERT INTO chronicle (id, chat_id, kind, subject, title, data, visibility, source, created_at, day) VALUES ('ka', 'ch', 'knows', 'Ser Arys Oakheart', 'Jaime confronts Arys on the stairwell; Arys stands guard at Yvenna''s door all night', ?, 'private', 'offstage', 1, 0)")
+      .run(JSON.stringify({ of: "ev", source: "saw", spreads: true, day: 0, by: ["Jaime Lannister"] }));
+    db.query("INSERT INTO chronicle (id, chat_id, kind, subject, field, title, source, visibility, created_at) VALUES ('sa', 'ch', 'status', 'Ser Arys Oakheart', 'location', 'the taproom of the inn at the Honeywine ford', 'steward', 'table', 1)").run();
+    await goal("Cersei Lannister", "get the contract");
+    await offstageTurn("ch");
+    await send("/api/chats/ch/chronicle", "POST", { kind: "time", text: "1 day" });
+    const roll = Math.random;
+    try {
+      // Everyone but a washerwoman there is out of reach: the dice and the ties send it to her.
+      Math.random = () => 0.01;
+      answers = [act("rests | easy | none"), act("rests | easy | none"), "1 | 3 | a knight at a lady's door all night", reply];
+      story = "Morning.";
+      await (await send("/api/chats/ch/generate", "POST", { mode: "reply", content: "We wait." })).text();
+      for (let i = 0; i < 50 && !sent.some((b) => !b.stream && JSON.stringify(b.messages).includes("passing on something they knew")); i++) await new Promise((r) => setTimeout(r, 20));
+      for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 10));
+    } finally { Math.random = roll; }
+    return { asked: sent.filter((b) => !b.stream).map((b) => JSON.stringify(b.messages)).find((m) => m.includes("passing on something they knew")) ?? "",
+      told: (await ledger()).whispers.filter((k: any) => k.source === "told" && k.from === "Ser Arys Oakheart") };
+  };
+
+  test("the teller is shown his feelings, score and words, about everyone it touches, and the listener's trust; what he says is his", async () => {
+    const { asked, told } = await stairwell("1 | Ser Jaime came at me on the stair, and I kept the lady's door till morning, as a knight should");
+    expect(asked).toContain("Yvenna Hightower 55/100 (\\\"vows to guard her and her letter even against the Queen\\\")");
+    expect(asked).toContain("Jaime Lannister 45/100");
+    expect(asked).toContain("Never what the listener makes of it");
+    expect(told).toHaveLength(1);
+    expect(told[0].version).toBe("Ser Jaime came at me on the stair, and I kept the lady's door till morning, as a knight should");
+  });
+
+  test("thinking better of it, he says nothing, and nobody has heard it", async () => {
+    const { asked, told } = await stairwell("1 | SILENT");
+    expect(asked).toContain("SILENT");
+    expect(told).toEqual([]);
   });
 });
 

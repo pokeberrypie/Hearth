@@ -124,6 +124,34 @@ describe("social: gossip runs along the story's own ties", () => {
     expect(gossipDay({ ...base, knowings: [jaime, known], rng: dice(0), closeness })).toEqual([]);
   });
 
+  test("devoted to whom it is about, not only to who did it: shields them too (I-W16)", () => {
+    // Jaime (95 toward Cersei) knows something Tyrion did that touches her. Only the doer counted: he gossips freely.
+    const aboutHer: Knowing = { ...SEEN, holder: "Jaime Lannister", source: "told", from: "a guard", by: ["Tyrion Lannister"], version: "Tyrion mocked Cersei at table" };
+    const people = ["Olenna Tyrell", "Varys", "Cersei Lannister"];
+    const about = (k: Knowing) => (k.version.includes("Cersei") ? ["Cersei Lannister"] : []);
+    for (let i = 0; i < 20; i++) {
+      const r = gossipDay({ ...base, people, knowings: [aboutHer], rng: dice(0, i / 20, 0.5), closeness, about });
+      expect(r.map((k) => k.holder)).toEqual(["Cersei Lannister"]);
+    }
+    // Not given whom it touches, as before: only the doer counts, and anyone may hear it.
+    const heard = new Set<string>();
+    for (let i = 0; i < 20; i++) for (const k of gossipDay({ ...base, people, knowings: [aboutHer], rng: dice(0, i / 20, 0.5), closeness })) heard.add(k.holder);
+    expect(heard.size).toBeGreaterThan(1);
+    // About the player's character, whom nobody tells: someone devoted to her keeps it to themselves.
+    const aboutYvenna = { ...aboutHer, version: "Tyrion mocked Yvenna at table" };
+    const devoted = (f: string, t: string) => (f === "Jaime Lannister" && t === "Yvenna Hightower" ? 90 : 50);
+    expect(gossipDay({ ...base, people, knowings: [aboutYvenna], rng: dice(0), closeness: devoted, about: () => ["Yvenna Hightower"] })).toEqual([]);
+  });
+
+  test("a telling knows whose words it was handed, for the wording only (I-W16)", () => {
+    const heardIt: Knowing = { ...SEEN, holder: "a washerwoman", source: "told", from: "Ser Arys Oakheart", version: "I stood at her door all night" };
+    const [k] = gossipDay({ ...base, people: ["Olenna Tyrell"], knowings: [heardIt], rng: dice(0) });
+    expect(k).toMatchObject({ from: "a washerwoman", via: "Ser Arys Oakheart", version: "I stood at her door all night" });
+    // Someone who saw it themselves was told by nobody.
+    const [w] = gossipDay({ ...base, people: ["Olenna Tyrell"], knowings: [{ ...SEEN, holder: "a guard" }], rng: dice(0) });
+    expect(w.via).toBeUndefined();
+  });
+
   test("someone who cannot stand whoever did it is glad to pass it on", () => {
     // Olenna loathes Cersei: a roll that would make a neutral witness keep quiet does not stop her.
     expect(willSpread("Varys", ["Cersei Lannister"], "court", { rng: () => 0.1, closeness })).toBe(false);

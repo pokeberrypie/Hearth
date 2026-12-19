@@ -64,6 +64,8 @@ export type Knowing = {
    * one hears below stairs in King's Landing does not reach the other. Named people are where the record has them.
    */
   at?: string;
+  /** Who told the teller, while a telling is being put into words (I-W16): their words are theirs. Not kept. */
+  via?: string;
 };
 
 export type Trace = { id: string; text: string; by: string[]; day: number; at?: string };
@@ -104,6 +106,11 @@ export type GossipInput = {
    * 3 a scandal nobody can keep to themselves. Unrated is 2. The dull goes nowhere; the juicy goes first and furthest.
    */
   juice?: (of: string) => number | undefined;
+  /**
+   * Whom else a telling affects, beside those who did it: the people it names or blames (I-W16). A teller's loyalty
+   * and spite run to all of them, not only to the doers. Not given, only the doers count, as before.
+   */
+  about?: (k: Knowing) => string[];
   /** Where someone named is now, as the record has it; "" when it does not say. */
   where?: (who: string) => string;
   /** Whether two places are the same one. Given with where: nobody whispers to someone in another part of the world. */
@@ -200,10 +207,10 @@ export function loyalTo(holder: string, by: string[], o: Pick<GossipInput, "clos
  * to whoever did it holds their tongue — except to warn them. Someone who
  * cannot stand them is glad to.
  */
-function willTell(who: string, by: string[], base: number, o: GossipInput): boolean {
+function willTell(who: string, by: string[], base: number, o: GossipInput, also: string[] = []): boolean {
   if (by.includes(who)) return false;
-  if (loyalTo(who, by, o)) return true; // they will — but only to warn (see below)
-  const spite = by.some((a) => (o.closeness?.(who, a) ?? 50) <= 30);
+  if (loyalTo(who, [...by, ...also], o)) return true; // they will — but only to warn (see below)
+  const spite = [...by, ...also].some((a) => (o.closeness?.(who, a) ?? 50) <= 30);
   return o.rng() >= Math.max(0, base - (spite ? 0.25 : 0));
 }
 
@@ -229,7 +236,7 @@ export function gossipDay(o: GossipInput): Knowing[] {
   // A role is a role at a place: the Eyrie's maids have not heard what the Red Keep's have.
   const knowsAlready = (who: string, at: string, of: string) => [...o.knowings, ...out].some((k) => k.of === of && k.holder === who
     && (!isRole(who) || (k.at ?? "") === at));
-  const refuses = (who: string, by: string[]) => !willTell(who, by, rate.refuse, o);
+  const refuses = (who: string, by: string[], also: string[] = []) => !willTell(who, by, rate.refuse, o, also);
 
   // Found: a trace lying unnoticed, come upon by someone — a person in the story, or one of the household.
   for (const t of o.traces) {
@@ -254,7 +261,9 @@ export function gossipDay(o: GossipInput): Knowing[] {
     if (!j || !k.spreads || !active(k, o.day, o.decayDays) || k.by.includes(k.holder)) continue;
     if (o.rng() >= Math.min(0.95, rate.spread * JUICE[j])) continue;
     // Someone devoted to whoever did it tells no one but them: a warning, not gossip.
-    const shield = loyalTo(k.holder, k.by, o);
+    // Everyone it touches counts (I-W16): Arys would shield the lady it is about as readily as a sworn brother who did it.
+    const touched = [...new Set([...k.by, ...(o.about?.(k) ?? [])])].filter((p) => p !== k.holder);
+    const shield = loyalTo(k.holder, touched, o);
     // The servants they could tell are the ones where they are; anyone named, wherever the record has them.
     const here = placeOf(k.holder, k.at, o);
     const candidates = [...people, ...ROLES].filter((p) => p !== k.holder && !knowsAlready(p, here, k.of) && (!shield || p === shield));
@@ -269,8 +278,8 @@ export function gossipDay(o: GossipInput): Knowing[] {
       const known = (p: string) => !o.acquainted || o.acquainted(to, p) || o.acquainted(k.holder, p);
       blames = pick(people.filter((p) => !k.by.includes(p) && p !== to && p !== k.holder && known(p)), o.rng) ?? blames;
     }
-    out.push({ holder: to, version: k.version, of: k.of, source: "told", from: k.holder, distortion, blames,
-      spreads: !refuses(to, k.by), day: o.day, by: k.by, ...(isRole(to) && here ? { at: here } : {}) });
+    out.push({ holder: to, version: k.version, of: k.of, source: "told", from: k.holder, ...(k.source === "told" && k.from ? { via: k.from } : {}), distortion, blames,
+      spreads: !refuses(to, k.by, (o.about?.(k) ?? []).filter((p) => p !== to)), day: o.day, by: k.by, ...(isRole(to) && here ? { at: here } : {}) });
   }
   return out;
 }
