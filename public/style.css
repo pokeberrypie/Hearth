@@ -7703,11 +7703,12 @@ body.noglass[data-msgstyle="page"] #thread {
 .wdcal { font-style: italic; font-size: 0.95rem; color: var(--lumiverse-prose-italic); }
 .wdviewing { text-align: center; font-size: 0.9rem; color: var(--lumiverse-text-muted); padding-top: 0.4rem; }
 
-.wdtabs { display: flex; justify-content: center; gap: 0.55rem; padding: 0.9rem 0.8rem 0.7rem; }
+.wdtabs { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.55rem; padding: 0.9rem 0.8rem 0.7rem; }
 .wdtab {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
+  flex-shrink: 0; /* the open tab's name never squeezes; the row wraps instead */
   min-width: 2.75rem;
   height: 2.75rem;
   margin: 0;
@@ -7719,7 +7720,7 @@ body.noglass[data-msgstyle="page"] #thread {
   justify-content: center;
 }
 .wdtab svg { width: 1.15rem; height: 1.15rem; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-.wdtab span { display: none; font-family: var(--lumiverse-font-display); font-size: 0.95rem; }
+.wdtab span { display: none; white-space: nowrap; font-family: var(--lumiverse-font-display); font-size: 0.95rem; }
 .wdtab.on { border-color: var(--lumiverse-primary-hover); background: var(--lumiverse-bg-hover); color: var(--lumiverse-primary-hover); }
 .wdtab.on span { display: inline; }
 
@@ -8737,8 +8738,8 @@ body[data-msgstyle="portrait"] .think { overflow: hidden; }
 .modellist .mwhat { overflow-wrap: anywhere; }
 .modellist .mfrom { opacity: 0.7; }
 
-/* Character settings in Story World (D-0034): under every tab, shut until wanted. */
-.wdcharset { margin: 0.6rem 1rem 1rem; }
+/* Character settings in Story World (D-0034): its own tab. */
+.wdcharset { margin: 0.2rem 0 1rem; }
 .wdcharset label { display: block; margin: 0.6rem 0 0.15rem; }
 .wdcharset select { width: 100%; }
 .wdcharset .swpills { margin-top: 0.6rem; width: fit-content; }

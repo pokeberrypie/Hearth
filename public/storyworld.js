@@ -205,6 +205,9 @@ const TABS = [
   // The author's only: what the people offstage are up to. Sealed until asked.
   { id: "offstage", label: "Offstage", hostOnly: true,
     icon: '<path d="M4 5c3 1.5 13 1.5 16 0v6c0 5-3.5 8.5-8 9-4.5-.5-8-4-8-9z"/><path d="M8 10.5c.8-.7 1.7-.7 2.4 0M13.6 10.5c.8-.7 1.7-.7 2.4 0M9 15c1.8 1.2 4.2 1.2 6 0"/>' },
+  // The author's too: each person's Carefulness and Discretion (D-0034).
+  { id: "characters", label: "Character settings", hostOnly: true,
+    icon: '<circle cx="9" cy="8" r="3"/><path d="M3.5 19c.6-3.4 2.8-5.5 5.5-5.5s4.9 2.1 5.5 5.5"/><path d="M16 8h5M16 12h5M18.5 6v4M18 10v4"/>' },
 ];
 
 function worldDialog() {
@@ -230,11 +233,9 @@ function worldDialog() {
         <svg viewBox="0 0 24 24" aria-hidden="true">${t.icon}</svg><span>${t.label}</span></button>`).join("")}
     </div>
     <div class="wdwaiting" id="wdWaiting" hidden></div>
-    <div class="wdbody" id="wdBody"></div>
-    <details class="wdlatest wdcharset" id="wdCharSet"><summary>Character settings</summary><div id="wdCharSetBody"></div></details>`;
+    <div class="wdbody" id="wdBody"></div>`;
   document.body.appendChild(d);
   $("#wdClose").onclick = () => d.close();
-  $("#wdCharSet").addEventListener("toggle", (e) => { if (e.target.open) paintCharSettings(); });
   d.addEventListener("click", (e) => { if (e.target === d) d.close(); });
   for (const b of d.querySelectorAll(".wdtab")) {
     b.onclick = () => { W.tab = b.dataset.tab; paintWorld(); };
@@ -347,9 +348,8 @@ function paintWorld() {
   });
   $("#wdAsHost")?.addEventListener("click", () => { W.asPlayers = false; paintWorld(); });
 
-  if (who !== "host" && W.tab === "offstage") W.tab = "time";
-  // Someone's settings are the author's: not a guest's to see or change.
-  $("#wdCharSet").hidden = who !== "host";
+  // The ledger and everyone's settings are the author's: not a guest's to see or change.
+  if (who !== "host" && (W.tab === "offstage" || W.tab === "characters")) W.tab = "time";
   for (const b of d.querySelectorAll(".wdtab")) {
     b.hidden = b.hasAttribute("data-hostonly") && who !== "host";
     const on = b.dataset.tab === W.tab;
@@ -364,6 +364,7 @@ function paintWorld() {
   else if (W.tab === "bonds") body.innerHTML = bondsHtml(view);
   else if (W.tab === "threads") body.innerHTML = threadsHtml(view, who);
   else if (W.tab === "offstage") { paintOffstage(); return; }
+  else if (W.tab === "characters") { body.innerHTML = `<div class="wdcharset" id="wdCharSetBody"></div>`; paintCharSettings(); return; }
   else body.innerHTML = factionsHtml(view, who);
   wireBody(who);
 }
