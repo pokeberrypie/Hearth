@@ -818,6 +818,36 @@ describe("Living World, joined up: participants, discretion, the author's plan, 
       expect(await narrator()).not.toContain("handing a rider a letter");
     });
 
+    // What a local heard about the player's character, as said to the story: to colour how its hearer treats her (I-W15).
+    const heard = (id: string, holder: string, version: string, from: string, by: string[]) => {
+      db.query(`INSERT INTO chronicle (id, chat_id, kind, title, source, visibility, created_at, day) VALUES (?, 'ch', 'event', ?, 'steward', 'table', 1, 0)`).run(`ev${id}`, version);
+      db.query(`INSERT INTO chronicle (id, chat_id, kind, subject, title, data, source, visibility, created_at, day) VALUES (?, 'ch', 'gossip', '', '', ?, 'offstage', 'private', 2, 0)`).run(`gj${id}`, JSON.stringify({ of: `ev${id}`, juice: 3 }));
+      db.query(`INSERT INTO chronicle (id, chat_id, kind, subject, title, data, source, visibility, created_at, day) VALUES (?, 'ch', 'knows', ?, ?, ?, 'offstage', 'private', 3, 0)`)
+        .run(`k${id}`, holder, version, JSON.stringify({ of: `ev${id}`, source: "told", from, distortion: 15, blames: "", spreads: true, day: 0, by,
+          at: "the taproom of the inn at the Honeywine ford" }));
+    };
+
+    test("a rumour about the player's character is given to its hearer as about her: theirs to judge, shown in how they treat her (I-W15)", async () => {
+      seed();
+      setSettings({ gossip_level: "court" });
+      db.query("UPDATE chats SET location = 'the taproom of the inn at the Honeywine ford' WHERE id = 'ch'").run();
+      heard("1", "a washerwoman", "Jaime confronts Arys on the stairwell; Arys stands guard at Yvenna's door all night", "Ser Arys Oakheart", ["Jaime Lannister"]);
+      heard("2", "a potboy", "the miller's cart overturned at the ford and spilled a winter's grain", "a carter", ["a carter"]);
+      const told = await narrator();
+      // The right hearer, the right rumour and its teller, and whom it is about — together, in one line.
+      const line = told.split(/\\n|\n/).find((l: string) => l.includes("stands guard at Yvenna's door")) ?? "";
+      expect(line).toContain("a washerwoman at the taproom of the inn at the Honeywine ford heard from Ser Arys Oakheart");
+      expect(line).toContain("It is about Yvenna Hightower, the player's character");
+      expect(line).toContain("Whether the washerwoman believes it, and what the washerwoman thinks of Yvenna Hightower for it");
+      expect(line).toContain("who told it");
+      expect(line).toContain("how the washerwoman deals with Yvenna Hightower the next time they meet, even over something ordinary");
+      expect(line).not.toContain("potboy");
+      // What touches nobody here is said as before, and not as about her.
+      const other = told.split(/\\n|\n/).find((l: string) => l.includes("miller's cart")) ?? "";
+      expect(other).toContain("within the next few replies");
+      expect(other).not.toContain("It is about");
+    });
+
     // Jaime is of the group throughout; Yvenna, at the inn, asks after him (I-W13).
     const askedAfter = async (jaimeAt: string | null) => {
       seed();

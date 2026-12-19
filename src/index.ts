@@ -6957,8 +6957,17 @@ function offstageBrief(chatId: string, entries: ChronicleEntry[]): string[] {
     const rumours = knowingsOf(entries).filter((k) => (here.has(k.holder) || local(k)) && !k.by.includes(k.holder) && !(k.scene && k.source === "saw")
       && stillGoing(k, day, decay * 2) && juiceOf({ juice: (of) => juice.get(of) }, k.of) > 0)
       .reverse().sort((a, b) => Number(touches(b)) - Number(touches(a)) || juiceOf({ juice: (of) => juice.get(of) }, b.of) - juiceOf({ juice: (of) => juice.get(of) }, a.of)).slice(0, 5);
-    if (rumours.length) {
-      out.push(`What some of the people here have seen or heard — each knows only their own, and it may be wrong. It is theirs to use: within the next few replies, let at least one of them bring something up, act on it, or let it sharpen how they treat someone — a pointed question, a jab, a warning, a lie, a bargain — the way they would. It is not the truth, and the player's character knows only what they are told in the story: ${rumours.map((k) => knowingTold(k, "narrator")).join("; ")}.`);
+    // One about someone here is said as about them (I-W15): what its hearer makes of it should reach how they treat
+    // that person, over anything at all, not only be news to pass on. What they make of it is theirs, from what they
+    // heard and who told them; nothing is decided for them here.
+    const aboutWhom = (k: Knowing) => near.find((n) => n !== k.holder && (meansPerson(k.version, n) || k.blames === n || k.by.includes(n)));
+    const about = rumours.filter((k) => aboutWhom(k)), general = rumours.filter((k) => !aboutWhom(k));
+    if (general.length) {
+      out.push(`What some of the people here have seen or heard — each knows only their own, and it may be wrong. It is theirs to use: within the next few replies, let at least one of them bring something up, act on it, or let it sharpen how they treat someone — a pointed question, a jab, a warning, a lie, a bargain — the way they would. It is not the truth, and the player's character knows only what they are told in the story: ${general.map((k) => knowingTold(k, "narrator")).join("; ")}.`);
+    }
+    for (const k of about) {
+      const whom = aboutWhom(k)!, them = isRole(k.holder) ? k.holder.replace(/^(?:a|an|one of the|one of|some)\s+/i, "the ") : k.holder;
+      out.push(`${knowingTold(k, "narrator")}. It is about ${whom}${whom === player ? ", the player's character" : ""}. Whether ${them} believes it, and what ${them} thinks of ${whom} for it, is for you to judge from what was heard, who told it, and who ${them} is in this story. Let it show in how ${them} deals with ${whom} the next time they meet, even over something ordinary; ${them} need not mention it. It may be wrong, and ${whom} knows only what the story tells them.`);
     }
   }
   // What the people in the scene want: the story plays them, so their aims are its to play — as motive, never told.

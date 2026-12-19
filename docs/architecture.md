@@ -243,6 +243,7 @@ flowchart TB
     - `isRole` recognises the Offstage's own descriptions ("the inn's stableboy", "a Tyrell outrider") as unnamed locals, as well as the stock roles.
     - `placeFinder(chat, entries)` gives where someone is: their own recorded place; else, for someone present on evidence (the Steward's fresh reading, or speaking in the scene's latest lines), the scene's place (`chats.location`). Never for membership, an unknown place, or being mentioned.
     - A named witness or trace-finder must be known to be where the act happened, when that place is known.
+    - A rumour about someone in the scene (the player first) is given its own line in `offstageBrief`: what its hearer heard and from whom, whom it is about, and that what they make of it is to show in how they treat that person (I-W15).
     - `offstageBrief` passes the storyteller the talk of unnamed locals whose `at` is the scene's place, alongside what people in the scene know. Spreading onward (told on, carried by letter) stays `gossipDay`'s.
 - `src/offstage.ts` + `offstageTurn` (6420): when a story day turns, people nobody is watching act on their aims. Results are `offstage` entries plus threats and news. News is "settled" by the next reply (`settleNews`) or offered again.
 - **Tests:** `offstage` (133), `offstagerace`, `whispers`, `world`, `tableworld`, `localknowledge`.
