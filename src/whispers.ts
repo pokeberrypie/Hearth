@@ -122,7 +122,17 @@ function weighted<T>(list: { item: T; weight: number }[], rng: () => number): T 
   return live[live.length - 1].item;
 }
 
-export const isRole = (who: string) => ROLES.includes(who);
+/**
+ * Whether a holder is someone unnamed: one of the stock roles, or a description the Offstage gave its witness — "the
+ * inn's stableboy", "a kitchen maid", "a Tyrell outrider" (I-W13). An article, then at least one ordinary lowercase word.
+ * An epithet or a title alone ("the Hound", "the Queen") is a person, not a role.
+ */
+export const isRole = (who: string) => {
+  const w = String(who ?? "").trim();
+  if (ROLES.includes(w)) return true;
+  const m = /^(?:a|an|the|some|one of the|one of)\s+(.+)$/i.exec(w);
+  return !!m && /(^|[\s'’-])[a-z][a-z'’-]{2,}/.test(m[1]);
+};
 
 /** Names a bastard or a commoner shares with strangers: two Snows are not brothers for it. */
 const COMMON_NAMES = new Set(["snow", "sand", "rivers", "stone", "flowers", "hill", "pyke", "waters", "storm", "smith"]);
@@ -228,7 +238,9 @@ export function gossipDay(o: GossipInput): Knowing[] {
     if (o.rng() >= rate.find) continue;
     // Found where it was left: by the household there, or someone who is there too — never someone a kingdom away.
     const there = t.at ?? placeOf(t.by[0] ?? "", undefined, o);
-    const named = people.filter((p) => !t.by.includes(p) && !apart(there, placeOf(p, undefined, o), o));
+    // Where it was left is known: a named finder must be known to be there (I-W13); somewhere unknown, as before.
+    const knownThere = (p: string) => { const at = placeOf(p, undefined, o); return !!at && !!o.samePlace && o.samePlace(there, at); };
+    const named = people.filter((p) => !t.by.includes(p) && (there ? knownThere(p) : true));
     const finder = o.rng() < 0.5 || !named.length ? pick(ROLES, o.rng)! : pick(named, o.rng)!;
     out.push({ holder: finder, version: t.text, of: t.id, source: "found", from: "", distortion: 0, blames: "",
       spreads: !refuses(finder, t.by), day: o.day, by: t.by, ...(isRole(finder) && there ? { at: there } : {}) });

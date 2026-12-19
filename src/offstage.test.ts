@@ -774,6 +774,75 @@ describe("Living World, joined up: participants, discretion, the author's plan, 
       expect(l.actions.find((x: any) => x.who === "Cersei Lannister").what).toBe("takes the contract from the study");
     });
 
+    const atTheInn = async (cerseiAt: string | null) => {
+      seed();
+      setSettings({ gossip_level: "court" });
+      db.query("UPDATE chats SET location = 'the taproom of the inn at the Honeywine ford' WHERE id = 'ch'").run();
+      if (cerseiAt) db.query(`INSERT INTO chronicle (id, chat_id, kind, subject, field, title, source, visibility, created_at) VALUES ('cl', 'ch', 'status', 'Cersei Lannister', 'location', ?, 'steward', 'table', 1)`).run(cerseiAt);
+      await goal("Cersei Lannister", "get word to King's Landing");
+      const roll = Math.random;
+      try {
+        Math.random = (() => { const q = [0.99, 0, 0.9]; return () => q.shift() ?? 0.99; })();
+        answers = [act("writes a letter by lamplight and pays a rider to take it north | hard | none\nCLUE | a rider gone north at a gallop\nWITNESS | the inn's stableboy | the queen in a hooded cloak handing a rider a letter and a fat purse by lamplight")];
+        await send("/api/chats/ch/offstage/run", "POST");
+      } finally { Math.random = roll; }
+      return (await ledger()).whispers.find((k: any) => k.holder === "the inn's stableboy");
+    };
+
+    test("what an unnamed local saw where the scene now is reaches the story there, unasked, and not elsewhere (I-W13)", async () => {
+      const w = await atTheInn("the stable yard of the inn at the Honeywine ford");
+      expect(w).toMatchObject({ source: "saw", at: "the stable yard of the inn at the Honeywine ford" });
+      const told = await narrator();
+      expect(told).toContain("the queen in a hooded cloak handing a rider a letter");
+      expect(told).toContain("within the next few replies");
+      db.query("UPDATE chats SET location = 'the Starry Sept, Oldtown' WHERE id = 'ch'").run();
+      expect(await narrator()).not.toContain("handing a rider a letter");
+    });
+
+    // Jaime is of the group throughout; Yvenna, at the inn, asks after him (I-W13).
+    const askedAfter = async (jaimeAt: string | null) => {
+      seed();
+      setSettings({ gossip_level: "court" });
+      db.query("INSERT INTO chat_members (id, chat_id, character_id, position, muted) VALUES ('cm1', 'ch', 'j', 0, 0)").run();
+      db.query("UPDATE chats SET location = 'the taproom of the inn at the Honeywine ford' WHERE id = 'ch'").run();
+      // Jaime has not spoken in this scene: the line before is the telling's, and then Yvenna asks after him.
+      db.query("UPDATE messages SET name = '', content = 'The taproom is warm and loud.' WHERE id = 'm1'").run();
+      db.query("INSERT INTO messages (id, chat_id, role, name, content, created_at) VALUES ('q1', 'ch', 'user', 'Yvenna Hightower', 'Has anyone heard from Jaime?', 3)").run();
+      const st = (id: string, who: string, where: string) => db.query(`INSERT INTO chronicle (id, chat_id, kind, subject, field, title, source, visibility, created_at) VALUES (?, 'ch', 'status', ?, 'location', ?, 'steward', 'table', 1)`).run(id, who, where);
+      st("s1", "Cersei Lannister", "the stable yard of the inn at the Honeywine ford");
+      if (jaimeAt) st("s2", "Jaime Lannister", jaimeAt);
+      await goal("Cersei Lannister", "get word to King's Landing");
+      const roll = Math.random;
+      try {
+        Math.random = (() => { const q = [0.99, 0, 0.9]; return () => q.shift() ?? 0.99; })();
+        const cersei = act("pays a rider to take a letter north | hard | none\nCLUE | a rider gone north at a gallop\nWITNESS | Jaime Lannister | his sister handing a rider a letter by lamplight");
+        answers = [cersei, "CHOOSE | it | x\nACT | writes to his sister from the Hightower | easy | none", cersei];
+        await send("/api/chats/ch/offstage/run", "POST");
+      } finally { Math.random = roll; }
+      const l = await ledger();
+      return {
+        decidedFor: sent.map((b: any) => JSON.stringify(b.messages)).filter((m: string) => m.includes("You are deciding for:")).map((m: string) => /deciding for: ([^\\.]+)/.exec(m)?.[1] ?? ""),
+        jaimeKnows: l.whispers.filter((k: any) => k.holder === "Jaime Lannister"),
+        jaimeAt: (db.query("SELECT title FROM chronicle WHERE chat_id = 'ch' AND kind = 'status' AND subject = 'Jaime Lannister' AND undone_at IS NULL").all() as any[]).map((r) => r.title),
+        cersei: l.actions.find((a: any) => a.who === "Cersei Lannister"),
+      };
+    };
+
+    test("asked after at the inn, with no place on record: Jaime's place stays unknown, and he is no witness there (I-W13)", async () => {
+      const r = await askedAfter(null);
+      expect(r.cersei?.outcome).toBe("succeeded");
+      expect(r.jaimeAt).toEqual([]);
+      expect(r.jaimeKnows).toEqual([]);
+      expect(await narrator()).not.toContain("handing a rider a letter by lamplight");
+    });
+
+    test("asked after at the inn while the story has him in Oldtown: he may act there, and is no witness at the inn (I-W13)", async () => {
+      const r = await askedAfter("the Hightower, Oldtown");
+      expect(r.decidedFor.some((w: string) => w.startsWith("Jaime Lannister"))).toBe(true);
+      expect(r.jaimeAt).toEqual(["the Hightower, Oldtown"]);
+      expect(r.jaimeKnows).toEqual([]);
+    });
+
     test("never the player's character as a witness; never the one who did it", async () => {
       seed();
       const roll = Math.random;

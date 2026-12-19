@@ -6277,9 +6277,12 @@ async function offstageTurnOf(chatId: string, o: { manual?: boolean; midday?: bo
     for (const n of cast) if (!onstage.has(n) && placed(n)) onstage.add(n);
   } else {
     for (const n of recentRows.map((r) => r.name).filter(Boolean)) onstage.add(n);
-    for (const n of namedIn(recentRows.map((r) => r.content).join("\n"), cast)) onstage.add(n);
     const whereIs = (who: string) => (status[who] as any)?.location?.title ?? "";
-    const here = whereIs(player);
+    const here = whereIs(player) || String(chat.location ?? "");
+    // Named is not present: "Has anyone heard from Jaime?" at the inn does not bring a Jaime the record has in
+    // Oldtown into the room, or take his day there from him (I-W13). A mention counts only where nothing places
+    // them apart.
+    for (const n of namedIn(recentRows.map((r) => r.content).join("\n"), cast)) if (!apart(whereIs(n), here)) onstage.add(n);
     for (const m of membersOf(chat) as any[]) {
       if (!m.name || m.name === player || m.muted) continue;
       const there = whereIs(m.name);
@@ -6394,10 +6397,14 @@ async function offstageTurnOf(chatId: string, o: { manual?: boolean; midday?: bo
     if (r.clue && trace.left) {
       const hook = uid();
       // Where it was left: found there, by the household there — not by a maid at the other end of the realm.
-      const where = String((status[person] as any)?.location?.title ?? "");
+      const where = placeFinder(chat, entries)(person);
       add.push(normaliseChronicleEntry({ ...base, visibility: "hidden", id: hook, kind: "hook", title: r.clue, created_at: t++, data: { until: at.day + 5, clue: true, by: [person], ...(where ? { at: where } : {}) } }));
       // Someone saw: their own knowledge, apart from the trace — what they took in, which may not be who.
-      if (r.witness) {
+      // Where it happened is known: a named witness must be known to be there too (I-W13). Spoken of at the inn is not
+      // at the inn — "Has anyone heard from Jaime?" — and the record putting him in Oldtown certainly is not. An
+      // unnamed local of the place is there by being one. Where it happened is unknown: as before.
+      const witnessAway = !!r.witness && !isRole(r.witness.who) && !!where && !samePlace(placeFinder(chat, entries)(r.witness.who), where);
+      if (r.witness && !witnessAway) {
         const g = gossipOf(s.gossip_level);
         add.push(knowingEntry({ holder: r.witness.who, version: r.witness.saw, of: hook, source: "saw", from: "", distortion: 0, blames: "",
           spreads: willSpread(r.witness.who, [person], g, { rng: Math.random, closeness: (f, to) => bondsOf(entries).find((b) => b.from === f && b.to === to)?.score ?? 50 }),
@@ -6467,7 +6474,7 @@ async function offstageTurnOf(chatId: string, o: { manual?: boolean; midday?: bo
       closeness: (() => { const b = new Map(bondsOf(entries).map((x) => [`${x.from}\u0000${x.to}`, x.score])); return (f: string, t: string) => b.get(`${f}\u0000${t}`) ?? 50; })(),
       together: (() => { const fs = factionsOf(entries).map((f) => f.members); return (x: string, y: string) => fs.some((m) => m.includes(x) && m.includes(y)); })(),
       acquainted: acquaintance(entries), confides: confidants(entries), juice: (of: string) => juice.get(of),
-      where: (who: string) => String((placeNow[who] as any)?.location?.title ?? ""), samePlace });
+      where: placeFinder(chat, entries), samePlace });
     const base = { message_id: trigger, day: at.day, minute: at.minute, source: "offstage", visibility: "private" };
     // Each telling in the teller's words: a sentence that says who and what, drifting as far as the telling garbled it.
     const worded = fresh.length ? await retell(fresh, conn, fold, cast) : fresh;
@@ -6696,6 +6703,34 @@ const NOT_PLACES = new Set(["room", "common", "outside", "inside", "near", "with
   "beside", "behind", "before", "against", "across", "among", "along", "alone", "back", "front", "side", "toward", "towards",
   "under", "above", "below", "upon", "onto", "into", "from", "within", "still", "just", "there", "here", "again", "later",
   "while", "where", "under", "close", "next", "over", "away", "left", "right", "other", "same", "end", "edge"]);
+/**
+ * Where someone is, for knowledge and its spreading (I-W13): their own place on record; else, for the player and the
+ * chat's own cast while they are in the scene, where the scene is (chats.location, kept from PLACE: D-0023). Without
+ * it, what a stableboy saw of a knight at the player's own inn was placed nowhere and so could surface nowhere.
+ * Only on evidence of presence (below): never for membership alone, or for having no place on record.
+ */
+export function placeFinder(chat: any, entries: ChronicleEntry[]): (who: string) => string {
+  const status = statusOf(entries);
+  const scene = String(chat?.location ?? "").trim();
+  const own = (who: string) => String((status[who] as any)?.location?.title ?? "");
+  if (!scene || !chat) return own;
+  const player = whoAmI(chat.persona_id)?.name ?? "";
+  // Present on evidence only. Membership is not presence, having no place on record is not presence, and being
+  // spoken of is not presence: "Has anyone heard from Jaime?" asked at the inn does not put Jaime at the inn. The
+  // Steward's reading of who is here, when it is for the latest message; otherwise someone speaking in the scene.
+  const last = db.query("SELECT id, name FROM messages WHERE chat_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 3").all(chat.id) as any[];
+  const read = presence.get(chat.id);
+  const fresh = read && last[0] && read.at === `${last[0].id}:${changedAt.get(last[0].id) ?? 0}` ? new Set(read.here) : null;
+  const speaking = new Set(last.map((m) => String(m.name ?? "")).filter(Boolean));
+  const present = (who: string) => who === player || (fresh ? fresh.has(who) : speaking.has(who));
+  return (who: string) => own(who) || (present(who) ? scene : "");
+}
+
+/** Both placed, and not the same place. Unknown is not apart. */
+function apart(a: string, b: string): boolean {
+  return !!a && !!b && !samePlace(a, b);
+}
+
 function samePlace(a: string, b: string): boolean {
   const words = (x: string) => new Set(groupKey(x).split(" ").filter((w) => w.length > 3 && !NOT_PLACES.has(w)));
   const wa = words(a);
@@ -6892,7 +6927,11 @@ function offstageBrief(chatId: string, entries: ChronicleEntry[]): string[] {
     const player = chat ? whoAmI(chat.persona_id)?.name ?? "" : "";
     const near = [player, ...here].filter(Boolean);
     const touches = (k: Knowing) => near.some((n) => n !== k.holder && (meansPerson(k.version, n) || k.blames === n || k.by.includes(n)));
-    const rumours = knowingsOf(entries).filter((k) => here.has(k.holder) && !k.by.includes(k.holder) && !(k.scene && k.source === "saw")
+    // And the talk of the place itself (I-W13): what its unnamed people — a stableboy, a maid — saw or were told, where
+    // the scene now is. They need no card to be there; they are there because that is where they came by it.
+    const scenePlace = String(chat?.location ?? "").trim();
+    const local = (k: Knowing) => !!scenePlace && isRole(k.holder) && !!k.at && samePlace(k.at, scenePlace);
+    const rumours = knowingsOf(entries).filter((k) => (here.has(k.holder) || local(k)) && !k.by.includes(k.holder) && !(k.scene && k.source === "saw")
       && stillGoing(k, day, decay * 2) && juiceOf({ juice: (of) => juice.get(of) }, k.of) > 0)
       .reverse().sort((a, b) => Number(touches(b)) - Number(touches(a)) || juiceOf({ juice: (of) => juice.get(of) }, b.of) - juiceOf({ juice: (of) => juice.get(of) }, a.of)).slice(0, 5);
     if (rumours.length) {

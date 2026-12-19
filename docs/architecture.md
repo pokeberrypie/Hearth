@@ -239,8 +239,13 @@ flowchart TB
 
 ### 6.4 Whispers, news and the Offstage
 - `src/whispers.ts`: knowledge records pointing at chronicle entries: who knows, from whom, how garbled. Rumours spread from here (`retell`, `rateGossip`).
+  - **Where knowledge lives (I-W13, D-0031):** each `knows` record has its holder, how it was had (`saw`, `found` from a trace, `told` with `from` and drift), the day, the doers, and for an unnamed holder the place (`at`).
+    - `isRole` recognises the Offstage's own descriptions ("the inn's stableboy", "a Tyrell outrider") as unnamed locals, as well as the stock roles.
+    - `placeFinder(chat, entries)` gives where someone is: their own recorded place; else, for someone present on evidence (the Steward's fresh reading, or speaking in the scene's latest lines), the scene's place (`chats.location`). Never for membership, an unknown place, or being mentioned.
+    - A named witness or trace-finder must be known to be where the act happened, when that place is known.
+    - `offstageBrief` passes the storyteller the talk of unnamed locals whose `at` is the scene's place, alongside what people in the scene know. Spreading onward (told on, carried by letter) stays `gossipDay`'s.
 - `src/offstage.ts` + `offstageTurn` (6420): when a story day turns, people nobody is watching act on their aims. Results are `offstage` entries plus threats and news. News is "settled" by the next reply (`settleNews`) or offered again.
-- **Tests:** `offstage` (130), `offstagerace`, `whispers`, `world`, `tableworld`.
+- **Tests:** `offstage` (133), `offstagerace`, `whispers`, `world`, `tableworld`, `localknowledge`.
 
 ### 6.5 Recall — `src/recall.ts`
 Picks what from the chronicle and bonds to remind the narrator of for this scene. Not a store of its own. **Tests:** `recall`.
