@@ -197,6 +197,25 @@ describe("a day offstage", () => {
     expect(l.goals[0]).toMatchObject({ who: "Cersei Lannister", status: "active" });
   });
 
+  test("what a day offstage spent is kept on its run, every call of it, and a story reply is not counted there (A15 item 7)", async () => {
+    seed();
+    await goal("Cersei Lannister", "stop Jaime's marriage to Yvenna", "jealousy, and fear of losing him");
+    db.query("INSERT INTO npcs (id, chat_id, name, character_id, source, created_at) VALUES ('nc', 'ch', 'Cersei Lannister', 'c', 'user', 1)").run();
+    answers = [CERSEI_PLOTS];
+    const inner = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = (async (u: any, init: any) => {
+      const r = await (inner as any)(u, init);
+      if (JSON.parse(init.body).stream) return r;
+      calls++;
+      return Response.json({ ...(await r.json()), usage: { completion_tokens: 10, prompt_tokens: 100 } });
+    }) as any;
+    await send("/api/chats/ch/offstage/run", "POST");
+    expect(calls).toBeGreaterThan(1);
+    const l = await (await ask("/api/chats/ch/offstage")).json();
+    expect(l.runs[0]).toMatchObject({ tokens: 10 * calls, read_tokens: 100 * calls });
+  });
+
   test("the narrator is handed the attempt, never who is behind it", async () => {
     seed();
     await goal("Cersei Lannister", "be rid of Yvenna");

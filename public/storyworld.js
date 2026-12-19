@@ -80,6 +80,9 @@ async function paintWorldLine() {
  * One line, always: a date too long for the bar has its type brought down
  * until it fits, rather than running off the edges or being cut short.
  */
+/** A background run's spend, where its provider said: "1,234 tok · read 9,876". Nothing where it did not. */
+const spentOf = (r) => r.tokens ? ` · ${r.tokens.toLocaleString()} tok${r.read_tokens ? ` · read ${r.read_tokens.toLocaleString()}` : ""}` : "";
+
 function fitWorldLine() {
   const line = $("#worldLine");
   if (!line || line.hidden) return;
@@ -566,7 +569,8 @@ async function paintOffstage() {
   const ago = (t) => { const m = Math.round((Date.now() - t) / 60000); return m < 60 ? `${Math.max(1, m)} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
   // Its last runs: when, and what came of each — or why nothing did. Kept across restarts; no spoilers in it.
   const KIND = { day: "A new day", midday: "A long day", manual: "Run by hand", death: "After a death", "manual stir": "Stirred by hand", stir: "Stirred" };
-  const runs = (l.runs ?? []).map((r) => `<li><span class="wdwhen">${ago(r.created_at)} · ${txt(KIND[r.kind] ?? r.kind)}</span>
+  // What it spent, where the provider said (as a reply's own stats line does); nothing shown where it did not.
+  const runs = (l.runs ?? []).map((r) => `<li><span class="wdwhen">${ago(r.created_at)} · ${txt(KIND[r.kind] ?? r.kind)}${spentOf(r)}</span>
       <div>${r.problem ? `<span class="wdbad">Failed: ${txt(r.problem)}</span>`
         : [r.acted ? `${r.acted} ${r.acted === 1 ? "person" : "people"} took a turn` : "", r.goals ? `${r.goals} new goal${r.goals === 1 ? "" : "s"}` : "", r.note ? txt(r.note) : ""].filter(Boolean).join(" · ") || "Nobody moved."}</div></li>`).join("");
   // When it will move by itself next, said plainly: "nothing is happening" is otherwise indistinguishable from broken.
@@ -988,7 +992,7 @@ function wireBody(who) {
     const runs = await api(`/chats/${S.chatId}/steward`).catch(() => []);
     $("#wdLog").innerHTML = runs.length ? runs.map((r) => `<div class="wdrun">
       <div><b>${r.kept}</b> kept${r.proposed ? `, <b>${r.proposed}</b> waiting` : ""}${r.dropped.length ? `, ${r.dropped.length} thrown out` : ""}
-        <span class="wdwhen"> · ${new Date(r.created_at).toLocaleString()} · ${txt(r.model)}</span></div>
+        <span class="wdwhen"> · ${new Date(r.created_at).toLocaleString()} · ${txt(r.model)}${spentOf(r)}</span></div>
       ${r.problem ? `<div class="wdwhy">${txt(r.problem)}</div>` : ""}
       ${r.dropped.map((d) => `<div class="wddrop">${txt(d.why)}: <code>${txt(d.line)}</code></div>`).join("")}
     </div>`).join("") : `<p class="hint">The Steward has not read this chat yet.</p>`;

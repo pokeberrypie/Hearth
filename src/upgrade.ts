@@ -36,8 +36,9 @@
  *   6  apocrypha, tracks and sheets go to the bin (deleted_at); binned_files for deleted wallpapers, packs, emblems
  *   7  the census's fingerprints (chats.census)
  *   8  what a shared table hears (shares.sharing)
+ *   9  what a background run spent (offstage_runs, steward_runs: tokens, read_tokens)
  */
-export const SCHEMA_LEVEL = 8;
+export const SCHEMA_LEVEL = 9;
 
 /**
  * How big the schema is at each level: migration statements plus the tables, indexes, views and triggers the
@@ -46,7 +47,7 @@ export const SCHEMA_LEVEL = 8;
  * remembered or not. Adding a migration: raise SCHEMA_LEVEL, add its line to the list above, and add the new shape
  * here; the failing test prints it.
  */
-export const SHAPE_AT_LEVEL: Record<number, number> = { 3: 89, 4: 90, 5: 98, 6: 102, 7: 103, 8: 104 };
+export const SHAPE_AT_LEVEL: Record<number, number> = { 3: 89, 4: 90, 5: 98, 6: 102, 7: 103, 8: 104, 9: 108 };
 
 /** The size of a schema, for SHAPE_AT_LEVEL: every migration statement, and every object the CREATE text makes. */
 export function schemaShape(creates: string[], alters: string[]): number {

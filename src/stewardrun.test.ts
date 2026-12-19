@@ -727,3 +727,27 @@ describe("a reading the model can hold", () => {
     } finally { globalThis.fetch = real; }
   });
 });
+
+describe("what a reading spent (A15 item 7)", () => {
+  test("the provider's reported usage is kept on the run, and shown with it", async () => {
+    seed(3);
+    answers = [GOOD];
+    const inner = globalThis.fetch;
+    globalThis.fetch = (async (u: any, init: any) => {
+      const r = await (inner as any)(u, init);
+      const j = await r.json();
+      return Response.json({ ...j, usage: { completion_tokens: 37, prompt_tokens: 912 } });
+    }) as any;
+    await stewardTurn("ch");
+    const runs = await (await ask("/api/chats/ch/steward")).json();
+    expect(runs[0]).toMatchObject({ tokens: 37, read_tokens: 912 });
+  });
+
+  test("a provider that does not say leaves it at 0, not a guess", async () => {
+    seed(3);
+    answers = [GOOD];
+    await stewardTurn("ch");
+    const runs = await (await ask("/api/chats/ch/steward")).json();
+    expect(runs[0]).toMatchObject({ tokens: 0, read_tokens: 0 });
+  });
+});

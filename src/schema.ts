@@ -258,6 +258,8 @@ export const ALTER_TABLES: string[] = [
   "ALTER TABLE chats ADD COLUMN census TEXT NOT NULL DEFAULT '{}'",
   // What a shared table hears, by the host's choice (src/tablemedia.ts): music, ambience, voice. '{}' is the defaults.
   "ALTER TABLE shares ADD COLUMN sharing TEXT NOT NULL DEFAULT '{}'",
+  // What a background run spent, as its provider reported it (A15 item 7): 0 where it did not say.
+  ...["offstage_runs", "steward_runs"].flatMap((t) => [`ALTER TABLE ${t} ADD COLUMN tokens INTEGER NOT NULL DEFAULT 0`, `ALTER TABLE ${t} ADD COLUMN read_tokens INTEGER NOT NULL DEFAULT 0`]),
 
   ...[
     "parent_chat_id TEXT",

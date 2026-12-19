@@ -3,12 +3,13 @@ import { HORIZON_RULE, HORIZON_WORDS, horizonOf } from "./horizon";
 import { decide as decideIdentity, type Story } from "./identity";
 import { CENSUS_SYSTEM, censusPrompt, changed as censusChanged, fingerprint, readCensus, unknownNamesIn, type Source as CensusSource } from "./census";
 import { Hono } from "hono";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { held_ } from "./memory";
 import { elevenTrouble, voiceSteadiness, linesOf, voiceBase } from "./voice";
 import { bareName, fielded, hasName } from "./fields";
 import { writeFile } from "./fsx";
 import { db, uid, now, getSettings, setSettings, KEY_FIELDS, mergeDatabase, scrubbedCopy, settle } from "./db";
-import { ContextFull, generate, isLocalBase, PROVIDERS, YieldedToReply, type ChatMessage } from "./providers";
+import { ContextFull, generate as providerGenerate, isLocalBase, PROVIDERS, YieldedToReply, type ChatMessage } from "./providers";
 
 /**
  * The connection half of a generate() call, from settings.
@@ -5671,7 +5672,10 @@ function emptyAnswer(said: string, stop: string): string {
   return `Its model sent back an empty answer${stop && stop !== "stop" ? ` (it stopped on: ${stop})` : ""}, twice.`;
 }
 
-async function offstageRun(chatId: string, o: { manual?: boolean; midday?: boolean } = {}) {
+function offstageRun(chatId: string, o: { manual?: boolean; midday?: boolean } = {}) {
+  return metered(() => offstageRunNow(chatId, o));
+}
+async function offstageRunNow(chatId: string, o: { manual?: boolean; midday?: boolean }) {
   const began = offstageBusy.get(chatId);
   if (began && Date.now() - began < OFFSTAGE_STALE_MS) {
     const mins = Math.round((Date.now() - began) / 60_000);
@@ -5709,11 +5713,27 @@ async function offstageRun(chatId: string, o: { manual?: boolean; midday?: boole
   } finally { if (offstageBusy.get(chatId) === mine) offstageBusy.delete(chatId); }
 }
 
+/**
+ * What a background run spent, where the provider says (A15 item 7). A run (the Offstage's day, a stir, a Steward
+ * reading) is metered by running it inside `metered`; every model call made under it adds the usage its provider
+ * reported. A reply is not metered here: it keeps its own count on its message.
+ */
+const spend = new AsyncLocalStorage<{ tokens: number; read: number }>();
+const metered = <T>(f: () => Promise<T>) => spend.run({ tokens: 0, read: 0 }, f);
+async function* generate(a: Parameters<typeof providerGenerate>[0]) {
+  for await (const chunk of providerGenerate(a)) {
+    if (chunk.kind === "usage") { const m = spend.getStore(); if (m) { m.tokens += chunk.tokens || 0; m.read += chunk.read || 0; } }
+    yield chunk;
+  }
+}
+const spent = () => spend.getStore() ?? { tokens: 0, read: 0 };
+
 /** One run, kept: what came of it, or why nothing did — so a still world always says why, even after a restart. */
 function logOffstage(chatId: string, kind: string, r: { acted?: number; quiet?: number; goals?: number; note?: string; error?: string }) {
   try {
-    db.query("INSERT INTO offstage_runs (id, chat_id, kind, note, acted, goals, problem, created_at) VALUES (?,?,?,?,?,?,?,?)")
-      .run(uid(), chatId, kind, r.note ?? (r.acted || r.quiet ? "" : "Nobody moved."), (r.acted ?? 0) + (r.quiet ?? 0), r.goals ?? 0, r.error ?? "", now());
+    const m = spent();
+    db.query("INSERT INTO offstage_runs (id, chat_id, kind, note, acted, goals, problem, created_at, tokens, read_tokens) VALUES (?,?,?,?,?,?,?,?,?,?)")
+      .run(uid(), chatId, kind, r.note ?? (r.acted || r.quiet ? "" : "Nobody moved."), (r.acted ?? 0) + (r.quiet ?? 0), r.goals ?? 0, r.error ?? "", now(), m.tokens, m.read);
     db.query("DELETE FROM offstage_runs WHERE chat_id = ? AND id NOT IN (SELECT id FROM offstage_runs WHERE chat_id = ? ORDER BY created_at DESC LIMIT 40)").run(chatId, chatId);
   } catch { /* the log is for reading; a run that cannot be logged has still run */ }
 }
@@ -6094,7 +6114,10 @@ function endGoalsOf(chatId: string, who: string[], from: string | null = null) {
  * wants it changes — at court, in the city, wherever the news reaches — and what each wants now. They are
  * given those goals, and with them a place in the world offstage, whether or not they had one before.
  */
-async function offstageStir(chatId: string, news: string[], kind = "stir", from: string | null = null) {
+function offstageStir(chatId: string, news: string[], kind = "stir", from: string | null = null) {
+  return metered(() => offstageStirNow(chatId, news, kind, from));
+}
+async function offstageStirNow(chatId: string, news: string[], kind: string, from: string | null) {
   const r: { goals: number; note?: string; error?: string } = await stirOf(chatId, news, from).catch((e: any) => ({ goals: 0, error: e?.message || "The Offstage could not be reached." }));
   logOffstage(chatId, kind, { goals: r.goals, note: r.goals ? `Stirred by: ${news.join("; ").slice(0, 200)}` : r.note, error: r.error });
   return r;
@@ -7197,7 +7220,7 @@ api.get("/chats/:id/offstage", (c) => {
       of: dataOf(e).of ?? null, ripple: !!dataOf(e).ripple,
       in: Math.max(0, Number(dataOf(e).due ?? 0) - clockOf(cal, entries).day), when: when(e) })),
     // Its last runs, kept across restarts: what came of each, or why nothing did.
-    runs: (db.query("SELECT kind, note, acted, goals, problem, created_at FROM offstage_runs WHERE chat_id = ? ORDER BY created_at DESC LIMIT 8").all(chatId) as any[]),
+    runs: (db.query("SELECT kind, note, acted, goals, problem, created_at, tokens, read_tokens FROM offstage_runs WHERE chat_id = ? ORDER BY created_at DESC LIMIT 8").all(chatId) as any[]),
     // When it will next move by itself: a new day in the story, or this many more messages in this one.
     waiting: (() => {
       const ch = db.query("SELECT offstage_day FROM chats WHERE id = ?").get(chatId) as any;
@@ -7723,7 +7746,10 @@ function thatFit<M extends { content?: string }>(rows: M[], s: Record<string, st
   return out;
 }
 
-async function stewardRun(chat: any, rows: any[], s: Record<string, string>) {
+function stewardRun(chat: any, rows: any[], s: Record<string, string>) {
+  return metered(() => stewardRunNow(chat, rows, s));
+}
+async function stewardRunNow(chat: any, rows: any[], s: Record<string, string>) {
   const asOf = storyMark();
   if (!rows.length) return { kept: 0, proposed: 0, dropped: 0, problem: "" };
   const readFrom = Number((db.query("SELECT steward_at FROM chats WHERE id = ?").get(chat.id) as any)?.steward_at ?? 0);
@@ -7939,10 +7965,10 @@ async function stewardRun(chat: any, rows: any[], s: Record<string, string>) {
   if (stale && !problem) return { kept: 0, proposed: 0, dropped: 0, problem: "", stale: true };
   const proposed = checked.claims.filter((c) => (c.kind === "time" && c.proposed) || c.kind === "faction" || c.kind === "scene").length;
   db.query(
-    `INSERT INTO steward_runs (id, chat_id, model, kept, proposed, dropped, problem, answer, created_at)
-     VALUES (?,?,?,?,?,?,?,?,?)`,
+    `INSERT INTO steward_runs (id, chat_id, model, kept, proposed, dropped, problem, answer, created_at, tokens, read_tokens)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
   ).run(uid(), chat.id, conn.model, checked.claims.length - proposed, proposed,
-        JSON.stringify(checked.dropped.slice(0, 40)), problem.slice(0, 500), said.slice(0, 4000), now());
+        JSON.stringify(checked.dropped.slice(0, 40)), problem.slice(0, 500), said.slice(0, 4000), now(), spent().tokens, spent().read);
   if (problem) console.error(`[steward] ${chat.id}: ${problem} (${said.length} chars)`);
   return { kept: checked.claims.length - proposed, proposed, dropped: checked.dropped.length, problem };
 }
