@@ -64,6 +64,8 @@ scripts/test-server.sh stop [port]
   - `mobile/patch/build-apk.sh` overwrites the tracked files in `releases/` and bumps `versionCode`, so **building is releasing**.
   - A commit message containing `[installer]` triggers the Windows installer build on push. Use it only when a build has been approved.
 - **Label work precisely:** planned · implemented locally · tested · review-ready · merged · built · released.
+- **Verify a live narrative finding against the actual story before classifying it as a defect.** Read the transcript (and branch, swipe and scene order) that the system read. A finding that turns out to be the system being right is recorded as such in `issues.md`; no implementation change follows, and none needs approval to skip (I-W14).
+- **No speculative safeguards** that risk regressing resolved behaviour.
 - **State what was tested and how,** using the coverage matrix's kinds: source inspection, unit/route, integration, browser, device, usability, performance. Never claim completeness you have not shown.
 - Validate **meaningful outcomes**: realistic workflows and cross-system effects (does an Offstage consequence reach the narrative?), not only that a function returns.
 - **Reduce complexity:** no unnecessary settings, approvals, admin panels, duplicate registries, parallel pipelines, model calls or user responsibilities.

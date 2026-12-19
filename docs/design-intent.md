@@ -204,6 +204,19 @@ The existing infrastructure, which every people proposal must start from:
 - **Investigation ≠ implementation.** Keep experiments isolated. **No merge, build or distribution without the author's approval.**
 - The full practice rules are in [`CLAUDE.md`](../CLAUDE.md).
 
+### A15 · Phase 4 rulings (author, 19 December 2026)
+- **Location-based knowledge (I-W13):** record where knowledge was acquired, **inside the existing knowledge system**. Knowledge records who has it (unnamed background people included, with no card or cast membership), where and when, how (witnessed, overheard, told, inferred, rumoured), and whether it has spread to others or elsewhere. At a location, the storyteller receives the relevant local knowledge, rumours and observations. Knowledge is not confined to its place: people travel, letters arrive, rumours spread. **Automatic; no user-facing controls.**
+- **Aim retirement (I-W14):** never on an assumed or invented accomplishment. Intended, underway, accomplished and abandoned/superseded are distinct; use established narrative evidence and current world state. **Insufficient evidence keeps the aim.** Long-term and lifelong aims survive changes of place, scene and circumstance without a real narrative reason.
+- **Shared table audio:** approved defaults: ambience on, music off, voices off. The host controls what is available; each guest controls what they listen to.
+- **Preset markers:** `hearthWorld`, `hearthTable`, `hearthScene` approved. Existing presets stay compatible; user-facing names stay descriptive.
+- **`namedturns.test.ts`:** the changed expectation is accepted. Keep regression coverage for both explicit address and ambiguous conversation.
+- **Aim timescales:** validate with representative live scenarios (immediate, long-term, lifelong), combining cases to save paid calls.
+- **Token accounting:** Offstage and Steward take part in the existing accounting wherever the provider reports usage. No separate dashboard.
+- **Routes:** check every new route against the existing route inventory before implementing it.
+- **Malformed model output:** find whether it comes from the raw response, the prompt, parsing or later processing before blaming the model. Whatever the source, it must not silently corrupt persistent world state.
+- **Offstage in the narrative (Story first):** the acceptance test is a continuous scenario: an offstage action; someone witnesses or learns of it; it spreads through a plausible channel; the player meets someone or somewhere with access to it; the storyteller works it in, **unprompted**, when a natural opening arises. Offstage changes behaviour, relationships, decisions, circumstances and the world, not only dialogue and gossip. Check whether existing instructions, relevance filters or context assembly discourage its use before adding anything.
+- **Still outstanding, documented:** a real device, real ElevenLabs guest playback, several simultaneous guests.
+
 ---
 
 ## B · Implementation decisions (mine, within approved work; open to review)
@@ -221,7 +234,6 @@ The existing infrastructure, which every people proposal must start from:
 
 - **How reselection restores effects** (re-activating undone rows vs per-swipe derived state). To be proposed in the Phase 2 review.
 - The specific cues for contextual speaker selection ("asked X", "turned to X", "eyes on X", "whispers to X"). A design proposal for Phase 4.
-- Marker names for optional Hearth preset blocks. Phase 4 design.
 
 ## D · Rejected (binding)
 
