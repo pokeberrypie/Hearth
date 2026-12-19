@@ -1687,6 +1687,17 @@
     <label>Scene<textarea id="c_scenario" rows="3"></textarea></label>
     <label>Opening message<textarea id="c_first" rows="4"></textarea></label>
     <label id="c_voiceRow" hidden>Voice<select id="c_voice"></select></label>
+    <!-- Their own Carefulness and Discretion, across stories (D-0034). A story may set its own in Story World. -->
+    <details class="fold" id="c_settings"><summary>Character settings</summary>
+      <p class="hint">Their own, in every story. A story can set its own in Story World, under Character settings.</p>
+      <label>Carefulness<select id="c_carefulness">
+        <option value="careless">Careless</option><option value="">Ordinary</option><option value="careful">Careful</option><option value="masterful">Masterful</option></select></label>
+      <p class="hint">How cautiously they pursue a plan: how often what they do leaves a trace.</p>
+      <label>Discretion<select id="c_candour">
+        <option value="">Follow characterization</option><option value="guarded">Guarded</option><option value="selective">Selective</option><option value="forthcoming">Forthcoming</option></select></label>
+      <p class="hint">How freely they share what they know. Their loyalties, whom they trust and the moment still decide which details.</p>
+      <p class="hint" id="c_settingsHere" hidden></p>
+    </details>
     <p class="hint" id="c_cardBook" hidden><span id="c_cardBookText"></span>
       <button type="button" class="linkish" id="c_cardBookBtn">Bring it in</button></p>
     <details class="hint" id="c_people" hidden></details>

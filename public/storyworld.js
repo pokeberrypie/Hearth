@@ -230,14 +230,75 @@ function worldDialog() {
         <svg viewBox="0 0 24 24" aria-hidden="true">${t.icon}</svg><span>${t.label}</span></button>`).join("")}
     </div>
     <div class="wdwaiting" id="wdWaiting" hidden></div>
-    <div class="wdbody" id="wdBody"></div>`;
+    <div class="wdbody" id="wdBody"></div>
+    <details class="wdlatest wdcharset" id="wdCharSet"><summary>Character settings</summary><div id="wdCharSetBody"></div></details>`;
   document.body.appendChild(d);
   $("#wdClose").onclick = () => d.close();
+  $("#wdCharSet").addEventListener("toggle", (e) => { if (e.target.open) paintCharSettings(); });
   d.addEventListener("click", (e) => { if (e.target === d) d.close(); });
   for (const b of d.querySelectorAll(".wdtab")) {
     b.onclick = () => { W.tab = b.dataset.tab; paintWorld(); };
   }
   return d;
+}
+
+/*
+ * Character settings (D-0034): Carefulness (how cautiously they pursue a plan) and Discretion (how freely they share
+ * what they know), for anyone in this story's running cast, a story's own people and unnamed locals included. For
+ * someone with a card, either this story's own or their card's, across stories; the scope is always said.
+ */
+const CAREFULNESS = { careless: "Careless", ordinary: "Ordinary", careful: "Careful", masterful: "Masterful" };
+const DISCRETION_SAID = { follow: "Follow characterization", guarded: "Guarded", selective: "Selective", forthcoming: "Forthcoming" };
+const CS = { who: "", scope: "story" };
+async function paintCharSettings() {
+  const box = $("#wdCharSetBody");
+  if (!box || !S.chatId) return;
+  const r = await api(`/chats/${S.chatId}/offstage/traits`).catch(() => null);
+  const people = r?.people ?? [];
+  if (!people.length) { box.innerHTML = `<p class="hint">Nobody in this story yet.</p>`; return; }
+  if (!people.some((p) => p.who === CS.who)) { CS.who = people[0].who; CS.scope = "story"; }
+  const p = people.find((x) => x.who === CS.who);
+  if (!p.card) CS.scope = "story";
+  const onCard = CS.scope === "card";
+  const name = (x) => x.local ? `${x.who} (no card)` : x.card ? x.who : `${x.who} (this story only)`;
+  // In this story, the first choice is to have none of its own: then their card's (or the usual) holds.
+  const cardCare = CAREFULNESS[p.carefulness.card ?? "ordinary"], cardDisc = DISCRETION_SAID[p.candour.card ?? "follow"];
+  const careOpts = onCard
+    ? Object.entries(CAREFULNESS).map(([k, v]) => [k === "ordinary" ? "" : k, v])
+    : [["", p.card ? `Their default (${cardCare})` : "Ordinary"], ...Object.entries(CAREFULNESS).filter(([k]) => p.card || k !== "ordinary")];
+  const discOpts = onCard
+    ? Object.entries(DISCRETION_SAID).map(([k, v]) => [k === "follow" ? "" : k, v])
+    : [["", p.card ? `Their default (${cardDisc})` : "Follow characterization"], ...Object.entries(DISCRETION_SAID).filter(([k]) => p.card || k !== "follow")];
+  const careNow = onCard ? (p.carefulness.card ?? "") : (p.carefulness.story ?? "");
+  const discNow = onCard ? (p.candour.card ?? "") : (p.candour.story ?? "");
+  const opts = (list, now) => list.map(([k, v]) => `<option value="${k}"${k === (now === "ordinary" && onCard ? "" : now) ? " selected" : ""}>${txt(v)}</option>`).join("");
+  const storyOwn = [p.carefulness.story && `Carefulness ${CAREFULNESS[p.carefulness.story]}`, p.candour.story && `Discretion ${DISCRETION_SAID[p.candour.story]}`].filter(Boolean);
+  const scopeSaid = !p.card
+    ? `${txt(p.who)} has no card: these are this story's.`
+    : onCard
+      ? `Changing ${txt(p.who)}'s card: every story that has not set its own.${storyOwn.length ? ` This story has its own (${storyOwn.join(", ")}), and that holds here.` : ""}`
+      : `Changing ${txt(p.who)} in this story only. Their card: Carefulness ${cardCare}, Discretion ${cardDisc}.`;
+  box.innerHTML = `
+    <label>Who<select id="csWho">${people.map((x) => `<option value="${txt(x.who)}"${x.who === p.who ? " selected" : ""}>${txt(name(x))}</option>`).join("")}</select></label>
+    ${p.card ? `<div class="swpills" role="radiogroup" aria-label="Where it applies">
+      <button type="button" role="radio" aria-checked="${!onCard}" data-csscope="story">This story</button>
+      <button type="button" role="radio" aria-checked="${onCard}" data-csscope="card">All their stories</button></div>` : ""}
+    <p class="hint" id="csScope">${scopeSaid}</p>
+    <label>Carefulness<select id="csCare">${opts(careOpts, careNow)}</select></label>
+    <p class="hint">How cautiously they pursue a plan: how often what they do leaves a trace.</p>
+    <label>Discretion<select id="csDisc">${opts(discOpts, discNow)}</select></label>
+    <p class="hint">How freely they share what they know. Their loyalties, whom they trust and the moment still decide which details.</p>`;
+  $("#csWho").onchange = (e) => { CS.who = e.target.value; CS.scope = "story"; paintCharSettings(); };
+  for (const b of box.querySelectorAll("[data-csscope]")) b.onclick = () => { CS.scope = b.dataset.csscope; paintCharSettings(); };
+  const save = async (field, value) => {
+    const res = await api(`/chats/${S.chatId}/offstage/trait`, { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ who: p.who, [field]: value, ...(onCard ? { scope: "card" } : {}) }) }).catch(() => null);
+    if (!res || res.error) return toast(res?.error || "That could not be saved.");
+    paintCharSettings();
+    if (W.tab === "offstage") paintWorld();
+  };
+  $("#csCare").onchange = (e) => save("discretion", e.target.value);
+  $("#csDisc").onchange = (e) => save("candour", e.target.value);
 }
 
 async function openWorld() {
@@ -287,6 +348,8 @@ function paintWorld() {
   $("#wdAsHost")?.addEventListener("click", () => { W.asPlayers = false; paintWorld(); });
 
   if (who !== "host" && W.tab === "offstage") W.tab = "time";
+  // Someone's settings are the author's: not a guest's to see or change.
+  $("#wdCharSet").hidden = who !== "host";
   for (const b of d.querySelectorAll(".wdtab")) {
     b.hidden = b.hasAttribute("data-hostonly") && who !== "host";
     const on = b.dataset.tab === W.tab;

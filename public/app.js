@@ -5768,6 +5768,18 @@ async function editChar(ch) {
   // The voice it speaks in on a call (public/call.js): offered only once there is a key to speak with.
   if (typeof window.hearthCharacterVoice === "function") window.hearthCharacterVoice(ch).catch?.(() => {});
   charFace.reset(ch?.avatar ?? "");
+  // Their own Carefulness and Discretion across stories; and, from inside a story that sets its own, that it does.
+  $("#c_carefulness").value = ch?.carefulness && ch.carefulness !== "ordinary" ? ch.carefulness : "";
+  $("#c_candour").value = ch?.candour && ch.candour !== "follow" ? ch.candour : "";
+  $("#c_settingsHere").hidden = true;
+  if (ch?.id && S.chatId) api(`/chats/${S.chatId}/offstage/traits`).then((r) => {
+    const p = r?.people?.find((x) => x.card?.id === ch.id);
+    const cap = (v) => v[0].toUpperCase() + v.slice(1);
+    const own = p ? [p.carefulness.story && `Carefulness ${cap(p.carefulness.story)}`, p.candour.story && `Discretion ${cap(p.candour.story)}`].filter(Boolean) : [];
+    if (!own.length) return;
+    $("#c_settingsHere").textContent = `The story open now sets its own for ${p.who} (${own.join(", ")}), and that holds there over these.`;
+    $("#c_settingsHere").hidden = false;
+  }).catch(() => {});
   // A book the card arrived with that never came in (cards imported one at a time used to leave it behind). Offered,
   // not added: lore changes what a story is told, and a campaign under way has been played without it.
   const waiting = ch?.card_book_waiting;
@@ -6251,12 +6263,17 @@ $("#charForm").addEventListener("submit", async (e) => {
   };
   // Only when the picker is shown: hidden, it has no list to choose from, and sending its empty value would wipe one.
   if ($("#c_voiceRow") && !$("#c_voiceRow").hidden) p.voice = $("#c_voice").value;
+  p.carefulness = $("#c_carefulness").value;
+  p.candour = $("#c_candour").value;
   if (!p.name.trim()) return;
   const r = await api(S.editing ? "/characters/" + S.editing : "/characters", {
     method: S.editing ? "PUT" : "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(p),
   });
+  // A new card is made first; its settings go on it then (creating takes the five fields only).
+  if (!S.editing && r?.id && (p.carefulness || p.candour))
+    await api("/characters/" + r.id, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: p.name, carefulness: p.carefulness, candour: p.candour }) });
   await charFace.commit(S.editing ?? r.id);
   refreshCast();
   if (S.chatId) S.charAvatar = "";

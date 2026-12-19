@@ -260,6 +260,9 @@ export const ALTER_TABLES: string[] = [
   "ALTER TABLE shares ADD COLUMN sharing TEXT NOT NULL DEFAULT '{}'",
   // What a background run spent, as its provider reported it (A15 item 7): 0 where it did not say.
   ...["offstage_runs", "steward_runs"].flatMap((t) => [`ALTER TABLE ${t} ADD COLUMN tokens INTEGER NOT NULL DEFAULT 0`, `ALTER TABLE ${t} ADD COLUMN read_tokens INTEGER NOT NULL DEFAULT 0`]),
+  // A card's own Carefulness and Discretion across stories (D-0034); '' is not set: ordinary, and follow who they are.
+  "ALTER TABLE characters ADD COLUMN carefulness TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE characters ADD COLUMN candour TEXT NOT NULL DEFAULT ''",
 
   ...[
     "parent_chat_id TEXT",

@@ -8736,3 +8736,9 @@ body[data-msgstyle="portrait"] .think { overflow: hidden; }
 .modellist .mname { font-weight: 600; }
 .modellist .mwhat { overflow-wrap: anywhere; }
 .modellist .mfrom { opacity: 0.7; }
+
+/* Character settings in Story World (D-0034): under every tab, shut until wanted. */
+.wdcharset { margin: 0.6rem 1rem 1rem; }
+.wdcharset label { display: block; margin: 0.6rem 0 0.15rem; }
+.wdcharset select { width: 100%; }
+.wdcharset .swpills { margin-top: 0.6rem; width: fit-content; }

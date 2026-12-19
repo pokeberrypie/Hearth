@@ -40,7 +40,7 @@ import { dirname, join } from "node:path";
 import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { buildParts, buildMessages, estimateTokens, macros, mainOf, postHistoryOf, stripSpeakerLabel, windowOf, type Character, type FromWhere } from "./prompt";
 import { namedIn, recall, recallBrief, related } from "./recall";
-import { active as stillGoing, gossipDay, gossipOf, holderName, isRole, juiceOf, kin, listenerWeight, told as knowingTold, willSpread, type Knowing } from "./whispers";
+import { active as stillGoing, CANDOUR, CANDOUR_SAID, candourOf, stanceCue, type Candour, gossipDay, gossipOf, holderName, isRole, juiceOf, kin, listenerWeight, told as knowingTold, willSpread, type Knowing } from "./whispers";
 import { entryFromNote, freshCount, isDue, messagesForNote, notePrompt, parseNote, NOTE_SYSTEM, type Scope } from "./autolore";
 import { CARRY_SYSTEM, carryEntry, carryPrompt, carriedTitle, cleanSummary, recentFor, tailBudget } from "./carryon";
 import { normaliseExtension, runServerHook, type Extension } from "./extensions";
@@ -79,7 +79,7 @@ import { listModels } from "./models";
 import { readZip, planBackup, eachZipEntry, SCRUB_SECRETS, SECRET_FILES, type Entry } from "./backup";
 import { listDir, collect, places, isWanted } from "./localfs";
 import { audioKind, playlistOf, rangeOf, titleOf } from "./music";
-import { A_PERSON, NOT_A_PERSON, nonPeople } from "./persons";
+import { A_PERSON, NOT_A_PERSON, CANDOUR_MARK, nonPeople } from "./persons";
 import { normaliseBook, normaliseEntry, activate, place, stampEntries, recencyOf, toCharacterBook, supersedeNotes, restoreNotes, type LoreEntry } from "./lore";
 import {
   PRESET_FIELDS, DEFAULT_BLOCKS, HEARTH_MARKERS, fromHearth, fromSillyTavern, isHearthPreset, keptOnly, normaliseBlocks,
@@ -754,6 +754,9 @@ api.put("/characters/:id", async (c) => {
     c.req.param("id"),
   );
   if (typeof b.voice === "string") db.query("UPDATE characters SET voice = ? WHERE id = ?").run(b.voice.trim().slice(0, 100), c.req.param("id"));
+  // Their own Carefulness and Discretion across stories (D-0034): '' is not set. A story may set its own over these.
+  if (typeof b.carefulness === "string") db.query("UPDATE characters SET carefulness = ? WHERE id = ?").run(b.carefulness ? discretionOf(b.carefulness) : "", c.req.param("id"));
+  if (typeof b.candour === "string") db.query("UPDATE characters SET candour = ? WHERE id = ?").run(b.candour ? candourOf(b.candour) : "", c.req.param("id"));
   return c.json({ ok: true });
 });
 
@@ -4767,6 +4770,15 @@ function worldBrief(chat: any, s: Record<string, string>, history?: { id: string
   // Where the scene is, in Story (at the table the table's block says it): the one place the Steward's PLACE and the
   // narrator's [[scene:]] both set (R1, one state).
   if (s.mode !== "tabletop" && chat.location) add(1, `Where the scene is: ${String(chat.location).slice(0, 200)}`);
+  // How freely the people here share what they know, where the author has said (D-0034). Where they have not, nothing
+  // is added: who they are, as written, decides. The unnamed locals of this place count, by how they are called.
+  {
+    const freely = candours(chat, entries), isHere = inScene(chat, entries), place = String(chat.location ?? "").trim();
+    const here = [...peopleOf(chat).filter((p) => p.present && p.note !== "the player" && isHere(p.name)).map((p) => p.name),
+      ...knowingsOf(entries).filter((k) => isRole(k.holder) && !!place && !!k.at && samePlace(k.at, place)).map((k) => k.holder)];
+    const set = [...new Set(here)].map((n) => [n, freely(n)] as const).filter(([, v]) => v !== "follow");
+    if (set.length) add(4, `How freely some of the people here share what they know — the author's setting for each; their loyalties, whom they trust and the moment decide which details: ${set.map(([n, v]) => `${n} — ${CANDOUR_SAID[v as Exclude<Candour, "follow">]}`).join("; ")}.`);
+  }
   // How the factions regard the player, where it has moved: in both modes, from the one record of standing.
   const stood = factionsOf(entries).filter((f) => f.standing);
   if (stood.length) add(4, `How the factions regard ${whoAmI(chat.persona_id)?.name || "the player"} (-100 to 100):`,
@@ -5505,11 +5517,55 @@ const cannotAct = (fields: Record<string, { title: string } | undefined> | undef
  * feel. Never the ledger's other entries, never anything hidden they had no
  * part in. A secret they could not have does not reach the prompt.
  */
-/** How careful each person is, as the author last set it. */
-function discretions(entries: ChronicleEntry[]): Record<string, Discretion> {
-  const out: Record<string, Discretion> = {};
-  for (const e of liveEntries(entries)) if (e.kind === "trait" && e.subject && e.object !== NOT_A_PERSON && e.object !== A_PERSON) out[e.subject] = discretionOf(e.title);
+/**
+ * Each person's Carefulness and Discretion as set for this story (D-0034): the latest of each, by name. An empty title
+ * takes the story's own value back, so their card's (or none) stands. Carefulness traits are the ones not marked.
+ */
+function storySettings(entries: ChronicleEntry[]): { carefulness: Record<string, Discretion | null>; candour: Record<string, Candour | null> } {
+  const carefulness: Record<string, Discretion | null> = {}, candour: Record<string, Candour | null> = {};
+  for (const e of liveEntries(entries)) {
+    if (e.kind !== "trait" || !e.subject || e.object === NOT_A_PERSON || e.object === A_PERSON) continue;
+    if (e.object === CANDOUR_MARK) candour[e.subject] = e.title ? candourOf(e.title) : null;
+    else carefulness[e.subject] = e.title ? discretionOf(e.title) : null;
+  }
+  return { carefulness, candour };
+}
+
+/** The card someone in this story is, if any: a member of the chat by name, or a story person linked to one. */
+function cardOfPerson(chat: any, who: string): any | null {
+  const same = (a: string) => a.toLowerCase() === who.toLowerCase();
+  const member = membersOf(chat).find((m: any) => same(m.name));
+  if (member) return member;
+  const npc = db.query("SELECT character_id FROM npcs WHERE chat_id = ? AND deleted_at IS NULL AND character_id IS NOT NULL AND name = ? COLLATE NOCASE").get(chat.id, who) as any;
+  return npc ? db.query("SELECT * FROM characters WHERE id = ? AND deleted_at IS NULL").get(npc.character_id) as any : null;
+}
+
+/** Someone's two settings, in this story and on their card, and the one that holds: the story's, else the card's. */
+function settingsOf(chat: any, entries: ChronicleEntry[], who: string, story = storySettings(entries)) {
+  const card = cardOfPerson(chat, who);
+  const cardCare = card?.carefulness ? discretionOf(card.carefulness) : null, cardCandour = card?.candour ? candourOf(card.candour) : null;
+  const care = story.carefulness[who] ?? null, cand = story.candour[who] ?? null;
+  return { who, card: card ? { id: card.id, name: card.name } : null,
+    carefulness: { story: care, card: cardCare, value: care ?? cardCare ?? ("ordinary" as Discretion) },
+    candour: { story: cand, card: cardCandour, value: cand ?? cardCandour ?? ("follow" as Candour) } };
+}
+
+/** How careful each person is: set for this story, else on their card. Those with neither are ordinary. */
+function discretions(entries: ChronicleEntry[], chat?: any): Record<string, Discretion> {
+  const story = storySettings(entries), out: Record<string, Discretion> = {};
+  const names = new Set([...Object.keys(story.carefulness), ...(chat ? membersOf(chat).map((m: any) => m.name) : [])]);
+  for (const n of names) {
+    const c = chat ? settingsOf(chat, entries, n, story).carefulness : { story: story.carefulness[n] ?? null, card: null };
+    const v = c.story ?? c.card;
+    if (v) out[n] = v;
+  }
   return out;
+}
+
+/** How freely each shares what they know: set for this story, else on their card; "follow" for anyone else. */
+function candours(chat: any, entries: ChronicleEntry[]): (who: string) => Candour {
+  const story = storySettings(entries), memo = new Map<string, Candour>();
+  return (who: string) => { if (!who) return "follow"; if (!memo.has(who)) memo.set(who, settingsOf(chat, entries, who, story).candour.value); return memo.get(who)!; };
 }
 
 /** Words too common to say two things are about the same matter. */
@@ -5564,7 +5620,7 @@ function viewFor(chat: any, who: string, entries: ChronicleEntry[], cal: Calenda
     known,
     lately,
     threads,
-    discretion: discretions(entries)[who],
+    discretion: discretions(entries, chat)[who],
     pressure: pressureOf(mine.slice(-3).map((e) => { const o = dataOf(e).outcome; return { succeeded: o === "succeeded" ? true : o === "failed" ? false : null }; }), at.day - oldest),
   };
 }
@@ -6385,7 +6441,7 @@ async function offstageTurnOf(chatId: string, o: { manual?: boolean; midday?: bo
     const outcome = r.kind === "dropped" ? "dropped" : r.threat ? "threat" : r.kind !== "act" ? "routine"
       : out.roll === null ? "succeeded" : out.succeeded ? "succeeded" : "failed";
     // Whether it worked and whether it was seen are two questions, rolled apart.
-    const trace = r.clue && (outcome === "succeeded" || outcome === "failed") ? traceOf(r.difficulty, outcome === "succeeded", Math.random, discretions(entries)[person]) : { left: false, roll: null, dc: 0 };
+    const trace = r.clue && (outcome === "succeeded" || outcome === "failed") ? traceOf(r.difficulty, outcome === "succeeded", Math.random, discretions(entries, chat)[person]) : { left: false, roll: null, dc: 0 };
     const add: ChronicleEntry[] = [];
     const base = { message_id: trigger, day: at.day, minute: at.minute, source: "offstage", visibility: "private" };
     // How it bore on the plan, matched to the scenes that were listed. A failure bears on nothing.
@@ -6497,14 +6553,14 @@ async function offstageTurnOf(chatId: string, o: { manual?: boolean; midday?: bo
       closeness: (() => { const b = new Map(bondsOf(entries).map((x) => [`${x.from}\u0000${x.to}`, x.score])); return (f: string, t: string) => b.get(`${f}\u0000${t}`) ?? 50; })(),
       together: (() => { const fs = factionsOf(entries).map((f) => f.members); return (x: string, y: string) => fs.some((m) => m.includes(x) && m.includes(y)); })(),
       acquainted: acquaintance(entries), confides: confidants(entries), juice: (of: string) => juice.get(of),
-      where: placeFinder(chat, entries), samePlace,
+      where: placeFinder(chat, entries), samePlace, candour: candours(chat, entries),
       // Whom a telling touches beside its doers: whom it names, and whom it blames (I-W16).
       about: (k: Knowing) => [...new Set([...[player, ...cast].filter((n) => n && meansPerson(k.version, n)), ...(k.blames ? [k.blames] : [])])] });
     const base = { message_id: trigger, day: at.day, minute: at.minute, source: "offstage", visibility: "private" };
     // Each telling in the teller's words: a sentence that says who and what, drifting as far as the telling garbled it.
     // Each teller's feelings, as the story records them, score and words both: the words carry what a score cannot.
     const feel = new Map(bondsOf(entries).map((b) => [`${b.from}\u0000${b.to}`, b]));
-    const worded = fresh.length ? await retell(fresh, conn, fold, [player, ...cast].filter(Boolean), (a, b) => feel.get(`${a}\u0000${b}`)) : fresh;
+    const worded = fresh.length ? await retell(fresh, conn, fold, [player, ...cast].filter(Boolean), (a, b) => feel.get(`${a}\u0000${b}`), candours(chat, entries)) : fresh;
     if (movedOn([trigger], asOf)) return setAside();
     if (worded.length) copyChronicle(worded.map((k) => knowingEntry(k, base, t++)), chatId);
   }
@@ -6546,11 +6602,11 @@ function knowingsOf(entries: ChronicleEntry[]): Knowing[] {
  * his men taking the wine") went round the realm with nobody able to say whose men. Each now says who and what as far
  * as the teller would know it, and drifts as far as the telling garbled it. Nothing comes back: the words stand.
  */
-export async function retell(fresh: Knowing[], conn: any, fold: boolean, names: string[], feel: (from: string, to: string) => { score: number; label: string } | undefined = () => undefined): Promise<Knowing[]> {
+export async function retell(fresh: Knowing[], conn: any, fold: boolean, names: string[], feel: (from: string, to: string) => { score: number; label: string } | undefined = () => undefined, candour: (who: string) => Candour = () => "follow"): Promise<Knowing[]> {
   const told = fresh.map((k, i) => ({ k, i })).filter(({ k }) => k.source === "told" && k.version.trim()).slice(0, 10);
   if (!told.length) return fresh;
   const how = (d: number) => (d >= 50 ? "badly" : d >= 20 ? "a little" : "none");
-  const considered = told.map(({ k }) => tellerStance(k, names, feel));
+  const considered = told.map(({ k }) => tellerStance(k, names, feel, candour));
   const system = "You write down what one person actually said to another, passing on something they knew. Only the numbered lines asked for.";
   const prompt = [
     names.length ? `People in this story: ${names.slice(0, 40).join(", ")}.` : "",
@@ -6581,14 +6637,17 @@ export async function retell(fresh: Knowing[], conn: any, fold: boolean, names: 
     const m = /^\W*(\d+)\W*\|\s*(.+)$/.exec(raw.trim());
     const n = m ? Number(m[1]) - 1 : -1;
     const hit = told[n];
-    const text = m ? clip(m[2].replace(/\s*\|\s*$/, "").replace(/^["“«]+|["”»]+$/g, "").trim(), 400) : "";
     if (!hit) continue;
+    // "Ser Arys Oakheart: I kept a door…": the model's label for who speaks, not his words.
+    const label = (hit.k.from ?? "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const text = m ? clip(m[2].replace(/\s*\|\s*$/, "").replace(label ? new RegExp(`^${label}\\s*:\\s*`, "i") : /^$/, "").replace(/^["“«]+|["”»]+$/g, "").trim(), 400) : "";
     // Kept to themselves: they thought better of it, and the listener heard nothing.
     if (/^silent\b/i.test(text)) { out[hit.i] = null; console.log(`[gossip] ${hit.k.from} → ${hit.k.holder}: kept it to themselves (${considered[n]})`); continue; }
-    // What only his feelings hold is not his to tell (I-W16): GLM put "her letter" and "the Queen" from a bond into
-    // a knight's taproom talk, twice in five. Said that way, it is not kept: he tells what he knew, in its own words.
+    // What only his feelings hold is not his to tell (I-W16). The bond's words are no longer sent, so this is the
+    // check that they did not come back some other way.
     const borrowed = privateWords(hit.k, names, feel).filter((w) => new RegExp(`\\b${w}`, "i").test(text));
-    if (borrowed.length) { console.log(`[gossip] ${hit.k.from} → ${hit.k.holder}: the wording took «${borrowed.join(", ")}» from private feelings; told as known instead`); continue; }
+    // Refused, it is SILENT: the whole of what he knew might hold the very thing he meant to leave out.
+    if (borrowed.length) { out[hit.i] = null; console.log(`[gossip] ${hit.k.from} → ${hit.k.holder}: the wording took «${borrowed.join(", ")}» from private feelings; kept silent instead`); continue; }
     if (text.length >= 12) { out[hit.i] = { ...hit.k, version: text }; console.log(`[gossip] ${hit.k.from} → ${hit.k.holder}: «${text}» (${considered[n]})`); }
   }
   return out.filter((k): k is Knowing => !!k);
@@ -6606,22 +6665,25 @@ export function privateWords(k: Knowing, names: string[], feel: (from: string, t
   const known = new Set([...words(k.version), ...names.flatMap(words), ...words(k.from)]);
   const stem = (w: string) => w.replace(/(?:es|s)$/, "");
   const knownStems = new Set([...known].map(stem));
-  const quiet = new Set(["about", "with", "their", "there", "them", "they", "that", "this", "from", "into", "what", "when", "will", "would", "even", "only", "more", "most", "much", "very", "have", "been", "were", "your", "ours", "hers", "his", "him", "than", "then", "over", "once", "still", "word", "words"]);
+  const quiet = new Set(["about", "with", "their", "there", "them", "they", "that", "this", "from", "into", "what", "when", "will", "would", "even", "only", "more", "most", "much", "very", "have", "been", "were", "your", "ours", "hers", "his", "him", "than", "then", "over", "once", "still"]);
   return [...new Set(touched.flatMap((p) => words(feel(k.from, p)?.label ?? "")))].filter((w) => !quiet.has(w) && !knownStems.has(stem(w)));
 }
 
 /**
- * How a teller stands toward everyone a telling touches, and toward the one they tell (I-W16): the story's bonds,
- * score and words both, since the words carry what a score of 54 cannot ("vows to guard her even against the Queen").
- * Whom it touches: those who did it, whom it blames, and whom it names. Someone unnamed is unknown, not distrusted.
+ * How a teller stands toward everyone a telling touches, and toward the one they tell (I-W16), as broad cues only:
+ * "protective of Yvenna Hightower", "resentful of Ser Jaime Lannister", "trust in the washerwoman unknown". The words
+ * of a bond are private ("vows to guard her and her letter even against the Queen"): read here for the stance, never
+ * passed on, since GLM took "her letter" and "the Queen" from them into a knight's taproom talk.
  */
-export function tellerStance(k: Knowing, names: string[], feel: (from: string, to: string) => { score: number; label: string } | undefined): string {
+export function tellerStance(k: Knowing, names: string[], feel: (from: string, to: string) => { score: number; label: string } | undefined, candour: (who: string) => Candour = () => "follow"): string {
   const teller = k.from;
-  if (!teller || isRole(teller)) return `${teller || "The teller"} has no recorded feelings about anyone.`;
+  const how = candour(teller);
+  const freely = how !== "follow" ? ` How freely ${teller} shares what they know: ${CANDOUR_SAID[how]}.` : "";
+  if (!teller || isRole(teller)) return `${teller || "The teller"}: no recorded feelings about anyone.${freely}`;
   const touched = [...new Set([...k.by, ...(k.blames ? [k.blames] : []), ...names.filter((n) => meansPerson(k.version, n))])].filter((p) => p && p !== teller);
-  const toward = (p: string) => { const b = feel(teller, p); return b ? `${p} ${b.score}/100${b.label ? ` ("${b.label}")` : ""}` : `${p} unrecorded`; };
-  const listener = isRole(k.holder) ? `${holderName(k)}: no history, trust unknown` : toward(k.holder);
-  return `${teller}'s private feelings (why they tell it as they do; nothing in them is theirs to tell) — about those it touches: ${touched.length ? touched.map(toward).join("; ") : "nobody named"}; toward the listener, ${listener}.`;
+  const toward = (p: string) => { const b = feel(teller, p); return (b && stanceCue(b.score, b.label)) ? `${stanceCue(b.score, b.label)} ${p}` : `no strong feeling about ${p}`; };
+  const listener = isRole(k.holder) ? `trust in ${holderName(k)} unknown (no history)` : (() => { const b = feel(teller, k.holder); const cue = b ? stanceCue(b.score, b.label) : ""; return cue ? `${cue} the listener` : "no strong feeling about the listener"; })();
+  return `${teller} is ${touched.length ? touched.map(toward).join("; ") : "touched by nobody named in it"}; ${listener}.${freely}`;
 }
 
 /**
@@ -7264,7 +7326,7 @@ api.get("/chats/:id/offstage", (c) => {
       facts: live.filter((e) => e.kind === "consequence").reverse().slice(0, 20).map((e) => ({ id: e.id, text: e.title, when: when(e) })),
       hooks: live.filter((e) => e.kind === "hook").reverse().slice(0, 20).map((e) => ({ id: e.id, text: e.title, when: when(e) })),
     },
-    discretion: discretions(entries),
+    discretion: discretions(entries, db.query("SELECT * FROM chats WHERE id = ?").get(chatId)),
     // Why the world may be standing still: the Offstage's last failure here, if the last run had one.
     problem: offstageProblems.get(chatId) ?? (() => {
       const last = db.query("SELECT problem FROM offstage_runs WHERE chat_id = ? ORDER BY created_at DESC LIMIT 1").get(chatId) as any;
@@ -7328,15 +7390,52 @@ api.post("/chats/:id/offstage/goal", async (c) => {
   return c.json({ ok: true });
 });
 
-/** How careful someone is: the author's to say. Not a secret, and not tied to any message — it is not something the story did. */
+/**
+ * How careful someone is (Carefulness) and how freely they share what they know (Discretion): the author's to say
+ * (D-0034). Not a secret, and not tied to any message — it is not something the story did. For this story by
+ * default; `scope: "card"` sets their card's own, across stories, for someone who is a card. An empty value takes
+ * this story's own back, so the card's (or none) holds. Sent without `candour`, only Carefulness changes, as before.
+ */
 api.post("/chats/:id/offstage/trait", async (c) => {
   const chatId = c.req.param("id");
+  const chat = db.query("SELECT * FROM chats WHERE id = ?").get(chatId) as any;
+  if (!chat) return c.json({ error: "No such chat." }, 404);
   const b = await c.req.json().catch(() => ({}));
   const who = String(b.who ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
   if (!who) return c.json({ error: "Who?" }, 400);
-  copyChronicle([normaliseChronicleEntry({ id: uid(), kind: "trait", subject: who, title: discretionOf(b.discretion),
-    visibility: "private", source: "user", created_at: now() })], chatId);
-  return c.json({ ok: true, discretion: discretions(chronicleOf(chatId)) });
+  const care = b.discretion === undefined ? undefined : b.discretion === "" ? "" : discretionOf(b.discretion);
+  const cand = b.candour === undefined ? undefined : b.candour === "" ? "" : candourOf(b.candour);
+  if (b.scope === "card") {
+    const card = cardOfPerson(chat, who);
+    if (!card) return c.json({ error: `${who} is not a card: their settings are this story's.` }, 400);
+    if (care !== undefined) db.query("UPDATE characters SET carefulness = ? WHERE id = ?").run(care, card.id);
+    if (cand !== undefined) db.query("UPDATE characters SET candour = ? WHERE id = ?").run(cand, card.id);
+  } else {
+    const t = now();
+    copyChronicle([
+      ...(care !== undefined ? [normaliseChronicleEntry({ id: uid(), kind: "trait", subject: who, title: care, visibility: "private", source: "user", created_at: t })] : []),
+      ...(cand !== undefined ? [normaliseChronicleEntry({ id: uid(), kind: "trait", subject: who, object: CANDOUR_MARK, title: cand, visibility: "private", source: "user", created_at: t + 1 })] : []),
+    ], chatId);
+  }
+  const entries = chronicleOf(chatId);
+  return c.json({ ok: true, discretion: discretions(entries, chat), settings: settingsOf(chat, entries, who) });
+});
+
+/**
+ * Everyone in this story whose settings can be set, with both, in this story and on their card (D-0034): the running
+ * cast, the story's own people with no card, and the unnamed locals the story has (a washerwoman), as they are named.
+ */
+api.get("/chats/:id/offstage/traits", (c) => {
+  const chatId = c.req.param("id");
+  const chat = db.query("SELECT * FROM chats WHERE id = ?").get(chatId) as any;
+  if (!chat) return c.json({ error: "No such chat." }, 404);
+  const entries = chronicleOf(chatId), story = storySettings(entries);
+  const player = (whoAmI(chat.persona_id)?.name ?? "").toLowerCase();
+  const locals = knowingsOf(entries).filter((k) => isRole(k.holder)).map((k) => k.holder);
+  const set = [...Object.keys(story.carefulness), ...Object.keys(story.candour)];
+  const seen = new Set<string>();
+  const people = [...peopleOfChat(chatId), ...locals, ...set].filter((n) => n && n.toLowerCase() !== player && !seen.has(n.toLowerCase()) && seen.add(n.toLowerCase()));
+  return c.json({ people: people.map((n) => ({ ...settingsOf(chat, entries, n, story), local: isRole(n) })) });
 });
 
 /**

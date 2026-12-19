@@ -111,6 +111,8 @@ export type GossipInput = {
    * and spite run to all of them, not only to the doers. Not given, only the doers count, as before.
    */
   about?: (k: Knowing) => string[];
+  /** How freely each shares what they know (D-0034). Not given, everyone follows who they are. */
+  candour?: (who: string) => Candour;
   /** Where someone named is now, as the record has it; "" when it does not say. */
   where?: (who: string) => string;
   /** Whether two places are the same one. Given with where: nobody whispers to someone in another part of the world. */
@@ -211,11 +213,13 @@ function willTell(who: string, by: string[], base: number, o: GossipInput, also:
   if (by.includes(who)) return false;
   if (loyalTo(who, [...by, ...also], o)) return true; // they will — but only to warn (see below)
   const spite = [...by, ...also].some((a) => (o.closeness?.(who, a) ?? 50) <= 30);
-  return o.rng() >= Math.max(0, base - (spite ? 0.25 : 0));
+  // How freely they share moves the odds of refusing, never past loyalty above.
+  const keeps = 1 - Math.min(1, (1 - Math.max(0, base - (spite ? 0.25 : 0))) * CANDOUR_TELLS[o.candour?.(who) ?? "follow"]);
+  return o.rng() >= keeps;
 }
 
 /** Whether someone who has just seen or found something will pass it on, by the same rules as everyone else. */
-export function willSpread(who: string, by: string[], level: Gossip, o: Pick<GossipInput, "closeness" | "rng">): boolean {
+export function willSpread(who: string, by: string[], level: Gossip, o: Pick<GossipInput, "closeness" | "rng" | "candour">): boolean {
   if (level === "off") return false;
   return willTell(who, by, GOSSIP_RATES[level].refuse, o as GossipInput);
 }
@@ -259,7 +263,7 @@ export function gossipDay(o: GossipInput): Knowing[] {
   for (const { k, j } of byJuice) {
     if (out.length >= rate.perDay) break;
     if (!j || !k.spreads || !active(k, o.day, o.decayDays) || k.by.includes(k.holder)) continue;
-    if (o.rng() >= Math.min(0.95, rate.spread * JUICE[j])) continue;
+    if (o.rng() >= Math.min(0.95, rate.spread * JUICE[j] * CANDOUR_TELLS[o.candour?.(k.holder) ?? "follow"])) continue;
     // Someone devoted to whoever did it tells no one but them: a warning, not gossip.
     // Everyone it touches counts (I-W16): Arys would shield the lady it is about as readily as a sworn brother who did it.
     const touched = [...new Set([...k.by, ...(o.about?.(k) ?? [])])].filter((p) => p !== k.holder);
@@ -282,6 +286,41 @@ export function gossipDay(o: GossipInput): Knowing[] {
       spreads: !refuses(to, k.by, (o.about?.(k) ?? []).filter((p) => p !== to)), day: o.day, by: k.by, ...(isRole(to) && here ? { at: here } : {}) });
   }
   return out;
+}
+
+/**
+ * How freely someone shares what they know (D-0034), the author's override; "follow" leaves it to who they are. Not
+ * Carefulness (offstage.ts's `discretion`, how cautiously they pursue a plan): a meticulous schemer can talk too freely
+ * over supper. What they share still turns on loyalty, trust in the listener and the moment.
+ */
+export const CANDOUR = ["follow", "guarded", "selective", "forthcoming"] as const;
+export type Candour = (typeof CANDOUR)[number];
+export const candourOf = (v: unknown): Candour => (CANDOUR.includes(v as Candour) ? (v as Candour) : "follow");
+export const CANDOUR_SAID: Record<Exclude<Candour, "follow">, string> = {
+  guarded: "guarded: keeps what they know to themselves, waits to be asked, deflects or answers in part, and opens up only to someone they trust, in private",
+  selective: "selective: shares what serves them or those they care for, and holds the rest back; partial answers",
+  forthcoming: "forthcoming: talks freely and volunteers what they know, sometimes more than is wise, though loyalty still keeps some things back",
+};
+/** How much likelier to pass something on, by how freely they share. */
+const CANDOUR_TELLS: Record<Candour, number> = { follow: 1, guarded: 0.4, selective: 0.7, forthcoming: 1.4 };
+
+/**
+ * A bond as a broad cue, never its words: its score, and what kind of feeling its label names. "vows to guard her…"
+ * is "protective of"; a score of 30 with no label, "resentful of". Nothing strong: "".
+ */
+export function stanceCue(score: number, label = ""): string {
+  const l = label.toLowerCase();
+  const kinds = [
+    [/\b(protect|guard|shield|defend|watch(es)? over)/, "protective of"],
+    [/\b(love|adore|devot|loyal)/, "devoted to"],
+    [/\b(distrust|suspect|suspicio|wary)/, "distrustful of"],
+    [/(^|[^s])\btrust/, "trusting of"],
+    [/\b(resent|hate|loath|despis|scorn|jealous|envi|grudg)/, "resentful of"],
+    [/\b(fear|afraid|dread)/, "afraid of"],
+  ] as const;
+  const named = kinds.filter(([re]) => re.test(l)).map(([, w]) => w);
+  const band = score >= 80 ? "devoted to" : score >= 65 ? "warm toward" : score <= 20 ? "hostile to" : score <= 35 ? "resentful of" : "";
+  return [...new Set([...named, ...(band ? [band] : [])])].join(" and ");
 }
 
 /** One knowing, as someone holding it would be described to a model. */

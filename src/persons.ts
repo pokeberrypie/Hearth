@@ -12,6 +12,8 @@ import type { Entry } from "./chronicle";
 /** Kept on a "trait" record's `object`: the author's word on whether a name is someone. */
 export const NOT_A_PERSON = "not-a-person";
 export const A_PERSON = "a-person";
+/** A trait that is someone's Discretion, how freely they share what they know (D-0034); unmarked traits are Carefulness. */
+export const CANDOUR_MARK = "candour";
 
 // What a name says it is, when it can only be no one. Never an animal: in Westeros the Hound, the Young Wolf, the
 // Blackfish and every crow on the Wall are people.

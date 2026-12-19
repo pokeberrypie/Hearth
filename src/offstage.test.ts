@@ -975,8 +975,9 @@ describe("Living World, joined up: participants, discretion, the author's plan, 
 describe("what a teller says, by how they feel (I-W16)", () => {
   const act = (lines: string) => `CHOOSE | it | x\nACT | ${lines}`;
   // The stairwell: Arys saw it; Jaime did it; it is about Yvenna; he tells a washerwoman at the inn.
-  const stairwell = async (reply: string) => {
+  const stairwell = async (reply: string, before: () => Promise<void> = async () => {}) => {
     seed();
+    sent.length = 0;
     setSettings({ gossip_level: "chaotic" });
     db.query("UPDATE chats SET location = 'the taproom of the inn at the Honeywine ford' WHERE id = 'ch'").run();
     const bond = (id: string, from: string, to: string, amount: number, title: string) =>
@@ -989,6 +990,7 @@ describe("what a teller says, by how they feel (I-W16)", () => {
     db.query("INSERT INTO chronicle (id, chat_id, kind, subject, field, title, source, visibility, created_at) VALUES ('sa', 'ch', 'status', 'Ser Arys Oakheart', 'location', 'the taproom of the inn at the Honeywine ford', 'steward', 'table', 1)").run();
     await goal("Cersei Lannister", "get the contract");
     await offstageTurn("ch");
+    await before();
     await send("/api/chats/ch/chronicle", "POST", { kind: "time", text: "1 day" });
     const roll = Math.random;
     try {
@@ -1000,27 +1002,35 @@ describe("what a teller says, by how they feel (I-W16)", () => {
       for (let i = 0; i < 50 && !sent.some((b) => !b.stream && JSON.stringify(b.messages).includes("passing on something they knew")); i++) await new Promise((r) => setTimeout(r, 20));
       for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 10));
     } finally { Math.random = roll; }
-    return { asked: sent.filter((b) => !b.stream).map((b) => JSON.stringify(b.messages)).find((m) => m.includes("passing on something they knew")) ?? "",
+    return { asked: sent.filter((b) => !b.stream).map((b) => JSON.stringify(b.messages)).findLast((m) => m.includes("passing on something they knew")) ?? "",
       told: (await ledger()).whispers.filter((k: any) => k.source === "told" && k.from === "Ser Arys Oakheart") };
   };
 
-  test("the teller is shown his feelings, score and words, about everyone it touches, and the listener's trust; what he says is his", async () => {
+  // The same, with Arys's Discretion set for this story first ("" leaves it to who he is).
+  const stairwellWith = async (candour: string, reply: string) => {
+    return stairwell(reply, async () => { if (candour) await send("/api/chats/ch/offstage/trait", "POST", { who: "Ser Arys Oakheart", candour }); });
+  };
+
+  test("the teller is given broad cues about those it touches and the listener, never the words of his vow; what he says is his", async () => {
     const { asked, told } = await stairwell("1 | Ser Jaime came at me on the stair, and I kept the lady's door till morning, as a knight should");
-    expect(asked).toContain("Yvenna Hightower 55/100 (\\\"vows to guard her and her letter even against the Queen\\\")");
-    expect(asked).toContain("Jaime Lannister 45/100");
+    expect(asked).toContain("protective of Yvenna Hightower");
+    expect(asked).toContain("distrustful of Jaime Lannister");
+    expect(asked).toMatch(/trust in [^;]+ unknown \(no history\)/);
     expect(asked).toContain("Never what the listener makes of it");
-    // The vow explains how he tells it; what is in it is not his to tell (I-W16: "a letter", "the Queen" came only from it).
-    expect(asked).toContain("private feelings (why they tell it as they do; nothing in them is theirs to tell)");
-    expect(asked).toContain("never take a fact, a name, a thing or a vow from their feelings");
+    // The vow is his: its words reach no part of the call (D-0034 · I-W16).
+    for (const w of ["vows to guard", "letter", "Queen", "distrusts the Lannister"]) expect(asked).not.toContain(w);
     expect(told).toHaveLength(1);
     expect(told[0].version).toBe("Ser Jaime came at me on the stair, and I kept the lady's door till morning, as a knight should");
   });
 
-  test("what only his feelings hold is not told: a wording that borrows from the vow is refused, and he tells what he knew", async () => {
+  test("his name put before his words, as a speaker's label, is not part of what he said", async () => {
+    const { told } = await stairwell("1 | Ser Arys Oakheart: A knight's post is his own affair. I kept a door watched through the night, no more.");
+    expect(told[0].version).toBe("A knight's post is his own affair. I kept a door watched through the night, no more.");
+  });
+
+  test("a wording that brings in what only his feelings hold is refused, and refused is SILENT: nobody hears the whole of it instead", async () => {
     const { told } = await stairwell("1 | Ser Jaime Lannister stopped me on the stair, and I'm sworn to guard Lady Yvenna and her letter even against the Queen");
-    expect(told).toHaveLength(1);
-    expect(told[0].version).toBe("Jaime confronts Arys on the stairwell; Arys stands guard at Yvenna's door all night");
-    expect(JSON.stringify(told)).not.toMatch(/letter|Queen/);
+    expect(told).toEqual([]);
   });
 
   test("the words only his feelings hold, for the stairwell and his vow", async () => {
@@ -1029,13 +1039,97 @@ describe("what a teller says, by how they feel (I-W16)", () => {
       from: "Ser Arys Oakheart", distortion: 15, blames: "", spreads: true, day: 0, by: ["Jaime Lannister"] };
     const feel = (a: string, b: string) => (b === "Yvenna Hightower" ? { score: 54, label: "vows to guard her and her letter even against the Queen" }
       : b === "Jaime Lannister" ? { score: 30, label: "distrusts the Lannister's word" } : undefined);
-    expect(privateWords(k, ["Yvenna Hightower", "Jaime Lannister", "Ser Arys Oakheart"], feel).sort()).toEqual(["against", "distrusts", "letter", "queen", "vows"]);
+    expect(privateWords(k, ["Yvenna Hightower", "Jaime Lannister", "Ser Arys Oakheart"], feel).sort()).toEqual(["against", "distrusts", "letter", "queen", "vows", "word"]);
+  });
+
+  test("Discretion reaches the teller's stance, and never brings the vow with it; Follow characterization adds nothing (D-0034)", async () => {
+    const guarded = async (v: string) => {
+      const { asked } = await stairwellWith(v, "1 | SILENT");
+      return asked;
+    };
+    const g = await guarded("guarded");
+    expect(g).toContain("How freely Ser Arys Oakheart shares what they know: guarded");
+    for (const w of ["vows to guard", "letter", "Queen"]) expect(g).not.toContain(w);
+    const f = await guarded("forthcoming");
+    expect(f).toContain("forthcoming: talks freely");
+    for (const w of ["vows to guard", "letter", "Queen"]) expect(f).not.toContain(w);
+    expect(await guarded("")).not.toContain("How freely");
   });
 
   test("thinking better of it, he says nothing, and nobody has heard it", async () => {
     const { asked, told } = await stairwell("1 | SILENT");
     expect(asked).toContain("SILENT");
     expect(told).toEqual([]);
+  });
+});
+
+describe("Carefulness and Discretion, set for this story or on a card (D-0034)", () => {
+  const traits = async () => (await (await ask("/api/chats/ch/offstage/traits")).json()).people as any[];
+  const of = async (who: string) => (await traits()).find((p) => p.who === who);
+  const set = (body: any) => send("/api/chats/ch/offstage/trait", "POST", body);
+
+  test("a Carefulness set before these settings existed is still this story's, and still what the Offstage reads", async () => {
+    seed();
+    // As every library has them: a trait with no mark, its title the choice.
+    db.query("INSERT INTO chronicle (id, chat_id, kind, subject, title, source, visibility, created_at) VALUES ('t0', 'ch', 'trait', 'Cersei Lannister', 'careful', 'user', 'private', 1)").run();
+    expect((await of("Cersei Lannister")).carefulness).toEqual({ story: "careful", card: null, value: "careful" });
+    expect((await of("Cersei Lannister")).candour).toEqual({ story: null, card: null, value: "follow" });
+    expect((await ledger()).discretion).toEqual({ "Cersei Lannister": "careful" });
+  });
+
+  test("on the card, across stories; this story's over it; taken back, the card's again — and the editor reads the same values", async () => {
+    seed();
+    await send("/api/characters/j", "PUT", { carefulness: "masterful", candour: "guarded" });
+    expect((await of("Jaime Lannister"))).toMatchObject({ card: { id: "j" }, carefulness: { story: null, card: "masterful", value: "masterful" }, candour: { story: null, card: "guarded", value: "guarded" } });
+    await set({ who: "Jaime Lannister", candour: "forthcoming" });
+    expect((await of("Jaime Lannister")).candour).toEqual({ story: "forthcoming", card: "guarded", value: "forthcoming" });
+    // Independent: his Carefulness is untouched by his Discretion.
+    expect((await of("Jaime Lannister")).carefulness.value).toBe("masterful");
+    await set({ who: "Jaime Lannister", candour: "" });
+    expect((await of("Jaime Lannister")).candour).toEqual({ story: null, card: "guarded", value: "guarded" });
+    // Set from Story World on the card is the editor's value: one column, either way.
+    await set({ who: "Jaime Lannister", scope: "card", discretion: "careless" });
+    const card = await (await ask("/api/characters/j")).json();
+    expect(card).toMatchObject({ carefulness: "careless", candour: "guarded" });
+    expect((await of("Jaime Lannister")).carefulness).toEqual({ story: null, card: "careless", value: "careless" });
+    // A card's Carefulness is what the Offstage reads where the story has not set its own.
+    expect((await ledger()).discretion).toMatchObject({ "Jaime Lannister": "careless" });
+  });
+
+  test("story people with no card and unnamed locals can be set for this story, not on a card", async () => {
+    seed();
+    db.query("INSERT INTO npcs (id, chat_id, name, created_at) VALUES ('n1', 'ch', 'Melda Florent', 1)").run();
+    db.query("INSERT INTO chronicle (id, chat_id, kind, subject, title, data, source, visibility, created_at) VALUES ('kw', 'ch', 'knows', 'a washerwoman', 'Arys stood guard', ?, 'offstage', 'private', 1)").run(JSON.stringify({ of: "x", source: "told", from: "Ser Arys Oakheart", by: [] }));
+    const people = await traits();
+    expect(people.find((p) => p.who === "Melda Florent")).toMatchObject({ card: null, local: false });
+    expect(people.find((p) => p.who === "a washerwoman")).toMatchObject({ card: null, local: true, candour: { value: "follow" } });
+    expect(people.some((p) => p.who === "Yvenna Hightower")).toBe(false);
+    await set({ who: "a washerwoman", candour: "forthcoming", discretion: "careless" });
+    expect(await of("a washerwoman")).toMatchObject({ candour: { story: "forthcoming", value: "forthcoming" }, carefulness: { story: "careless" } });
+    expect((await set({ who: "a washerwoman", scope: "card", candour: "guarded" })).status).toBe(400);
+  });
+
+  test("in conversation: Discretion set for someone here is told to the story; Follow characterization adds nothing", async () => {
+    seed();
+    expect(await narrator()).not.toContain("How freely");
+    await set({ who: "Jaime Lannister", candour: "guarded" });
+    const told = await narrator();
+    expect(told).toContain("How freely some of the people here share what they know");
+    expect(told).toContain("Jaime Lannister — guarded: keeps what they know to themselves");
+    await set({ who: "Jaime Lannister", candour: "follow" });
+    expect(await narrator()).not.toContain("How freely");
+  });
+
+  test("an unnamed local's Discretion reaches the story where she is", async () => {
+    seed();
+    setSettings({ gossip_level: "court" });
+    db.query("UPDATE chats SET location = 'the taproom of the inn at the Honeywine ford' WHERE id = 'ch'").run();
+    db.query("INSERT INTO chronicle (id, chat_id, kind, subject, title, data, source, visibility, created_at) VALUES ('kw', 'ch', 'knows', 'a washerwoman', 'Arys stood guard', ?, 'offstage', 'private', 1)")
+      .run(JSON.stringify({ of: "x", source: "told", from: "Ser Arys Oakheart", by: [], at: "the taproom of the inn at the Honeywine ford" }));
+    await set({ who: "a washerwoman", candour: "guarded" });
+    expect(await narrator()).toContain("a washerwoman — guarded");
+    db.query("UPDATE chats SET location = 'the Starry Sept, Oldtown' WHERE id = 'ch'").run();
+    expect(await narrator()).not.toContain("a washerwoman — guarded");
   });
 });
 
