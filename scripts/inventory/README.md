@@ -23,3 +23,7 @@ None of these scripts calls a model.
 ## Inventory coverage is not test coverage
 
 The inventory says a control **exists** and where. It says nothing about whether the control **works**. What has been tested, and how, is in the coverage matrix in `docs/issues.md`. The crawl also sees only what one library's data makes visible: a control that appears only after an action the crawl doesn't take (an error state, a second page of results) is found only by the static parse, and a behaviour with no markup only by hand.
+
+## Adding a route
+
+Before adding one, run `bun scripts/inventory/extract.ts` and look for an existing route that does the job (the routes are grouped by prefix). `src/routeuniq.test.ts` fails if a method and path are registered twice, since Hono runs only the first match and the second would be silently dead. Then update the inventory in the same change.
