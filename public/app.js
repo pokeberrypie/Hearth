@@ -828,6 +828,10 @@ function renderBody(text, placement, depth) {
  * In a group, matching by character_id is exact; the name fallback exists for
  * rows saved before group chats stored one.
  */
+/** The narrator's turn (I-W18): saved under this name with no character. Mirrors TELLER_NAME in index.ts. */
+const TELLER_NAME = "The narrator";
+const isTellerTurn = (m) => !!m && m.role === "assistant" && !m.character_id && m.name === TELLER_NAME;
+
 function speakerOf(m) {
   if (m.role === "user") {
     /*
@@ -855,6 +859,8 @@ function speakerOf(m) {
     }
     return { name: S.personaName, avatar: S.personaAvatar };
   }
+  // The narrator's turn in a group story (I-W18): nobody's card, so nobody's face — said as the narrator.
+  if (isTellerTurn(m)) return { name: TELLER_NAME, avatar: "" };
   const byId = m.character_id && S.cast.find((c) => c.id === m.character_id);
   const byName = !byId && m.name && S.cast.find((c) => c.name === m.name);
   const found = byId || byName;
@@ -894,7 +900,9 @@ function messageEl(m, depth = 0) {
   el.dataset.id = m.id ?? "";
   el.dataset.raw = m.content ?? "";
   // Whose voice reads it aloud: the character who said it; yours is read in the default voice.
-  el.dataset.voiceOf = m.role === "user" ? "" : m.character_id || S.cast.find((c) => c.name === m.name)?.id || chatMeta?.character_id || "";
+  el.dataset.voiceOf = m.role === "user" || isTellerTurn(m) ? "" : m.character_id || S.cast.find((c) => c.name === m.name)?.id || chatMeta?.character_id || "";
+  // Read in the narrator's voice, all of it: nobody's card is behind it.
+  if (isTellerTurn(m)) el.dataset.teller = "1";
   const { name: who, avatar: face } = speakerOf(m);
   el.innerHTML =
     `<div class="who">${medallion(face, who)}<span class="nametext">${esc(who)}</span></div>` +
@@ -3949,7 +3957,8 @@ async function run(mode, content = "", forcedGuide = "") {
             if (evt.name) setSpeaker(target, evt.avatar, evt.name);
             // And whose voice reads it aloud: the bubble was drawn before the server chose who answers, so it had the
             // chat's first character's voice, and every new reply in a group was read in it until the page reloaded.
-            if (evt.character_id || evt.name) target.dataset.voiceOf = evt.character_id || S.cast.find((c) => c.name === evt.name)?.id || target.dataset.voiceOf;
+            if (isTellerTurn({ role: "assistant", character_id: evt.character_id, name: evt.name })) { target.dataset.voiceOf = ""; target.dataset.teller = "1"; }
+            else if (evt.character_id || evt.name) { target.dataset.voiceOf = evt.character_id || S.cast.find((c) => c.name === evt.name)?.id || target.dataset.voiceOf; delete target.dataset.teller; }
             const bar = target.querySelector(".swipes");
             if (bar && evt.swipes) {
               bar.dataset.count = evt.swipes;
@@ -4366,7 +4375,7 @@ $("#thread").addEventListener("click", async (e) => {
   }
 
   if (e.target.closest("[data-say]")) {
-    window.hearthReadAloud?.(e.target.closest("[data-say]"), msg.dataset.raw || "", msg.dataset.voiceOf || "", msg.classList.contains("mine"), msg.dataset.id || "");
+    window.hearthReadAloud?.(e.target.closest("[data-say]"), msg.dataset.raw || "", msg.dataset.voiceOf || "", msg.classList.contains("mine"), msg.dataset.id || "", msg.dataset.teller === "1");
     return;
   }
 

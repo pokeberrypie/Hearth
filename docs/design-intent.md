@@ -217,6 +217,15 @@ The existing infrastructure, which every people proposal must start from:
 - **Offstage in the narrative (Story first):** the acceptance test is a continuous scenario: an offstage action; someone witnesses or learns of it; it spreads through a plausible channel; the player meets someone or somewhere with access to it; the storyteller works it in, **unprompted**, when a natural opening arises. Offstage changes behaviour, relationships, decisions, circumstances and the world, not only dialogue and gossip. Check whether existing instructions, relevance filters or context assembly discourage its use before adding anything.
 - **Still outstanding, documented:** a real device, real ElevenLabs guest playback, several simultaneous guests.
 
+### A16 · Who answers in a group story (author, 19 December 2026; I-W18, I-W19)
+- **A story-only person answers through the narrator.** When the exchange calls for someone with no card (Yvenna answering Melda with "goodwife"), the storyteller takes the turn without borrowing a character card, **even with a card physically present**.
+- **A card keeps its own turn when the player addresses it.** The selected turn order decides only **genuinely open** exchanges.
+- **Both misfilings are covered:** Melda (no card, could not be chosen) and Arys (has a card; his answer was filed under Jaime). A generated `Name:` prefix is not evidence of who spoke.
+- **Narrator turns reuse the existing narrator presentation and voice**, are readable by the player as someone's words, reach the Steward and the Offstage as one consistent transcript, and **do not count toward any card's "quietest replies next"**.
+- **The unknown-location rule follows A15/D-0031:** a missing location alone does not put a card in the scene or make them a witness.
+- **Reply length (I-W19):** a provider's length stop shows the existing Continue notice; the text is kept and continuing is the player's choice. A reply that ended by itself shows nothing.
+- **Left alone:** model-written glyphs, stray bullets and placeholders; the NPC chip works as intended. No credits spent recreating a model glitch.
+
 ---
 
 ## B · Implementation decisions (mine, within approved work; open to review)

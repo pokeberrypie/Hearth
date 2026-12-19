@@ -440,6 +440,8 @@ async function* send(a: GenerateArgs, t: ReturnType<typeof resolveTarget>, key: 
       }
       const u = evt.usage ?? evt.message?.usage;
       if (u?.output_tokens) yield { kind: "usage", tokens: u.output_tokens };
+      // Why it stopped, streamed as it is when not: "max_tokens" is Reply length run out (I-W19).
+      if (evt.type === "message_delta" && evt.delta?.stop_reason) yield { kind: "stop", reason: String(evt.delta.stop_reason) };
     } else if (t.wire === "responses") {
       // Its failures are events of their own, not an error field: passed over, the reply just ended, empty, with no
       // word of why.
@@ -457,6 +459,8 @@ async function* send(a: GenerateArgs, t: ReturnType<typeof resolveTarget>, key: 
       }
       const done = evt.response?.usage?.output_tokens;
       if (done) yield { kind: "usage", tokens: done };
+      const why = evt.type === "response.incomplete" ? evt.response?.incomplete_details?.reason : undefined;
+      if (why) yield { kind: "stop", reason: String(why) };
     } else {
       const d = evt.choices?.[0]?.delta ?? {};
       // Providers disagree on the field name for reasoning streams.
@@ -465,6 +469,9 @@ async function* send(a: GenerateArgs, t: ReturnType<typeof resolveTarget>, key: 
       if (typeof d.content === "string" && d.content) yield { kind: "text", text: d.content };
       if (evt.usage?.completion_tokens || evt.timings?.predicted_n)
         yield { kind: "usage", tokens: evt.usage?.completion_tokens ?? evt.timings.predicted_n, read: readOf(evt) };
+      // The last chunk says why it ended; before this, a stream's reason was dropped here and never reached anyone.
+      const c = evt.choices?.[0];
+      if (c?.native_finish_reason || c?.finish_reason) yield { kind: "stop", reason: String(c.native_finish_reason || c.finish_reason) };
     }
   }
 }

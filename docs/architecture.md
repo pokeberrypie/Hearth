@@ -407,6 +407,12 @@ They are all listed in the inventory with their handlers.
 
 `turnedTo(text, cast)` beside `addressed` and `calledOn` in `src/index.ts`; `nextSpeaker`'s named order tries addressed → turnedTo → calledOn on the player's message.
 
+## The narrator's turn in a group story (A16, D-0035)
+
+`nextSpeaker` → `whoIsCalled(text, cast, storyOnlyPeople(chat, members), members)` first, in any order (Story only), then `putToWhoeverSpoke` outside the named order. `TELLER`/`TELLER_NAME`/`isTellerTurn` in `src/index.ts`; `tellerFraming` in `src/prompt.ts` (chosen by `mainOf` for a `teller` speaker); `assemble` writes the narrator's line under the cards. The reply route: Swipe/Continue keep a narrator turn; it is saved with `name = "The narrator"`, `character_id = NULL`. Readers that label a reply by `messages.name` (the conversation, the Steward's passages, the Offstage's readers, `sceneTakes`, `whoIsHere`, export, autolore, carry-on) read it as the narrator with no change. Client: `speakerOf`/`isTellerTurn` in `public/app.js` (name, no face; `data-teller`), `readAloud(…, teller)` and the call's `speak` in `public/call.js` (narrator voice); the table's voice route the same. `sceneTakes` asks `presentOnEvidence(chat, entries)` (beside `placeFinder`). Swipe/edit/branch: a narrator turn is a reply like any other; its takes and records follow the message as before.
+
+**Reply length (I-W19).** `generate` yields `{ kind: "stop" }` from streams too (OpenAI-style `finish_reason`, Anthropic `message_delta`, Responses `response.incomplete`); the reply route keeps `stopReason` and sends `warning` on `length`/`max_tokens`/`max_output_tokens`, shown by the page as the cut-off toast.
+
 ## Model choice (Phase 4, D-0028)
 
 `stewardConnection`, `offstageConnection`, `takesConnection` (sceneTakes), `notesConnection` (takeNote) in `src/index.ts`; `modelsOverview` → `GET /api/model-overview`. Client: Story World `model()` pickers (steward, offstage, takes), Archives `#notes_provider`/`#notes_model`, Connection `#modelsFold` (`paintModels`).

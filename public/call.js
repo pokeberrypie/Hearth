@@ -286,7 +286,8 @@
   /** A reply, said: line by line, the next one fetched while this one plays. */
   async function speak(reply) {
     const r = await api("/voice/lines", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: reply.content }) });
-    const lines = (r?.lines ?? []).map((l, i, all) => ({ text: l.text, who: l.who, character_id: reply.character_id || chatMeta?.character_id || "", previous: i ? all[i - 1].text : "" }));
+    const teller = !reply.character_id && reply.name === "The narrator";
+    const lines = (r?.lines ?? []).map((l, i, all) => ({ text: l.text, who: teller ? "narrator" : l.who, character_id: teller ? "" : reply.character_id || chatMeta?.character_id || "", previous: i ? all[i - 1].text : "" }));
     if (!lines.length) return;
     let next = fetchLine(lines[0]);
     for (let i = 0; i < lines.length && C.on; i++) {
@@ -489,7 +490,7 @@
       .catch(() => ({ error: "Could not reach the table to speak." }));
   }
 
-  async function readAloud(btn, text, characterId, mine = false, messageId = "") {
+  async function readAloud(btn, text, characterId, mine = false, messageId = "", teller = false) {
     if (R.btn === btn) { readingStopped(); return; }
     readingStopped();
     const table = typeof GUEST !== "undefined" && GUEST.on;
@@ -506,7 +507,8 @@
       : await api("/voice/lines", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) }).catch(() => null);
     if (table && r?.error) { readingStopped(); toast(r.error); return; }
     // Your own message is all yours, telling and all: in your voice, not the narrator's.
-    const lines = (r?.lines ?? []).map((l, i, all) => ({ text: l.text, who: mine ? "user" : l.who, character_id: characterId || "",
+    // The narrator's turn (I-W18) is the narrator's voice throughout, the people it voices included.
+    const lines = (r?.lines ?? []).map((l, i, all) => ({ text: l.text, who: mine ? "user" : teller ? "narrator" : l.who, character_id: characterId || "",
       chat_id: S.chatId || "", previous: i ? all[i - 1].text : "" }));
     if (run !== R.run) return;
     if (!lines.length) { readingStopped(); toast("Nothing in that message to read aloud."); return; }
@@ -586,5 +588,5 @@
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
   window.hearthCall = { start: startCall, end: endCall, state: () => C.state };
-  window.hearthReadAloud = (btn, text, characterId, mine, messageId) => readAloud(btn, text, characterId, mine, messageId).catch(() => readingStopped());
+  window.hearthReadAloud = (btn, text, characterId, mine, messageId, teller) => readAloud(btn, text, characterId, mine, messageId, teller).catch(() => readingStopped());
 })();

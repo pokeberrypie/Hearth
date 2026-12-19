@@ -91,6 +91,12 @@ export const hearthFraming = (name: string, personaName: string) =>
   `never speak or act for ${personaName}. Narration in past tense, dialogue in quotes. ` +
   `End on a beat that leaves ${personaName} something to respond to.`;
 
+/** Hearth's own framing for the narrator's turn in a group story (I-W18): no card's, so nobody's inner life. */
+export const tellerFraming = (personaName: string) =>
+  `You are the narrator of an ongoing collaborative roleplay with ${personaName}. ` +
+  `Tell the world and voice the people in it who have no part of their own; never speak or act for ${personaName}. ` +
+  `Narration in past tense, dialogue in quotes. End on a beat that leaves ${personaName} something to respond to.`;
+
 /**
  * The framing (SillyTavern's Main Prompt), as SillyTavern decides it.
  *
@@ -101,7 +107,7 @@ export const hearthFraming = (name: string, personaName: string) =>
  */
 export function mainOf(char: Character, personaName: string, presetText = "", cardMayOverride = true): { text: string; from: FromWhere } {
   const m = (s: string) => macros(s, char.name, personaName).trim();
-  const original = presetText.trim() ? presetText : hearthFraming(char.name, personaName);
+  const original = presetText.trim() ? presetText : (char as any).teller ? tellerFraming(personaName) : hearthFraming(char.name, personaName);
   if (cardMayOverride && char.system_prompt?.trim()) {
     const text = m(char.system_prompt.replace(/\{\{original\}\}/gi, original));
     return { text, from: text ? "card" : "" };

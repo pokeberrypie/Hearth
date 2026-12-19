@@ -1152,18 +1152,37 @@ export function membersOf(chat: any): any[] {
  * open with the same character. Muted members are skipped entirely.
  */
 export function nextSpeaker(chat: any, wanted?: string, roll: () => number = Math.random): any | undefined {
-  const cast = membersOf(chat).filter((m) => !m.muted);
+  const members = membersOf(chat);
+  const cast = members.filter((m) => !m.muted);
   if (!cast.length) return undefined;
   if (wanted) return cast.find((m) => m.id === wanted) ?? cast[0];
   if (cast.length === 1) return cast[0];
 
+  const order = String(chat.turn_order ?? "");
+  const latest = db.query("SELECT role, content, character_id, name FROM messages WHERE chat_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 2")
+    .all(chat.id) as { role: string; content: string; character_id: string | null; name: string | null }[];
+  /*
+   * Who the player's message calls on, in a group story, whatever the turn order (I-W18). A character spoken to,
+   * or told as being spoken to, answers: their own turn, not the quietest's. Someone with no card — Melda the
+   * innkeeper, "goodwife", "the gate captain" — is the narrator's to answer, not a card's to borrow: Jaime's name
+   * went over Melda's words, and the storyteller was told to write Jaime only. A question that names nobody is put
+   * to whoever answered last. Only an exchange left open is the turn order's.
+   */
+  if (getSettings().mode !== "tabletop" && latest[0]?.role === "user") {
+    const mine = latest[0], reply = latest[1];
+    const called = whoIsCalled(mine.content, cast, storyOnlyPeople(chat, members), members);
+    if (called) return called;
+    if (order !== "named" && reply?.role === "assistant" && putToWhoeverSpoke(mine.content, members)) {
+      if (isTellerTurn(reply)) return TELLER;
+      const one = cast.find((m) => m.id === reply.character_id);
+      if (one) return one;
+    }
+  }
+
   // The author's way, when they have chosen one. Whoever the latest message names first — the player's, or a
   // character's, by their own name, not their house. A player's message that names nobody leaves it to the reply
   // before it: Jaime asked Arys something, so Arys answers. Naming nobody at all, the next down the list.
-  const order = String(chat.turn_order ?? "");
   if (order === "named") {
-    const latest = db.query("SELECT role, content, character_id FROM messages WHERE chat_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 2")
-      .all(chat.id) as { role: string; content: string; character_id: string | null }[];
     // Who can answer: whoever the record has in the scene, and anyone who has spoken in the last few messages — the
     // record is often a reply behind, and someone who just spoke is plainly there. Not someone only written to:
     // "I write to my brother Emeric at the Eyrie" named him, and he answered from the Eyrie.
@@ -1191,6 +1210,8 @@ export function nextSpeaker(chat: any, wanted?: string, roll: () => number = Mat
         // Unless that reply spoke to someone by name — "Abel, grab the crate" — and then the one asked answers.
         const asked = addressed(reply.content, cast.filter((m) => m.id !== reply.character_id));
         if (asked) return asked;
+        // Answering the narrator's turn — Melda's, say — is answering her: the narrator's again.
+        if (getSettings().mode !== "tabletop" && isTellerTurn(reply)) return TELLER;
         const lastOne = cast.find((m) => m.id === reply.character_id);
         if (lastOne) return lastOne;
       } else {
@@ -1410,7 +1431,7 @@ export function addressed(text: string, cast: any[]): any | undefined {
 const ADDRESS_CUES = [
   "asks", "asked", "ask", "tells", "told", "tell", "answers", "answered", "questions", "questioned", "faces", "faced",
   "addresses", "addressed", "urges", "urged", "begs", "begged", "warns", "warned", "assures", "assured",
-  "(?:says|said|whispers|whispered|murmurs|murmured|mutters|muttered|calls|called|replies|replied|speaks|spoke|hisses|hissed|confides|confided|turns|turned|leans|leaned|leant|bends|bent|steps|stepped)(?:\\s+(?:close|closer|in|over|back|round|around|quietly|softly|low))?\\s+(?:to|toward|towards)",
+  "(?:says|said|whispers|whispered|murmurs|murmured|mutters|muttered|calls|called|replies|replied|speaks|spoke|hisses|hissed|confides|confided|turns|turned|leans|leaned|leant|bends|bent|steps|stepped|looks|looked)(?:\\s+(?:close|closer|in|over|back|round|around|quietly|softly|low))?\\s+(?:to|toward|towards)",
   "(?:eyes|gaze|attention)\\s+(?:fixed\\s+)?on",
 ];
 export function turnedTo(text: string, cast: any[]): any | undefined {
@@ -1426,6 +1447,128 @@ export function turnedTo(text: string, cast: any[]): any | undefined {
     if (hit && (!best || hit.index < best.at)) best = { m, at: hit.index };
   }
   return best?.m;
+}
+
+/**
+ * The narrator's turn in a group story (I-W18): told by no card. Saved under this name with no character, which is
+ * how the Steward, the Offstage and the voices already call a reply with no one behind it.
+ */
+export const TELLER_NAME = "The narrator";
+export const TELLER = Object.freeze({
+  id: null, name: TELLER_NAME, teller: true, avatar: null,
+  description: "", personality: "", scenario: "", system_prompt: "", post_history: "", mes_example: "",
+}) as any;
+export const isTellerTurn = (m: { role?: string; character_id?: string | null; name?: string | null } | null | undefined) =>
+  !!m && m.role === "assistant" && !m.character_id && m.name === TELLER_NAME;
+
+/** What the player's character says aloud: the quotes; with none, what is left outside the *told* part. */
+function spokenOf(text: string): string {
+  const t = String(text ?? "");
+  const quotes = t.match(/"[^"]*"|“[^”]*”/g);
+  if (quotes) return quotes.join(" ");
+  const plain = t.replace(/\*[^*]*\*/g, " ").replace(/\s+/g, " ").trim();
+  // No marks at all: it cannot be told which part is said, so none of it is taken for speech.
+  return plain && plain !== t.replace(/\s+/g, " ").trim() ? `"${plain.replace(/"/g, "")}"` : "";
+}
+/** What is told, not said: the quotes blanked by turnedTo itself; written in *marks* with speech outside, the marks. */
+function toldOf(text: string): string {
+  const t = String(text ?? "");
+  if (/"[^"]*"|“[^”]*”/.test(t)) return t;
+  const marked = t.match(/\*[^*]*\*/g);
+  return marked ? marked.join(" ") : t;
+}
+
+/** The running cast with no card in this chat: the people the narrator plays. Not the player, not a card's own row. */
+function storyOnlyPeople(chat: any, members: any[]): { id: string; name: string; brief: string }[] {
+  const player = (whoAmI(chat.persona_id)?.name ?? "").toLowerCase();
+  const ids = new Set(members.map((m) => m.id));
+  const names = new Set(members.map((m) => String(m.name).toLowerCase()));
+  return (db.query("SELECT name, brief, character_id FROM npcs WHERE chat_id = ? AND deleted_at IS NULL AND parked = 0").all(chat.id) as any[])
+    .filter((p) => p.name && p.name.toLowerCase() !== player && !names.has(p.name.toLowerCase()) && !(p.character_id && ids.has(p.character_id)))
+    .map((p) => ({ id: `npc:${p.name}`, name: String(p.name), brief: String(p.brief ?? "") }));
+}
+
+/**
+ * Words someone is called by for what they are, not who: "goodwife", "innkeeper", "the gate captain". Kinship, rank
+ * and courtesy ("brother", "ser", "my lady", "friend") are left out: they are as likely a character's.
+ */
+const ROLE_WORDS = new Set(["goodwife", "goodman", "goody", "innkeeper", "innkeep", "barkeep", "barkeeper", "barman", "barmaid",
+  "tapster", "alewife", "landlord", "landlady", "hostess", "serving", "servingman", "servingwoman", "stranger", "traveller", "traveler",
+  "crone", "captain", "sergeant", "guard", "guardsman", "guards", "watchman", "gaoler", "jailer", "turnkey", "steward", "cook", "smith",
+  "blacksmith", "stableboy", "stablehand", "groom", "ostler", "hostler", "ferryman", "boatman", "outrider", "herald", "messenger",
+  "merchant", "peddler", "pedlar", "fishwife", "fisherman", "farmer", "shepherd", "miller", "washerwoman", "laundress", "maid",
+  "chambermaid", "potboy", "porter", "gatekeeper", "doorman", "sentry", "courier", "rider", "driver", "carter", "beggar", "urchin",
+  "septon", "septa", "maester", "priest", "priestess", "physician", "midwife", "healer", "boatswain", "harbourmaster", "harbormaster"]);
+const COMMON_PAIRS = /^(?:good|old)\s+(?:woman|man|wife|mother|father)$/;
+
+/** A word that fits one of the cards — their name, what they are, how they are — and so may mean them. */
+function cardWords(members: any[]): Set<string> {
+  const out = new Set<string>();
+  for (const m of members) {
+    for (const w of `${m.name ?? ""} ${String(m.description ?? "").split("\n")[0]} ${m.personality ?? ""}`.toLowerCase().match(/[a-z']+/g) ?? []) {
+      out.add(w.replace(/'s$/, ""));
+    }
+  }
+  return out;
+}
+/** Whether these words, as someone is called, are one of the story's people with no card. */
+function meansStoryOnly(words: string[], people: { brief: string }[], cards: Set<string>, byBrief = true): boolean {
+  const ws = words.map((w) => w.replace(/'s$/, "")).filter(Boolean);
+  if (!ws.length || ws.some((w) => cards.has(w))) return false;
+  const pair = ws.slice(-2).join(" ");
+  if (COMMON_PAIRS.test(pair)) return true;
+  const briefs = people.map((p) => ` ${p.brief.toLowerCase().replace(/[^a-z' ]+/g, " ")} `);
+  return ws.some((w) => ROLE_WORDS.has(w) || (byBrief && w.length > 3 && briefs.some((b) => b.includes(` ${w} `))));
+}
+
+/**
+ * Who the player's message calls on — a card, the narrator (TELLER), or nobody in particular (undefined). Said aloud
+ * comes first, then what is told: "Travelling alone enough, goodwife." is said to the innkeeper, so it is the
+ * narrator's, Jaime in the room or not; "*Yvenna asks Arys to keep watch with her*" is Arys's.
+ */
+export function whoIsCalled(text: string, cast: any[], people: { id: string; name: string; brief: string }[], members: any[] = cast): any | undefined {
+  const said = spokenOf(text), told = toldOf(text);
+  const cards = cardWords(members);
+  const card = addressed(said, cast);
+  if (card) return card;
+  if (people.length && addressed(said, people)) return TELLER;
+  const inner = said.replace(/^"|"$/g, "").replace(/"\s+"/g, " ").toLowerCase();
+  const called = "((?:(?:good|old|my good|my)\\s+)?[a-z'-]+)";
+  for (const re of [new RegExp(`,\\s*${called}\\s*(?:[.!?…]|$)`, "g"), new RegExp(`(?:^|[.!?…]\\s+)${called}\\s*,`, "g")]) {
+    for (const m of inner.matchAll(re)) if (meansStoryOnly(m[1].split(/\s+/), people, cards)) return TELLER;
+  }
+  const turned = turnedTo(told, cast);
+  if (turned) return turned;
+  if (people.length && turnedTo(told, people)) return TELLER;
+  const lowTold = told.replace(/"[^"]*"|“[^”]*”/g, " ").toLowerCase();
+  const role = new RegExp(`\\b(?:${ADDRESS_CUES.join("|")})\\s+(?:the|a|an|that|this|one of the)\\s+((?:[a-z'-]+\\s+){0,2}[a-z'-]+)`, "g");
+  for (const m of lowTold.matchAll(role)) {
+    const words = m[1].split(/\s+/);
+    // "asks the gate captain whether…": the words up to the first that is not part of who.
+    const cut = words.findIndex((w) => ["whether", "if", "what", "why", "how", "where", "when", "who", "to", "for", "about"].includes(w));
+    if (meansStoryOnly(cut >= 0 ? words.slice(0, cut) : words, people, cards)) return TELLER;
+  }
+  // "*A Tyrell outrider arrives with news. Yvenna asks him…*": asked of someone the message itself brings in, with
+  // no character named. Only the words for what someone is count here, not the cast's descriptions: "the ford" is a place.
+  if (new RegExp(`\\b(?:${ADDRESS_CUES.join("|")})\\s+(?:him|her|them)\\b`).test(lowTold) && !calledOn(text, members, null)) {
+    for (const m of lowTold.matchAll(/\b(?:a|an|the)\s+((?:[a-z'-]+\s+){0,2}[a-z'-]+)/g)) {
+      if (meansStoryOnly(m[1].split(/\s+/), people, cards, false)) return TELLER;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * A question that names nobody and is put to no one in particular: the one she is talking with answers it — "*Yvenna
+ * asks whether Lord Tyrell's men will find them*", just after Arys spoke. Put to everyone ("does anyone…") it is open.
+ */
+function putToWhoeverSpoke(text: string, members: any[]): boolean {
+  const said = spokenOf(text), told = toldOf(text);
+  // Asked aloud, or told as asking. A bare line with no marks cannot be told apart from narration, and is left open.
+  const asks = /\?/.test(said) || /\b(?:asks|asked|asking|wonders aloud|inquires|inquired)\b/i.test(told);
+  if (!asks) return false;
+  if (/\b(?:any ?one|any ?body|every ?one|every ?body|all of you|either of you|both of you|the others|the party|her companions|his companions|their companions|the group)\b/i.test(text)) return false;
+  return !calledOn(text, members, null);
 }
 
 export function firstMention(text: string, person: string): number {
@@ -1618,7 +1761,9 @@ api.post("/chats/:id/generate", async (c) => {
   const cast = membersOf(chat);
   let speaker: any;
   if (mode === "continue" || mode === "swipe") {
-    speaker = cast.find((m) => m.id === last?.character_id) ?? cast.find((m) => m.name === last?.name);
+    // The narrator's turn stays the narrator's: another take on Melda's answer is not Jaime's to give (I-W18).
+    speaker = isTellerTurn(last) && !speakerId ? TELLER
+      : cast.find((m) => m.id === last?.character_id) ?? cast.find((m) => m.name === last?.name);
   }
   if (!speaker && mode !== "impersonate") speaker = nextSpeaker(chat, speakerId);
 
@@ -1714,6 +1859,8 @@ api.post("/chats/:id/generate", async (c) => {
       let full = "";
       let think = "";
       let tokens = 0;
+      // Why the model stopped, when its provider says (I-W19): "length" is Reply length running out mid-telling.
+      let stopReason = "";
       let read = 0;
       // The message this reply was saved as: news it brought in is tied to it, and goes back on the road if it is swiped.
       let savedId = "";
@@ -1741,7 +1888,7 @@ api.post("/chats/:id/generate", async (c) => {
             fitReply,
           })) {
             if (chunk.kind === "usage") { tokens = chunk.tokens; if (chunk.read) read = chunk.read; continue; }
-            if (chunk.kind === "stop") continue;
+            if (chunk.kind === "stop") { stopReason = chunk.reason; continue; }
             if (!firstAt) firstAt = Date.now();
             if (chunk.kind === "reasoning") {
               think += chunk.text;
@@ -1763,6 +1910,7 @@ api.post("/chats/:id/generate", async (c) => {
             console.log(`[reply] ${a.model} thought through the whole reply (${tokens || Math.round(think.length / 4)} tokens) and wrote nothing; asking again without thinking.`);
             think = "";
             tokens = 0;
+            stopReason = "";
             send({ notice: "The model thought through the whole reply without writing; asking it again." });
             continue;
           }
@@ -1812,6 +1960,12 @@ api.post("/chats/:id/generate", async (c) => {
         // A model that has been reading "Name: …" all through the history tends
         // to write one itself. Saving that would prefix it again next turn.
         if (mode !== "continue" && who?.name) full = stripSpeakerLabel(full, who.name);
+
+        // Stopped by Reply length, not by the model: the telling is cut off mid-way, and looked finished (I-W19). Kept
+        // as it is, and said as a broken connection is, so Continue is the player's to choose.
+        if (full.trim() && !ac.signal.aborted && /^(?:length|max_tokens|max_output_tokens)$/i.test(stopReason)) {
+          send({ warning: "The reply reached Reply length and stopped there. What arrived is kept — Continue to finish it." });
+        }
 
         /*
          * Dice the model asked for, rolled for real.
@@ -3552,8 +3706,13 @@ function assembleWith(
       parts.charDescription,
       (here.length ? `# Also in the scene\n${here.map(who).join("\n")}\n\n` : "") +
         (away.length ? `# Elsewhere now — not in this scene unless the story brings them\n${away.map(who).join("\n")}\n\n` : "") +
-        `You are writing ${char.name} only. The others may be referred to, reacted to and ` +
-        `spoken about, but never spoken *for* — do not write their dialogue or their actions.`,
+        ((char as any).teller
+          ? `This turn is the narrator's: ${me.name} is speaking with someone who has no part of their own ` +
+            `here — answer as them, and tell what the world does around ${me.name}. The characters above have turns of ` +
+            `their own: they may be referred to, reacted to and spoken about, but never spoken *for* — do not write ` +
+            `their dialogue or their actions. Begin with the telling itself, not with anyone's name.`
+          : `You are writing ${char.name} only. The others may be referred to, reacted to and ` +
+            `spoken about, but never spoken *for* — do not write their dialogue or their actions.`),
     ].filter(Boolean).join("\n\n");
   }
 
@@ -5918,7 +6077,10 @@ export async function sceneTakes(chatId: string): Promise<{ takes: number; error
   const dead = deadIn(entries);
   const outside = outsideTheWorld(chat, s);
   const nobody = nonPeople(entries, statusOf(entries));
-  const isHere = inScene(chat, entries);
+  // Who was there to make something of it: on evidence of presence, as for what anyone comes to know (D-0031), not
+  // for having no place on record. Jaime, of the party and nowhere on record, took Melda's news at the ford as if he
+  // had heard it (I-W18).
+  const isHere = presentOnEvidence(chat, entries);
   const cast = peopleOfChat(chatId).filter((p) => !dead.has(p));
   const listed = new Set(fresh.flatMap((e) => (/^With (.+)\.$/.exec(e.body ?? "")?.[1] ?? "").split(/,\s*/))
     .map((n) => cast.find((c) => c.toLowerCase() === n.trim().toLowerCase() || meansPerson(n, c))).filter(Boolean) as string[]);
@@ -6856,6 +7018,17 @@ export function placeFinder(chat: any, entries: ChronicleEntry[]): (who: string)
   const speaking = new Set(last.map((m) => String(m.name ?? "")).filter(Boolean));
   const present = (who: string) => who === player || (fresh ? fresh.has(who) : speaking.has(who));
   return (who: string) => own(who) || (present(who) ? scene : "");
+}
+
+/**
+ * Whether someone is where the scene is, on evidence (D-0031): their own place on record, the Steward's fresh reading,
+ * or speaking in the scene — never membership or having no place. With no place for the scene, as inScene has it.
+ */
+export function presentOnEvidence(chat: any, entries: ChronicleEntry[]): (who: string) => boolean {
+  const scene = String(chat?.location ?? "").trim();
+  if (!scene) return inScene(chat, entries);
+  const where = placeFinder(chat, entries);
+  return (who: string) => { const w = where(who); return !!w && samePlace(w, scene); };
 }
 
 /** Both placed, and not the same place. Unknown is not apart. */
@@ -11715,7 +11888,7 @@ api.get("/table/music/:id/play", (c) => {
 /** A reply at this table, cut into the lines ▶ reads. Only the table's own replies: a guest's text never reaches the key. */
 function tableReply(g: any, messageId: unknown) {
   if (!sharingOf(g.share.sharing).voice || !elevenKey()) return { error: "The host is not sharing voice at this table.", status: 403 as const };
-  const m = db.query("SELECT id, role, content, character_id FROM messages WHERE id = ? AND chat_id = ?")
+  const m = db.query("SELECT id, role, content, character_id, name FROM messages WHERE id = ? AND chat_id = ?")
     .get(String(messageId ?? ""), g.share.chat_id) as any;
   if (!m || m.role !== "assistant") return { error: "Only the story's replies are read aloud here.", status: 404 as const };
   const reads = getSettings().voice_reads === "all" ? "all" : "speech";
@@ -11747,7 +11920,8 @@ api.post("/table/voice/speak", async (c) => {
   const kept = tableLines.get(key);
   const head = (type: string) => ({ "content-type": type, "cache-control": "no-store" });
   if (kept) return new Response(kept.bytes as unknown as BodyInit, { headers: head(kept.type) });
-  const voice = voiceFor(l.who, r.m.character_id || "", g.share.chat_id);
+  // The narrator's turn (I-W18) is said in the narrator's voice throughout, as at home.
+  const voice = voiceFor(isTellerTurn(r.m) ? "narrator" : l.who, r.m.character_id || "", g.share.chat_id);
   if (!voice) return c.json({ error: "The host has not chosen a voice for this." }, 400);
   const res = await elevenSpeak(l.text.trim().slice(0, 2000), voice, { previous: i ? r.lines[i - 1].text : "" }, c.req.raw.signal);
   if (!res.ok || !/audio/.test(res.headers.get("content-type") || "")) return res;
