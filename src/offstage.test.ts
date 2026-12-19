@@ -1009,8 +1009,27 @@ describe("what a teller says, by how they feel (I-W16)", () => {
     expect(asked).toContain("Yvenna Hightower 55/100 (\\\"vows to guard her and her letter even against the Queen\\\")");
     expect(asked).toContain("Jaime Lannister 45/100");
     expect(asked).toContain("Never what the listener makes of it");
+    // The vow explains how he tells it; what is in it is not his to tell (I-W16: "a letter", "the Queen" came only from it).
+    expect(asked).toContain("private feelings (why they tell it as they do; nothing in them is theirs to tell)");
+    expect(asked).toContain("never take a fact, a name, a thing or a vow from their feelings");
     expect(told).toHaveLength(1);
     expect(told[0].version).toBe("Ser Jaime came at me on the stair, and I kept the lady's door till morning, as a knight should");
+  });
+
+  test("what only his feelings hold is not told: a wording that borrows from the vow is refused, and he tells what he knew", async () => {
+    const { told } = await stairwell("1 | Ser Jaime Lannister stopped me on the stair, and I'm sworn to guard Lady Yvenna and her letter even against the Queen");
+    expect(told).toHaveLength(1);
+    expect(told[0].version).toBe("Jaime confronts Arys on the stairwell; Arys stands guard at Yvenna's door all night");
+    expect(JSON.stringify(told)).not.toMatch(/letter|Queen/);
+  });
+
+  test("the words only his feelings hold, for the stairwell and his vow", async () => {
+    const { privateWords } = await import("./index");
+    const k = { holder: "a washerwoman", version: "Jaime confronts Arys on the stairwell; Arys stands guard at Yvenna's door all night", of: "ev", source: "told" as const,
+      from: "Ser Arys Oakheart", distortion: 15, blames: "", spreads: true, day: 0, by: ["Jaime Lannister"] };
+    const feel = (a: string, b: string) => (b === "Yvenna Hightower" ? { score: 54, label: "vows to guard her and her letter even against the Queen" }
+      : b === "Jaime Lannister" ? { score: 30, label: "distrusts the Lannister's word" } : undefined);
+    expect(privateWords(k, ["Yvenna Hightower", "Jaime Lannister", "Ser Arys Oakheart"], feel).sort()).toEqual(["against", "distrusts", "letter", "queen", "vows"]);
   });
 
   test("thinking better of it, he says nothing, and nobody has heard it", async () => {

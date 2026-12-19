@@ -6563,7 +6563,8 @@ export async function retell(fresh: Knowing[], conn: any, fold: boolean, names: 
     "",
     "Rules:",
     "- A whole sentence or two that stands on its own: who it is about and what happened, as far as the teller knows it, by name or as they would describe the person (\"one of the Kingsguard\"). Never a bare he or his with nobody named.",
-    "- The teller may leave a name out, defend someone they care for, run down someone they dislike, or tell a careful truth that still sounds worse than it was. Loyalty usually wins; people also misjudge whom they are talking to, and let things slip.",
+    "- Say only what is in what they knew. Their feelings decide what they leave out and how they put it; never take a fact, a name, a thing or a vow from their feelings into what they say.",
+    "- Within that, the teller may leave a name out, defend someone they care for, run down someone they dislike, or tell a careful truth that still sounds worse than it was. Loyalty usually wins; people also misjudge whom they are talking to.",
     "- Only what the teller says. Never what the listener makes of it, suspects or reads into it: that is the listener's own, not the teller's.",
     "- Where what they knew is in the words of whoever told them, the teller does not speak as that person: they pass on what was said about them, in their own voice.",
     "- slips none: what they know, in their words. a little: one detail drifts as they tell it — a number, a time, a place, who was with whom. badly: it grows as they tell it — exaggerated, a motive guessed at — but still the same event underneath.",
@@ -6584,9 +6585,29 @@ export async function retell(fresh: Knowing[], conn: any, fold: boolean, names: 
     if (!hit) continue;
     // Kept to themselves: they thought better of it, and the listener heard nothing.
     if (/^silent\b/i.test(text)) { out[hit.i] = null; console.log(`[gossip] ${hit.k.from} → ${hit.k.holder}: kept it to themselves (${considered[n]})`); continue; }
+    // What only his feelings hold is not his to tell (I-W16): GLM put "her letter" and "the Queen" from a bond into
+    // a knight's taproom talk, twice in five. Said that way, it is not kept: he tells what he knew, in its own words.
+    const borrowed = privateWords(hit.k, names, feel).filter((w) => new RegExp(`\\b${w}`, "i").test(text));
+    if (borrowed.length) { console.log(`[gossip] ${hit.k.from} → ${hit.k.holder}: the wording took «${borrowed.join(", ")}» from private feelings; told as known instead`); continue; }
     if (text.length >= 12) { out[hit.i] = { ...hit.k, version: text }; console.log(`[gossip] ${hit.k.from} → ${hit.k.holder}: «${text}» (${considered[n]})`); }
   }
   return out.filter((k): k is Knowing => !!k);
+}
+
+/**
+ * Words only a teller's feelings hold: in the words of his bonds to those it touches and to the listener, and not in
+ * what he knew, nor a name in the story. "vows to guard her and her letter even against the Queen", over "Arys stands
+ * guard at Yvenna's door all night": vows, letter, against, queen.
+ */
+export function privateWords(k: Knowing, names: string[], feel: (from: string, to: string) => { score: number; label: string } | undefined): string[] {
+  if (!k.from) return [];
+  const touched = [...new Set([...k.by, ...(k.blames ? [k.blames] : []), ...names.filter((n) => meansPerson(k.version, n)), k.holder])];
+  const words = (t: string) => (t.toLowerCase().match(/[a-zÀ-ɏ]{4,}/g) ?? []);
+  const known = new Set([...words(k.version), ...names.flatMap(words), ...words(k.from)]);
+  const stem = (w: string) => w.replace(/(?:es|s)$/, "");
+  const knownStems = new Set([...known].map(stem));
+  const quiet = new Set(["about", "with", "their", "there", "them", "they", "that", "this", "from", "into", "what", "when", "will", "would", "even", "only", "more", "most", "much", "very", "have", "been", "were", "your", "ours", "hers", "his", "him", "than", "then", "over", "once", "still", "word", "words"]);
+  return [...new Set(touched.flatMap((p) => words(feel(k.from, p)?.label ?? "")))].filter((w) => !quiet.has(w) && !knownStems.has(stem(w)));
 }
 
 /**
@@ -6600,7 +6621,7 @@ export function tellerStance(k: Knowing, names: string[], feel: (from: string, t
   const touched = [...new Set([...k.by, ...(k.blames ? [k.blames] : []), ...names.filter((n) => meansPerson(k.version, n))])].filter((p) => p && p !== teller);
   const toward = (p: string) => { const b = feel(teller, p); return b ? `${p} ${b.score}/100${b.label ? ` ("${b.label}")` : ""}` : `${p} unrecorded`; };
   const listener = isRole(k.holder) ? `${holderName(k)}: no history, trust unknown` : toward(k.holder);
-  return `${teller}'s feelings — about those it touches: ${touched.length ? touched.map(toward).join("; ") : "nobody named"}; toward the listener, ${listener}.`;
+  return `${teller}'s private feelings (why they tell it as they do; nothing in them is theirs to tell) — about those it touches: ${touched.length ? touched.map(toward).join("; ") : "nobody named"}; toward the listener, ${listener}.`;
 }
 
 /**
