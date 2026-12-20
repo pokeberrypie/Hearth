@@ -7202,13 +7202,19 @@ function presenceAsked(chat: any): string[] {
  * whom the passages themselves name (a courier, the thin man in grey) — at most four, never every NPC ever met. Being
  * named only puts them on the list; here still needs the story's own words (A17), and unsure stays unsure.
  */
+/** A described person's head words: "the thin man in grey" is "thin man" in the story's own telling. */
+function headOf(name: string): string {
+  const h = name.toLowerCase().replace(/^(?:the|a|an)\s+/, "").split(/\s+(?:in|of|at|with|from|who|by)\s+/)[0].trim();
+  return h.split(/\s+/).length >= 2 ? h : `\u0000${h}`; // one word alone ("courier") is not enough to go on
+}
+
 function presenceAskedFor(chat: any, passages: { text: string }[]): string[] {
   const members = presenceAsked(chat);
   const text = passages.map((p) => p.text).join("\n");
   const lower = text.toLowerCase();
   const dead = deadIn(chronicleOf(chat.id));
   const met = (db.query("SELECT name FROM npcs WHERE chat_id = ? AND deleted_at IS NULL AND parked = 0 AND seen = 1 ORDER BY created_at DESC").all(chat.id) as any[])
-    .map((n) => String(n.name)).filter((n) => n && !members.includes(n) && !dead.has(n) && (lower.includes(n.toLowerCase()) || meansPerson(text, n)));
+    .map((n) => String(n.name)).filter((n) => n && !members.includes(n) && !dead.has(n) && (lower.includes(n.toLowerCase()) || lower.includes(headOf(n)) || (!/^(?:the|a|an)\s/i.test(n) && meansPerson(text, n))));
   return [...members, ...met.slice(0, 4)];
 }
 

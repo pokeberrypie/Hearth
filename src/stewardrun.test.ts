@@ -771,3 +771,17 @@ describe("the running cast it is asked about (D-0044)", () => {
     expect(presence.map((p) => JSON.parse(p.data))).toContainEqual(expect.objectContaining({ here: ["Lord Gyles"], complete: false }));
   });
 });
+
+describe("a described NPC, as the story tells them (D-0044)", () => {
+  test("'the thin man in grey' is asked about where the story says 'the thin man'; a lone word like 'courier' is not enough", async () => {
+    seed(3);
+    const t = Date.now() - 1_000_000;
+    db.query("INSERT INTO npcs (id, chat_id, name, created_at, seen) VALUES ('n1', 'ch', 'the thin man in grey', ?, 1), ('n2', 'ch', 'the courier', ?, 1)").run(t, t);
+    db.query("UPDATE messages SET content = 'The thin man bowed to a passing courier''s horse. Three days later, the court gathered in the Great Hall, and Jaime publicly affirmed his betrothal to Yvenna before the king.' WHERE id = 'm3'").run();
+    answers = [GOOD];
+    await stewardTurn("ch");
+    const prompt = JSON.stringify(sent[0].messages);
+    expect(prompt).toContain("WHO for each of these, once, by their number: Loras Tyrell, Jaime Lannister, the thin man in grey.");
+    expect(prompt).toContain('2 | 3, a page |');
+  });
+});

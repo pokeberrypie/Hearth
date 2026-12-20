@@ -227,7 +227,7 @@ export const STEWARD_SYSTEM = stewardSystem();
  * dropped like any other line that does not quote what was said.
  */
 export const REPORT_NOW = "That is the story to read. Now report on it, and only on it: lines in the format above, each its kind, then its parts set apart by |, ending in the story's own words in quotes, like this:\n"
-  + 'EVENT | The duke sets his seal to the treaty | 2 | "he pressed his seal into the wax"\n'
+  + 'EVENT | The duke sets his seal to the treaty | 2 | 3, a page | "he pressed his seal into the wax"\n'
   + "or, if nothing in it is worth recording, the single word NONE. Do not continue the story.";
 
 /** The part of the request that changes: who is here, when it is, and what was said. */
