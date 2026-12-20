@@ -256,3 +256,30 @@ test("I-M7: \"Story World settings → The Chronicle\" opens the settings on tha
   await p.close();
 }, 60_000);
 
+
+test("I-M9: the bin's Restore and Delete for good sit inside the panel, each on one line, none over another", async () => {
+  db.query("INSERT INTO characters (id, name, created_at, deleted_at) VALUES ('gone', 'Hedge Knight', 1, ?)").run(Date.now());
+  const { p, errors } = await phone();
+  await p.evaluate(() => (globalThis as any).pickPanel("data"));
+  await p.waitForSelector("#binList .rowtools button");
+  await p.waitForTimeout(600); // the drawer slides in
+  const boxes = await p.evaluate(() => {
+    const panel = document.querySelector('[data-panel="data"]')!.getBoundingClientRect();
+    return [...document.querySelectorAll("#binList .item")].map((row) => [...row.querySelectorAll(".rowtools button")].map((b) => {
+      const r = b.getBoundingClientRect();
+      // The words themselves, not the box: the fault was text running out of a 28px box, which stayed put.
+      const range = document.createRange(); range.selectNodeContents(b);
+      const lines = [...range.getClientRects()].filter((x) => x.width > 0);
+      const words = range.getBoundingClientRect();
+      return { text: (b as HTMLElement).innerText, left: words.left, right: words.right, top: r.top, lines: lines.length,
+        inBox: words.left >= r.left - 1 && words.right <= r.right + 1, inside: words.left >= panel.left - 1 && words.right <= panel.right + 1 };
+    }));
+  });
+  expect(boxes.length).toBeGreaterThan(0);
+  for (const row of boxes) {
+    for (const b of row) { expect(b, b.text).toMatchObject({ lines: 1, inBox: true, inside: true }); }
+    for (let i = 1; i < row.length; i++) if (Math.abs(row[i].top - row[i - 1].top) < 4) expect(row[i].left).toBeGreaterThanOrEqual(row[i - 1].right);
+  }
+  expect(errors).toEqual([]);
+  await p.close();
+}, 60_000);
