@@ -419,3 +419,48 @@ describe("what the player's message changes (A17)", () => {
     expect(c("*She looks up at Jaime.*").join).toEqual(["Ser Jaime Lannister"]);
   });
 });
+
+/*
+ * A17 in both modes: one reading of who is physically present, whatever the mode, with no table session, party or
+ * initiative involved; and a later Steward reading corrects what the player's message was taken to mean.
+ */
+for (const mode of ["story", "tabletop"]) describe(`presence in ${mode} mode (A17)`, () => {
+  const placedAt = (who: string, where: string, messageId: string) =>
+    db.query("INSERT INTO chronicle (id, chat_id, message_id, kind, subject, field, title, source, created_at) VALUES (?, ?, ?, 'status', ?, 'location', ?, 'steward', ?)")
+      .run(`p${Math.random()}`, CH, messageId, who, where, ++t);
+  const here = async () => (await import("./index")).presentAtReply(chat(), db.query("SELECT * FROM chronicle WHERE chat_id = ?").all(CH) as any[]).here;
+  const asMode = () => { seed(); setSettings({ mode }); };
+
+  test("a silent companion placed by the Steward is present; one never seen is not", async () => {
+    asMode();
+    db.query("INSERT INTO characters (id, name, created_at) VALUES ('b', 'Brienne of Tarth', 1)").run();
+    db.query("INSERT INTO chat_members (id, chat_id, character_id, position, muted) VALUES ('x3', ?, 'b', 2, 0)").run(CH);
+    player("*Yvenna steps into the taproom of the inn at the Honeywine ford with both knights.*");
+    reply("a", "Ser Arys Oakheart", "*Arys takes the door.*", "rT");
+    placedAt("Ser Jaime Lannister", "by the taproom hearth at the Honeywine ford", "rT");
+    placedAt("Yvenna Hightower", INN, "rT");
+    player("I take the key.");
+    const h = await here();
+    expect([h("Ser Jaime Lannister"), h("Ser Arys Oakheart"), h("Brienne of Tarth")]).toEqual([true, true, false]);
+  });
+
+  test("a later Steward reading puts back someone a message was wrongly taken to send away", async () => {
+    asMode();
+    player("*She leaves Arys a coin and smiles.*");
+    reply("j", "Ser Jaime Lannister", "*Jaime drinks.*", "rS");
+    placedAt("Yvenna Hightower", INN, "rS");
+    placedAt("Ser Arys Oakheart", "at the taproom table beside Yvenna", "rS");
+    expect((await here())("Ser Arys Oakheart")).toBe(true);
+  });
+
+  test("…and takes away someone a message was wrongly taken to bring in", async () => {
+    asMode();
+    db.query("INSERT INTO characters (id, name, created_at) VALUES ('b', 'Brienne of Tarth', 1)").run();
+    db.query("INSERT INTO chat_members (id, chat_id, character_id, position, muted) VALUES ('x3', ?, 'b', 2, 0)").run(CH);
+    player("*She looks at Brienne's letter, then at the door.*");
+    reply("j", "Ser Jaime Lannister", "*Jaime shrugs.*", "rS");
+    placedAt("Yvenna Hightower", INN, "rS");
+    placedAt("Brienne of Tarth", "at Tarth, far to the east", "rS");
+    expect((await here())("Brienne of Tarth")).toBe(false);
+  });
+});
