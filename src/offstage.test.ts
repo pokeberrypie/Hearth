@@ -265,7 +265,7 @@ describe("a day offstage", () => {
   test("news let go by in ten takes of one reply has missed one chance, not ten — and a take swiped away gives its chance back", async () => {
     seed();
     db.query(`INSERT INTO chronicle (id, chat_id, message_id, kind, title, body, source, visibility, created_at, data) VALUES ('n1', 'ch', 'm1', 'news',
-      'the river houses owe the Crown new levies', 'a rider', 'offstage', 'private', 10, '{"due":0,"state":"travelling","tries":0,"mode":"word"}')`).run();
+      'the river houses owe the Crown new levies', 'a rider', 'offstage', 'private', 10, '{"due":0,"state":"travelling","tries":0,"first":true,"mode":"word"}')`).run();
     story = "The rain fell on the road and nobody spoke.";
     await (await send("/api/chats/ch/generate", "POST", { mode: "reply", content: "We ride." })).text();
     const reply = (db.query("SELECT id FROM messages WHERE chat_id = 'ch' AND role = 'assistant' ORDER BY created_at DESC LIMIT 1").get() as any).id;
@@ -293,7 +293,7 @@ describe("a day offstage", () => {
     seed();
     db.query("INSERT INTO chronicle (id, chat_id, message_id, kind, title, source, visibility, created_at) VALUES ('t1', 'ch', 'm1', 'threat', 'Someone sends a knife', 'offstage', 'private', 10)").run();
     db.query(`INSERT INTO chronicle (id, chat_id, message_id, kind, title, body, source, visibility, created_at, data) VALUES ('n1', 'ch', 'm1', 'news',
-      'the river houses owe the Crown new levies', 'a rider', 'offstage', 'private', 11, '{"due":0,"state":"travelling","tries":0,"mode":"word"}')`).run();
+      'the river houses owe the Crown new levies', 'a rider', 'offstage', 'private', 11, '{"due":0,"state":"travelling","tries":0,"first":true,"mode":"word"}')`).run();
     story = "I tell them the river houses owe the Crown new levies, and I watch the knife.";
     await (await send("/api/chats/ch/generate", "POST", { mode: "impersonate" })).text();
     expect(await narrator()).toContain("Someone sends a knife");
@@ -305,7 +305,7 @@ describe("a day offstage", () => {
   test("news a continued reply brings in is that reply's: swiped away, it is on its way again", async () => {
     seed();
     db.query(`INSERT INTO chronicle (id, chat_id, message_id, kind, title, body, source, visibility, created_at, data) VALUES ('n1', 'ch', NULL, 'news',
-      'the river houses owe the Crown new levies', 'a rider', 'offstage', 'private', 11, '{"due":0,"state":"travelling","tries":0,"mode":"word"}')`).run();
+      'the river houses owe the Crown new levies', 'a rider', 'offstage', 'private', 11, '{"due":0,"state":"travelling","tries":0,"first":true,"mode":"word"}')`).run();
     story = "A rider came: the river houses owe the Crown new levies, he said.";
     await (await send("/api/chats/ch/generate", "POST", { mode: "continue" })).text();
     const d = () => JSON.parse((db.query("SELECT data FROM chronicle WHERE id = 'n1'").get() as any).data);
@@ -318,7 +318,7 @@ describe("a day offstage", () => {
   test("continuing one reply three times is one chance let go by, not three", async () => {
     seed();
     db.query(`INSERT INTO chronicle (id, chat_id, message_id, kind, title, body, source, visibility, created_at, data) VALUES ('n1', 'ch', NULL, 'news',
-      'the river houses owe the Crown new levies', 'a rider', 'offstage', 'private', 11, '{"due":0,"state":"travelling","tries":0,"mode":"word"}')`).run();
+      'the river houses owe the Crown new levies', 'a rider', 'offstage', 'private', 11, '{"due":0,"state":"travelling","tries":0,"first":true,"mode":"word"}')`).run();
     story = "The rain fell on the road and nobody spoke.";
     for (let i = 0; i < 3; i++) await (await send("/api/chats/ch/generate", "POST", { mode: "continue" })).text();
     expect(JSON.parse((db.query("SELECT data FROM chronicle WHERE id = 'n1'").get() as any).data).tries).toBe(1);
@@ -1727,6 +1727,9 @@ describe("goals that end, and are put away", () => {
   });
 });
 
+// The invitation is the gate (D-0047): what is to reach the story is let in first, as the author would.
+const letIn = async () => { for (const n of (await ledger()).news) if (n.state === "travelling" && !n.accepted) await send(`/api/chats/ch/offstage/news/${n.id}`, "POST", { action: "now" }); };
+
 describe("what is done offstage reaches the story", () => {
   const later = (days: number) => db.query("INSERT INTO chronicle (id, chat_id, kind, span, title, source, created_at) VALUES (?, 'ch', 'time', ?, 'later', 'user', ?)")
     .run(`t${Math.random()}`, days * 1440, Date.now() + days);
@@ -1751,6 +1754,7 @@ describe("what is done offstage reaches the story", () => {
     expect([n.mode, n.state, n.in]).toEqual(["word", "travelling", 4]);
     expect(await narrator()).not.toContain("Master of Coin");
     later(4);
+    await letIn();
     expect(await narrator()).toContain("News reaches the player's character");
     expect(await narrator()).toContain("a new Master of Coin");
   });
@@ -1771,6 +1775,7 @@ describe("what is done offstage reaches the story", () => {
     const [n] = await coming();
     expect([n.mode, n.in]).toEqual(["scene", 2]);
     later(2);
+    await letIn();
     const told = await narrator();
     expect(told).toContain("Play this out now");
     expect(told).toContain("three hard men ride into the yard");
@@ -1782,6 +1787,7 @@ describe("what is done offstage reaches the story", () => {
     answers = [BOUNTY];
     await send("/api/chats/ch/offstage/run", "POST");
     later(2);
+    await letIn();
     story = "Three hard men ride into the yard, asking after a Hightower girl, and the price on her head is the first thing they say.";
     await (await send("/api/chats/ch/generate", "POST", { mode: "reply", content: "We rest." })).text();
     expect((await coming())[0].state).toBe("arrived");
@@ -1791,6 +1797,7 @@ describe("what is done offstage reaches the story", () => {
     answers = [BOUNTY];
     await send("/api/chats/ch/offstage/run", "POST");
     later(2);
+    await letIn();
     story = "The fire burned low and nobody spoke of anything much.";
     // Missed: still on its way, and after two misses the narrator is told this reply is the one.
     for (let i = 0; i < 2; i++) await (await send("/api/chats/ch/generate", "POST", { mode: "reply", content: "We wait." })).text();
@@ -1808,6 +1815,7 @@ describe("what is done offstage reaches the story", () => {
     answers = [BOUNTY];
     await send("/api/chats/ch/offstage/run", "POST");
     later(2);
+    await letIn();
     // Not the news's own sentence: other words, the same matter — riders, a Hightower, a price.
     story = "Dust on the road: three riders, hard-faced, came into the yard. The captain asked loudly after the Hightower woman, and named the price someone had set on her.";
     await (await send("/api/chats/ch/generate", "POST", { mode: "reply", content: "We rest." })).text();
@@ -1821,6 +1829,7 @@ describe("what is done offstage reaches the story", () => {
     answers = [BOUNTY];
     await send("/api/chats/ch/offstage/run", "POST");
     later(2);
+    await letIn();
     story = "Three hard men ride into the yard, asking after a Hightower girl, and the price on her head is the frist thing they say.";
     await (await send("/api/chats/ch/generate", "POST", { mode: "reply", content: "We rest." })).text();
     expect((await coming())[0].state).toBe("arrived");
@@ -1841,6 +1850,7 @@ describe("what is done offstage reaches the story", () => {
     answers = [BOUNTY];
     await send("/api/chats/ch/offstage/run", "POST");
     later(2);
+    await letIn();
     story = "The fire burned low and nobody spoke of anythign much.";
     await (await send("/api/chats/ch/generate", "POST", { mode: "reply", content: "We wait." })).text();
     const tries = async () => (db.query("SELECT data FROM chronicle WHERE kind = 'news' AND undone_at IS NULL").get() as any) && JSON.parse((db.query("SELECT data FROM chronicle WHERE kind = 'news' AND undone_at IS NULL").get() as any).data).tries;
@@ -1865,6 +1875,7 @@ describe("what is done offstage reaches the story", () => {
     answers = [BOUNTY];
     await send("/api/chats/ch/offstage/run", "POST");
     later(2);
+    await letIn();
     story = "Three hard men ride into the yard, asking after a Hightower girl, and the price on her head is the first thing they say.";
     await (await send("/api/chats/ch/generate", "POST", { mode: "reply", content: "We rest." })).text();
     // The Steward reads that reply again, and its answer replaces its own earlier reading of it — not a swipe.
@@ -1907,6 +1918,7 @@ describe("what is done offstage reaches the story", () => {
     db.query("INSERT INTO chronicle (id, chat_id, kind, subject, title, body, data, visibility, source, created_at, day) VALUES ('tw', 'ch', 'news', 'Cersei Lannister', ?, '', ?, 'private', 'offstage', ?, 0)")
       .run(first.told, JSON.stringify({ due: 0, state: "travelling", tries: 0, mode: "scene" }), Date.now());
     later(2);
+    await letIn();
     story = "Three hard men ride into the yard, asking after a Hightower girl, and the price on her head is the first thing they say.";
     await (await send("/api/chats/ch/generate", "POST", { mode: "reply", content: "We rest." })).text();
     expect((await coming()).filter((n: any) => n.told.includes("three hard men")).map((n: any) => n.state)).toEqual(["arrived", "arrived"]);
@@ -1919,6 +1931,7 @@ describe("what is done offstage reaches the story", () => {
     answers = [BOUNTY];
     await send("/api/chats/ch/offstage/run", "POST");
     later(2);
+    await letIn();
     story = "Three hard men ride into the yard, asking after a Hightower girl, and the price on her head is the first thing they say.";
     await (await send("/api/chats/ch/generate", "POST", { mode: "reply", content: "We rest." })).text();
     expect((await coming())[0].state).toBe("arrived");
@@ -2244,8 +2257,8 @@ describe("the ripple: what is done offstage is felt where the player's character
     const st = (id: string, who: string, where: string) => db.query(`INSERT INTO chronicle (id, chat_id, kind, subject, field, title, source, visibility, created_at) VALUES (?, 'ch', 'status', ?, 'location', ?, 'steward', 'table', 50)`).run(id, who, where);
     st("l1", "Yvenna Hightower", "on the Riverlands road, cloaked plain");
     db.query(`INSERT INTO chronicle (id, chat_id, kind, title, body, source, visibility, created_at, data) VALUES
-      ('s1', 'ch', 'news', 'In the yard forge the armorer measures Jaime for a new grip', '', 'offstage', 'private', 10, '{"due":0,"state":"travelling","tries":0,"mode":"scene","at":"the great hall of the Red Keep"}'),
-      ('w1', 'ch', 'news', 'the Riverlords have closed the fords to Hightower riders', 'a rider', 'offstage', 'private', 11, '{"due":0,"state":"travelling","tries":0,"mode":"word"}')`).run();
+      ('s1', 'ch', 'news', 'In the yard forge the armorer measures Jaime for a new grip', '', 'offstage', 'private', 10, '{"due":0,"state":"travelling","tries":0,"first":true,"mode":"scene","at":"the great hall of the Red Keep"}'),
+      ('w1', 'ch', 'news', 'the Riverlords have closed the fords to Hightower riders', 'a rider', 'offstage', 'private', 11, '{"due":0,"state":"travelling","tries":0,"first":true,"mode":"word"}')`).run();
     const told = await narrator();
     expect(told).toContain("closed the fords");
     expect(told).not.toContain("armorer measures Jaime");
@@ -2258,6 +2271,7 @@ describe("the ripple: what is done offstage is felt where the player's character
     rippleAnswer = "LANDS | 1 | a Lannister rider arrives with word that no more horses or coin will come from the West | 1";
     await send("/api/chats/ch/offstage/run", "POST");
     await send("/api/chats/ch/chronicle", "POST", { kind: "time", text: "1 day" });
+    await letIn();
     const told = await narrator();
     expect(told).toContain("Play this out now");
     expect(told).toContain("a Lannister rider arrives with word that no more horses or coin will come from the West");
@@ -2483,5 +2497,135 @@ describe("only someone hears, tells, is blamed or acts", () => {
     expect(deciding.length).toBeGreaterThan(0);
     expect(deciding.some((d) => d?.startsWith("Cersei"))).toBe(true);
     expect(deciding.some((d) => d?.startsWith("Nagga"))).toBe(false);
+  });
+});
+
+/**
+ * D-0047: the invitation comes before the reply, and is the gate. Asked and not answered, or put off, a development
+ * stays offstage — never in the storyteller's prompt, never counted against a reply. Let in while a reply is being
+ * written, it is for the next one. Swipes, regenerations and edits neither use it up nor bring it in twice. And
+ * nothing else the world does waits on it.
+ */
+describe("the invitation is the gate (D-0047)", () => {
+  const BOUNTY = "CHOOSE | the bounty | now\nACT | Cersei puts a price on Yvenna Hightower's head | easy | social\nREACHES | sellswords on the road | three hard men ride into the yard asking after a Hightower girl with a price on her | 2";
+  const BROUGHT = "Three hard men ride into the yard, asking after a Hightower girl, and the price on her head is the first thing they say.";
+  const later = (days: number) => db.query("INSERT INTO chronicle (id, chat_id, kind, span, title, source, created_at) VALUES (?, 'ch', 'time', ?, 'later', 'user', ?)")
+    .run(`t${Math.random()}`, days * 1440, Date.now() + days);
+  const news = async () => (await ledger()).news[0];
+  const world = async () => (await ask("/api/chats/ch/chronicle")).json();
+  const replies = async (n: number, mode = "reply") => { for (let i = 0; i < n; i++) await (await send("/api/chats/ch/generate", "POST", mode === "reply" ? { mode, content: "We wait." } : { mode })).text(); };
+  /** What the storyteller was sent for each reply, in order. */
+  const storyPrompts = () => sent.filter((b) => b.stream).map((b) => JSON.stringify(b.messages));
+  async function due() {
+    seed();
+    setSettings({ offstage_level: "dynamic", offstage_per_day: "6", news_reach: "50", news_wrong: "0" });
+    db.query("INSERT INTO chat_members (id, chat_id, character_id, position) VALUES ('x1', 'ch', 'j', 0)").run();
+    presenceAnswer = "HERE | Jaime Lannister\nAWAY | Cersei Lannister | the Red Keep";
+    await goal("Cersei Lannister", "keep the court in hand");
+    answers = [BOUNTY];
+    await send("/api/chats/ch/offstage/run", "POST");
+    later(2);
+    story = "The fire burned low and nobody spoke of anything much.";
+  }
+  afterEach(() => { story = "The court is quiet."; });
+
+  test("due and unanswered, it is asked about and stays offstage: not in the prompt, not counted, never let go", async () => {
+    await due();
+    expect((await world()).arriving).toMatchObject({ mode: "scene", first: false });
+    expect(await narrator()).not.toContain("three hard men");
+    await replies(10);
+    for (const p of storyPrompts()) expect(p).not.toContain("three hard men");
+    expect(await news()).toMatchObject({ state: "travelling", accepted: false });
+    expect(JSON.parse((db.query("SELECT data FROM chronicle WHERE kind = 'news'").get() as any).data).tries).toBe(0);
+    // Still asked about: ignoring it is not an answer.
+    expect((await world()).arriving).toMatchObject({ first: false });
+  });
+
+  test("a reply that happens to tell it, unasked, has not brought it in: ignoring is not accepting", async () => {
+    await due();
+    story = BROUGHT;
+    await replies(1);
+    expect(await news()).toMatchObject({ state: "travelling", accepted: false });
+    // Nor does editing an old reply to tell it.
+    const reply = db.query("SELECT id FROM messages WHERE role = 'assistant' ORDER BY created_at DESC, rowid DESC LIMIT 1").get() as any;
+    await send(`/api/messages/${reply.id}`, "PUT", { content: BROUGHT + " Again." });
+    expect(await news()).toMatchObject({ state: "travelling", accepted: false });
+  });
+
+  test("Not yet and Skip keep it out; Let it in hands it to the next reply", async () => {
+    await due();
+    const { id } = (await world()).arriving;
+    await send(`/api/chats/ch/offstage/news/${id}`, "POST", { action: "later" });
+    await replies(1);
+    later(1);
+    expect((await world()).arriving?.id).toBe(id);
+    await send(`/api/chats/ch/offstage/news/${id}`, "POST", { action: "now" });
+    await replies(1);
+    expect(storyPrompts().at(-1)).toContain("three hard men");
+    expect(storyPrompts().slice(0, -1).some((p) => p.includes("three hard men"))).toBe(false);
+  });
+
+  test("let in while a reply is being written: that reply is untouched and not charged; the next one has it", async () => {
+    await due();
+    const { id } = (await world()).arriving;
+    const inner = globalThis.fetch;
+    let once = true;
+    globalThis.fetch = (async (u: any, init: any) => {
+      // Mid-reply, the author answers the bar.
+      if (once && JSON.parse(init.body).stream) { once = false; await send(`/api/chats/ch/offstage/news/${id}`, "POST", { action: "now" }); }
+      return inner(u, init);
+    }) as any;
+    story = BROUGHT; // even a reply that happens to tell it is not the one it was let in for
+    await replies(1);
+    expect(storyPrompts()[0]).not.toContain("three hard men");
+    expect(JSON.parse((db.query("SELECT data FROM chronicle WHERE id = ?").get(id) as any).data)).toMatchObject({ state: "travelling", tries: 0, first: true });
+    story = "The fire burned low and nobody spoke of anything much.";
+    await replies(1);
+    expect(storyPrompts()[1]).toContain("three hard men");
+  });
+
+  test("swiping, regenerating and editing neither use it up nor bring it in twice", async () => {
+    await due();
+    const { id } = (await world()).arriving;
+    await send(`/api/chats/ch/offstage/news/${id}`, "POST", { action: "now" });
+    const d = () => JSON.parse((db.query("SELECT data FROM chronicle WHERE id = ?").get(id) as any).data);
+    // A take that lets it go by, swiped four times: one chance, and every take is handed it.
+    await replies(1);
+    await replies(4, "swipe");
+    expect(d()).toMatchObject({ state: "travelling", tries: 1, first: true });
+    for (const p of storyPrompts()) expect(p).toContain("three hard men");
+    // A take that brings it in; then swiped away for one that does not: back on its way, still let in.
+    story = BROUGHT;
+    await replies(1, "swipe");
+    expect(d().state).toBe("arrived");
+    story = "The fire burned low and nobody spoke of anything much.";
+    await replies(1, "swipe");
+    expect(d()).toMatchObject({ state: "travelling", first: true });
+    expect(storyPrompts().at(-1)).toContain("three hard men");
+    // Brought in again, then the next reply: arrived once, by one take, and never handed on again.
+    story = BROUGHT;
+    await replies(1, "swipe");
+    expect(d().state).toBe("arrived");
+    story = "Morning.";
+    await replies(1);
+    expect(storyPrompts().at(-1)).not.toContain("three hard men");
+    expect((await ledger()).news.filter((n: any) => n.told.includes("three hard men"))).toHaveLength(1);
+    // A typo fixed in the reply that brought it: still arrived, once.
+    const reply = db.query("SELECT id, content FROM messages WHERE id = ?").get(d().by) as any;
+    await send(`/api/messages/${reply.id}`, "PUT", { content: reply.content + " " });
+    expect(d().state).toBe("arrived");
+    expect((await world()).arriving).toBe(null);
+  });
+
+  test("the rest of the world does not wait on it: aims still drive, the Offstage still acts", async () => {
+    await due();
+    await goal("Jaime Lannister", "get Yvenna out of the city");
+    const told = await narrator();
+    expect(told).toContain("get Yvenna out of the city");
+    expect(told).not.toContain("three hard men");
+    const before = (await ledger()).actions.length;
+    answers = ["CHOOSE | the council | now\nACT | Cersei summons the small council at dawn | easy | none"];
+    await send("/api/chats/ch/offstage/run", "POST");
+    expect((await ledger()).actions.length).toBeGreaterThan(before);
   });
 });

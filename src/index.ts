@@ -1806,7 +1806,9 @@ api.post("/chats/:id/generate", async (c) => {
   }
   if (!speaker && mode !== "impersonate") speaker = nextSpeaker(chat, speakerId);
 
-  // The turn is already in the database, so nothing is staged here.
+  // The turn is already in the database, so nothing is staged here. When it was put together, so news let in after
+  // it — while this reply is written — is the next reply's, not counted against this one (D-0047).
+  const assembledAt = now();
   const a = assemble(chat, mode, guide, "", speaker);
   const s = getSettings();
 
@@ -2147,7 +2149,7 @@ api.post("/chats/:id/generate", async (c) => {
             .run(now(), JSON.stringify({ ...dataOf(played), played_by: savedId }), played.id);
         }
         // News that was due: did this reply bring it in? If not, it is offered again — a few times, then dropped.
-        if (replied) { try { settleNews(chatId, full, savedId); } catch (e) { console.error("[news]", e); } }
+        if (replied) { try { settleNews(chatId, full, savedId, assembledAt); } catch (e) { console.error("[news]", e); } }
         // And the Offstage, when a day has turned: what the people nobody is watching do.
         if (!failed && !ac.signal.aborted) offstageTurn(chatId).catch(() => {});
       }
@@ -5088,7 +5090,8 @@ function chronicleState(chatId: string) {
         title: blindAhead(chatId, e.scene_id) ? "" : e.title })),
     ],
     // Something from offstage due to reach the scene now — asked about above the writing line, and never said:
-    // what it is, and whose doing, stay the story's and the ledger's. Unanswered, it comes in as it would have.
+    // what it is, and whose doing, stay the story's and the ledger's. Unanswered, it stays offstage (D-0047): only
+    // let in does it reach the narrator, from the next reply on.
     arriving: (() => {
       const n = dueNews(entries, at.day, chatId)[0];
       return n ? { id: n.id, mode: dataOf(n).mode === "scene" ? "scene" : "word", first: !!dataOf(n).first } : null;
@@ -7580,7 +7583,7 @@ function offstageBrief(chatId: string, entries: ChronicleEntry[], played = ""): 
     out.push(`Things that could be noticed, if the player's character is somewhere to notice them: put them in the scene, in passing, where they could be seen or overheard. Never decide that they noticed, or what they make of it — that is the player's: ${hooks.join("; ")}.`);
   }
   // What is due to reach the player's character: one thing at a time, so the story is not handed a stack of them.
-  const news = dueNews(entries, day, chatId)[0];
+  const news = offeredNews(entries, day, chatId);
   // Pressed once it has waited: told plainly that this reply is the one.
   const pressed = news ? Number(dataOf(news).tries ?? 0) >= NEWS_PRESS[dataOf(news).mode === "scene" ? "scene" : "word"] : false;
   if (news && dataOf(news).mode === "scene") {
@@ -7679,6 +7682,16 @@ function dueNews(entries: ChronicleEntry[], day: number, chatId?: string) {
       || Number(dataOf(b).mode === "scene") - Number(dataOf(a).mode === "scene") || a.created_at - b.created_at);
 }
 
+/**
+ * The news the story is handed: the first that is due and that the author has let in, before `before` (the reply's
+ * start) — never one only asked about. Asked and not answered, or answered "not yet", it stays offstage: the
+ * invitation is the gate, and nothing behind it reaches the narrator (D-0047). Accepted while a reply is being
+ * written, it is for the next reply: that one's prompt was assembled without it, and it is not counted against it.
+ */
+function offeredNews(entries: ChronicleEntry[], day: number, chatId?: string, before = Infinity) {
+  return dueNews(entries, day, chatId).find((e) => !!dataOf(e).first && Number(dataOf(e).accepted_at ?? 0) <= before);
+}
+
 /** Replies a piece of news is offered for before it is let go; after NEWS_PRESS of them, the narrator is pressed. */
 const NEWS_PATIENCE = 8;
 const NEWS_PRESS = { word: 3, scene: 2 };
@@ -7757,9 +7770,10 @@ function editedNews(messageId: string, settled: { id: string; brought: boolean }
   }
 }
 
-function settleNews(chatId: string, reply: string, by = "") {
+function settleNews(chatId: string, reply: string, by = "", started = Infinity) {
   const entries = chronicleOf(chatId);
-  const news = dueNews(entries, clockOf(calendarOf(chatId), entries).day, chatId)[0];
+  // Only what this reply was handed: news still waiting on the author is not counted as a chance let go by.
+  const news = offeredNews(entries, clockOf(calendarOf(chatId), entries).day, chatId, started);
   if (!news) return;
   const d = dataOf(news);
   const arrived = broughtIn(news.title, reply);
@@ -7809,7 +7823,7 @@ api.get("/chats/:id/offstage", (c) => {
     // Word on its way to the player's character, and what became of it.
     news: live.filter((e) => e.kind === "news").reverse().slice(0, 20).map((e) => ({ id: e.id, from: e.subject, told: e.title, how: e.body,
       state: dataOf(e).state, garbled: !!dataOf(e).garbled, touches: !!dataOf(e).touches, mode: dataOf(e).mode === "scene" ? "scene" : "word",
-      of: dataOf(e).of ?? null, ripple: !!dataOf(e).ripple,
+      of: dataOf(e).of ?? null, ripple: !!dataOf(e).ripple, accepted: !!dataOf(e).first,
       in: Math.max(0, Number(dataOf(e).due ?? 0) - clockOf(cal, entries).day), when: when(e) })),
     // Its last runs, kept across restarts: what came of each, or why nothing did.
     runs: (db.query("SELECT kind, note, acted, goals, problem, created_at, tokens, read_tokens FROM offstage_runs WHERE chat_id = ? ORDER BY created_at DESC LIMIT 8").all(chatId) as any[]),
@@ -7991,10 +8005,10 @@ api.post("/chats/:id/offstage/news/:news", async (c) => {
   if (!e) return c.json({ error: "No such thing on its way." }, 404);
   const d = dataOf(e);
   const day = clockOf(calendarOf(chatId), entries).day;
-  const next = b.action === "now" ? { ...d, state: "travelling", due: day, tries: 0, tried: [], first: true }
+  const next = b.action === "now" ? { ...d, state: "travelling", due: day, tries: 0, tried: [], first: true, accepted_at: now() }
     : b.action === "skip" ? { ...d, state: "skipped" }
     // Not yet: a day of the story's time, then it is asked about again, its patience whole.
-    : b.action === "later" ? { ...d, state: "travelling", due: day + 1, tries: 0, tried: [], first: false }
+    : b.action === "later" ? { ...d, state: "travelling", due: day + 1, tries: 0, tried: [], first: false, accepted_at: undefined }
     : null;
   if (!next) return c.json({ error: "Now, later or skip?" }, 400);
   db.query("UPDATE chronicle SET data = ? WHERE id = ?").run(JSON.stringify(next), e.id);

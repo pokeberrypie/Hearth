@@ -155,7 +155,8 @@ function paintScenePrompt(s) {
 /**
  * Something done offstage about to reach the scene: said only that it is coming, never what or whose — that is the
  * story's to show and the player's to find. Let in, it comes with the next reply; not yet, a day on; skipped, never.
- * Left unanswered, it comes in anyway, as it would have: the bar is a say in it, not a gate it waits behind.
+ * Left unanswered, it stays offstage: the bar is the gate (D-0047), and the storyteller is handed nothing until it is
+ * let in. Let in while a reply is being written, it waits for the one after.
  */
 function paintArriving(box, coming) {
   const scene = coming.mode === "scene";
@@ -695,7 +696,7 @@ async function paintOffstage() {
         ${a.lore?.length ? `<div class="wdwhen">Drew on the lorebook: ${txt(a.lore.join(", "))}</div>` : ""}
         ${a.notes?.length ? `<div class="wdwhen">Held back: ${txt(a.notes.join("; "))}</div>` : ""}</li>`).join("") + quietLine;
     // What is coming to the player's character: events that will play out in the story, and word of the rest.
-    const NEWS = { travelling: (n) => (n.in ? `arrives in ${n.in} day${n.in === 1 ? "" : "s"}` : "due now — the next replies bring it in"),
+    const NEWS = { travelling: (n) => (n.in ? `arrives in ${n.in} day${n.in === 1 ? "" : "s"}` : n.accepted ? "let in — the next replies bring it in" : "due — waiting for your word above the writing line"),
       arrived: (n) => (n.mode === "scene" ? "played out in the story" : "arrived in the story"), lost: () => "never came up, and was let go", skipped: () => "you let it go" };
     const newsRow = (n) => `<li class="wdnews ${n.state}"><div>${n.mode === "word" ? `“${txt(n.told)}”` : txt(n.told)}</div>
         <div class="wdwhen">${txt(n.how)} · from what ${txt(n.from)} did${n.garbled ? " · told wrong" : ""}</div>

@@ -12590,10 +12590,17 @@ async function checkNews() {
   if (since) for (const n of r.news) showNews(n);
 }
 
-/** After a reply: now, and again as the world offstage finishes its turn. */
+/**
+ * After a reply: now, and again as the world offstage finishes its turn. And the writing line with it: what that turn
+ * sent on its way may now be due, and its invitation belongs above the composer before the next reply is asked for,
+ * not discovered while that reply is being written (D-0047).
+ */
 function watchNews() {
   checkNews();
-  for (const ms of [10000, 30000, 75000]) setTimeout(checkNews, ms);
+  for (const ms of [10000, 30000, 75000]) setTimeout(() => {
+    checkNews();
+    if (typeof paintWorldLine === "function") paintWorldLine();
+  }, ms);
 }
 setInterval(() => { if (!document.hidden) checkNews(); }, 90000);
 
