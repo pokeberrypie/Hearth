@@ -170,7 +170,7 @@ These are known gaps. "Not tested" is not "broken", and it is not "works".
 - **Long campaigns:** chronicle folding and accumulation are unmeasured beyond one desktop measurement (15k rows: `/inspect` 197ms, `/offstage` 144ms). 63 `chronicleOf` call sites refold on each call.
 - **Client code:** no executed functional browser tests of `app.js` / `storyworld.js` behaviour. The crawl proves presence, not function.
 - **Providers other than the test connection;** a live voice call end to end on a phone; screen reader and keyboard-only use beyond the basics; Tabletop workflows end to end; multiplayer with more than one guest; individual playback controls.
-- **Backup restore of a real library** with the result compared to the original.
+- ~~**Backup restore of a real library** with the result compared to the original.~~ **Done 20 Dec (integration):** the Roseroad copy (7 characters, 2 chats, 47 messages, uploads) exported by `GET /backup/export` from one test server (pid 1535, `1a7118d`, clean) and restored by `POST /import/backup` into an empty library on another (pid 1583); `scripts/compare-libraries.ts` finds every table identical except exactly `SCRUB_SECRETS` (keys and host_key removed, share/player tokens new, shares closed); uploads byte-identical. The with-credentials export and a phone restore remain untested.
 
 ---
 
