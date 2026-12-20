@@ -485,5 +485,7 @@ describe("who did it and who saw it (D-0044)", () => {
     expect(STEWARD_SYSTEM).toContain("who saw, heard or overheard it without taking part");
     expect(STEWARD_SYSTEM).toContain("Record the deed once, with its watchers");
     expect(STEWARD_SYSTEM).toContain("never as the thing said being true");
+    expect(STEWARD_SYSTEM).toContain("write the one told under who saw or heard it");
+    expect(STEWARD_SYSTEM).toContain("say in the title what was told");
   });
 });
