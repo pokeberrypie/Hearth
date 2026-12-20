@@ -597,7 +597,10 @@ describe("assemble — group chats", () => {
   }
 
   test("the others are described, and writing them is forbidden", () => {
-    const a = assemble(group(), "reply", "");
+    const g = group();
+    // Bern has spoken in this scene: present (A17). Membership alone would not say so.
+    db.query("INSERT INTO messages (id, chat_id, role, name, content, character_id, created_at) VALUES ('bern1', ?, 'assistant', 'Bern', 'Toll first.', ?, 5)").run(CHAT_ID, CHAR_B);
+    const a = assemble(g, "reply", "");
     expect(a.system).toContain("# Also in the scene");
     expect(a.system).toContain("**Bern** — A tollkeeper with a grudge.");
     expect(a.system).toContain("never spoken *for*");

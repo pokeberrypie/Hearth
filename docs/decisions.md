@@ -319,3 +319,18 @@ Carefulness already existed under the name `discretion` (how cautiously someone 
 **Presence.** The Offstage's scene takes (`sceneTakes`) now ask only those present on D-0031's evidence (`presentOnEvidence`: their own place, the Steward's fresh reading, or speaking in the scene). Having no place on record had put both knights at Melda's bar to react to her news. The prompt's "Also in the scene" and the turn order's in-scene filter still use `inScene`, where no place on record is here: changing it starves a silent travelling companion of every turn, and needs its own ruling (I-W20).
 
 **Reply length.** Streams now report why they stopped (`providers.ts`, all three wire formats; before, only unstreamed replies did), and the reply route sends the existing warning on `length`/`max_tokens`.
+
+### D-0036 · Presence at reply time: the established scene read forward · Implementation (A17, I-W20)
+
+**What.** `presentAtReply(chat, entries, replacing)` reads the story forward, from evidence only, and gives one answer for both of the reply's lists: the prompt's "Also in the scene" (`assemble`) and the turn order's who-is-here (`nextSpeaker`, and the named order's "reachable"). Nothing is new in storage: the evidence is what Hearth already keeps.
+- A card's own reply puts them in the scene; they stay, silent, until something changes.
+- The Steward's location entries, applied at the message each was read from, against the player's own place (else `chats.location`).
+- The Offstage's latest presence reading, applied at its message even when that is no longer the latest. It now keeps what the model itself said (`said`), apart from the record's unknown-is-here filling.
+- The player's own messages change it at once (`sceneChange`): a departure ("I leave Arys downstairs", "without Jaime", "Arys heads off") removes; looking at someone, "with X" or "X joins" adds; her own move carries the companions only on "we", "together", "the party" and the like, and otherwise carries nobody. A move is hers only when its subject is: "I rise as he comes in" is someone else arriving.
+- Membership and having no place on record establish nothing. When the established scene holds no card at all, an open line is the narrator's (A16's teller), outside the tabletop.
+
+**Why not the alternatives.** Keeping `inScene`'s fallback put both knights in Melda's taproom on no evidence. Requiring a fresh Steward reading (D-0031's rule) would drop a silent companion at every reply, because the reading is always one message behind when a reply is built. A model call per reply to read presence was not needed: the player's latest message is the only thing newer than the record, and its changes are explicit.
+
+**Scope.** Only the two lists. `inScene` itself, used by knowledge, gossip and the Offstage's own cast, is unchanged; scene takes keep D-0031's `presentOnEvidence`. The prompt's second heading now reads "Elsewhere now, or not known to be here", so it does not assert an absence that membership cannot establish.
+
+**Questions.** A question stays with whoever answered last when it continues the exchange: asked aloud, or a bare line when the player's previous message was put to them. An action that puts it to the room ("She looks around the campfire", "to no one in particular") makes it open, for the turn order among those present.

@@ -288,3 +288,134 @@ describe("a reply stopped by Reply length (I-W19)", () => {
     expect(got.some((f) => f.done)).toBe(true);
   });
 });
+
+/*
+ * Who is present when a reply is built (A17, I-W20): the established scene and what has changed since, one reading
+ * for the prompt's "Also in the scene" and the turn order. And the same question, "Where do we sleep tonight?", in
+ * two exchanges: continuing one with Melda, and put to the camp by looking around it.
+ */
+describe("who is present at reply time (I-W20, A17)", () => {
+  const MELDA_ROOM = "*Melda sets down the cup.* \"Room at the top of the stair, my lady. Dry, if not quiet.\"";
+  const inspectNow = async () => (await post(`/api/chats/${CH}/inspect`, { mode: "reply", guide: "", content: "" })).json() as Promise<any>;
+  /** The names under "Also in the scene" in the prompt the next reply would get. */
+  const alsoHere = (system: string) => {
+    const part = system.split("# Also in the scene")[1]?.split(/\n# |\n\n[A-Z]/)[0] ?? "";
+    return [...part.matchAll(/\*\*([^*]+)\*\*/g)].map((m) => m[1]).sort();
+  };
+  const placed = (who: string, where: string, messageId: string) =>
+    db.query("INSERT INTO chronicle (id, chat_id, message_id, kind, subject, field, title, source, created_at) VALUES (?, ?, ?, 'status', ?, 'location', ?, 'steward', ?)")
+      .run(`p${Math.random()}`, CH, messageId, who, where, ++t);
+  /** The prompt and the picker, on the same turn: whoever the picker gives is a card the prompt lists, or the narrator. */
+  async function agree() {
+    const who = next();
+    const body = await inspectNow();
+    const listed = alsoHere(body.system);
+    return { who: who?.name, speaker: body.speaker?.name, listed: [...new Set([...listed, ...(body.speaker?.id ? [body.speaker.name] : [])])].sort() };
+  }
+
+  test("\"Where do we sleep tonight?\" after Melda offers a room continues with her: the narrator's", () => {
+    seed();
+    player("*Yvenna steps into the taproom of the inn at the Honeywine ford and asks the innkeeper, a stout woman, for her name and a room.*");
+    reply(null, "The narrator", "[[scene: " + INN + "]] *She looks up.* Melda, my lady. Melda Florent.");
+    player(MELDA_TURN);
+    reply(null, "The narrator", MELDA_ROOM);
+    player("Where do we sleep tonight?");
+    expect(next()?.name).toBe("The narrator");
+  });
+
+  test("\"She looks around the campfire. Where do we sleep tonight?\" is the turn order's, among those there", () => {
+    seed();
+    player("That evening we camp by the Mander.");
+    reply("a", "Ser Arys Oakheart", "*Arys builds up the fire.* Dry wood, at least.");
+    player("*She looks around the campfire.* Where do we sleep tonight?");
+    // Not Arys for having answered last: Jaime, the quietest of the two at the fire.
+    expect(next()?.name).toBe("Ser Jaime Lannister");
+  });
+
+  test("…and with Jaime left at the horses, the turn order has only Arys at the fire", async () => {
+    seed();
+    player("That evening we camp by the Mander.");
+    reply("a", "Ser Arys Oakheart", "*Arys builds up the fire.* Dry wood, at least.");
+    player("*She leaves Jaime with the horses and looks around the campfire.* Where do we sleep tonight?");
+    const a = await agree();
+    expect(a.who).toBe("Ser Arys Oakheart");
+    expect(a.listed).not.toContain("Ser Jaime Lannister");
+  });
+
+  test("a silent companion the story placed in the taproom stays, and is the quietest's to answer", async () => {
+    seed();
+    // Arys answers twice more: Jaime is the quietest, and never speaks in the taproom.
+    reply("a", "Ser Arys Oakheart", "*Arys looks to the inn sign.* The Honeywine ford, my lady.");
+    player("*Yvenna steps into the taproom of the inn at the Honeywine ford with both knights.*");
+    reply("a", "Ser Arys Oakheart", "*Arys takes the door.*", "rT");
+    placed("Ser Jaime Lannister", "by the taproom hearth at the Honeywine ford", "rT");
+    placed("Yvenna Hightower", INN, "rT");
+    player("I take the key.");
+    const a = await agree();
+    expect(a.listed).toEqual(["Ser Arys Oakheart", "Ser Jaime Lannister"]);
+    expect(a.who).toBe("Ser Jaime Lannister");
+    expect(a.speaker).toBe("Ser Jaime Lannister");
+  });
+
+  test("\"I leave Arys downstairs\" takes him out of both lists before the next reply", async () => {
+    seed();
+    player("*Yvenna steps into the taproom of the inn at the Honeywine ford with both knights.*");
+    reply("j", "Ser Jaime Lannister", "*Jaime takes the hearth.*", "rT");
+    placed("Ser Arys Oakheart", "by the taproom door at the Honeywine ford", "rT");
+    placed("Yvenna Hightower", INN, "rT");
+    player("I leave Arys downstairs and go up to the room with Jaime.");
+    const a = await agree();
+    expect(a.listed).toEqual(["Ser Jaime Lannister"]);
+    expect(a.who).toBe("Ser Jaime Lannister");
+  });
+
+  test("Yvenna arriving alone leaves both knights out: neither listed, the open line the narrator's", async () => {
+    seed();
+    player("*Yvenna steps into the taproom of the inn at the Honeywine ford and asks the innkeeper, a stout woman, for her name and a room.*");
+    reply(null, "The narrator", "*She looks up.* Melda, my lady.");
+    player("*Yvenna sits by the fire and warms her hands.* It's been a long road.");
+    const a = await agree();
+    expect(a.listed).toEqual([]);
+    expect(a.who).toBe("The narrator");
+    expect(a.speaker).toBe("The narrator");
+    const body = await inspectNow();
+    // Not "elsewhere" on no word: not known to be here.
+    expect(body.system).toContain("not known to be here");
+  });
+
+  test("moving on together carries the companions: \"we reach Highgarden's borders\"", async () => {
+    seed();
+    player(ARYS_TURN.replace(" *Yvenna asks whether Lord Tyrell's men will meet them.*", ""));
+    const a = await agree();
+    expect(a.listed).toEqual(["Ser Arys Oakheart", "Ser Jaime Lannister"]);
+  });
+
+  test("membership alone establishes nothing: a card never seen in the story is not listed or picked", async () => {
+    seed();
+    db.query("INSERT INTO characters (id, name, description, created_at) VALUES ('b', 'Brienne of Tarth', 'A knight of Tarth.', 1)").run();
+    db.query("INSERT INTO chat_members (id, chat_id, character_id, position, muted) VALUES ('x3', ?, 'b', 2, 0)").run(CH);
+    player("*Yvenna rides on in silence for a while.* The road is long.");
+    const a = await agree();
+    expect(a.listed).not.toContain("Brienne of Tarth");
+    expect(a.who).not.toBe("Brienne of Tarth");
+    // Spoken to by name, she answers wherever she is: being called on is not the turn order (A16).
+    player("\"Brienne, are you there?\"");
+    expect(next()?.name).toBe("Brienne of Tarth");
+  });
+});
+
+describe("what the player's message changes (A17)", () => {
+  test("her move, someone else's, a departure, company", async () => {
+    const { sceneChange } = await import("./index");
+    const cast = ["Ser Jaime Lannister", "Ser Arys Oakheart", "Yvenna Hightower"];
+    const c = (t: string) => sceneChange(t, cast, "Yvenna Hightower");
+    expect(c("I rise as he comes in.").moved).toBe(false);
+    expect(c("I leave Arys downstairs and go up to the room.")).toMatchObject({ moved: true, together: false, leave: ["Ser Arys Oakheart"] });
+    expect(c("*Yvenna steps into the taproom.*")).toMatchObject({ moved: true, together: false });
+    expect(c("Three days later we reach Highgarden's borders.")).toMatchObject({ moved: true, together: true });
+    expect(c("*Arys heads off to the stables.*")).toMatchObject({ moved: false, leave: ["Ser Arys Oakheart"] });
+    expect(c("*Yvenna takes the key but doesn't go up yet.*").moved).toBe(false);
+    expect(c("I take the key.")).toMatchObject({ moved: false, leave: [], join: [] });
+    expect(c("*She looks up at Jaime.*").join).toEqual(["Ser Jaime Lannister"]);
+  });
+});

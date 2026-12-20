@@ -413,6 +413,10 @@ They are all listed in the inventory with their handlers.
 
 **Reply length (I-W19).** `generate` yields `{ kind: "stop" }` from streams too (OpenAI-style `finish_reason`, Anthropic `message_delta`, Responses `response.incomplete`); the reply route keeps `stopReason` and sends `warning` on `length`/`max_tokens`/`max_output_tokens`, shown by the page as the cut-off toast.
 
+## Presence at reply time (A17, D-0036)
+
+`presentAtReply` (`src/index.ts`) walks the chat's messages forward (the latest 400, cut at the message a swipe replaces) and keeps who is in the scene: card replies add their speaker; Steward `status/location` entries apply at their `message_id` (entries with none, first); the Offstage's `presence` reading applies at its message; player messages apply `sceneChange` (departures, joins, her move with or without company). Consumers: `assemble`'s "Also in the scene" and `nextSpeaker`'s in-scene filter and named-order reachable list. Producers are unchanged. Swipe: the replaced message and its entries are left out (`asIfUnsaid`). Edit: the walk rereads the text. Branch: reads the branch's own messages.
+
 ## Model choice (Phase 4, D-0028)
 
 `stewardConnection`, `offstageConnection`, `takesConnection` (sceneTakes), `notesConnection` (takeNote) in `src/index.ts`; `modelsOverview` → `GET /api/model-overview`. Client: Story World `model()` pickers (steward, offstage, takes), Archives `#notes_provider`/`#notes_model`, Connection `#modelsFold` (`paintModels`).

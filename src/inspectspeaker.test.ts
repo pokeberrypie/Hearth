@@ -83,7 +83,9 @@ describe("asked for a particular speaker", () => {
     // Olenna is still named — the model is told who else is in the room — but
     // she is not the character it is being asked to be.
     expect(r.system).toContain("Olenna");
-    expect(r.system.indexOf("A boy king")).toBeLessThan(r.system.indexOf("Also in the scene"));
+    // Olenna has not spoken and has no place on record, so she is listed as not known to be here (A17): either way,
+    // after the speaker's own card.
+    expect(r.system.indexOf("A boy king")).toBeLessThan(r.system.indexOf("**Olenna**"));
   });
 
   test("the same question, the other way round", async () => {

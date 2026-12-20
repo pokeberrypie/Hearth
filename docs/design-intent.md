@@ -283,3 +283,4 @@ Only those R1–R12 leave open. Do not re-ask settled ones.
 - **One rule for both lists:** the prompt's "Also in the scene" and the automatic turn order.
 - **Being in the room makes someone eligible to react,** but they still need a plausible way to hear or see what happened.
 - **Turn order:** a follow-up that clearly continues an exchange can stay with the last speaker. A genuinely open question ("Does anyone know the road?") uses the selected turn order among people present.
+- **The same words in two exchanges (author, 20 December):** "Where do we sleep tonight?" after Melda offers a room continues with Melda. "She looks around the campfire. Where do we sleep tonight?" is open, for the selected turn order among the people actually there. A question without "anyone" can still be open: the prior exchange and the player's action decide.
