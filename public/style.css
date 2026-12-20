@@ -7694,7 +7694,7 @@ body.noglass[data-msgstyle="page"] #thread {
   text-transform: uppercase;
   color: var(--lumiverse-text-muted);
 }
-.wdhead .ico { position: absolute; right: 0.6rem; top: 0.6rem; }
+.wdhead .ico, .worlddialog > #wdClose { position: absolute; right: 0.6rem; top: 0.6rem; z-index: 4; }
 .wddate { display: flex; align-items: center; justify-content: center; gap: 0.9rem; padding: 0.6rem 1rem 0; }
 .wdmoon { width: 2.1rem; height: 2.1rem; flex: none; }
 .wdmoon circle { fill: var(--lumiverse-bg-hover); stroke: color-mix(in srgb, var(--lumiverse-primary) 60%, transparent); }
@@ -8851,3 +8851,27 @@ body .msg[data-teller="1"] .plate > .think { align-self: stretch; margin: 0 0 0.
 body .msg[data-teller="1"] .plate > .swipes { align-self: center; justify-content: center; }
 body .msg[data-teller="1"] .plate > .tools { align-self: center !important; justify-content: center; display: flex; gap: 0.35rem; margin: 0.35rem 0 0; }
 body .msg[data-teller="1"] .plate > .meta-line { align-self: center; }
+
+/* ---- Phase 5 phone repairs (no change to how anything looks) ---- */
+/* I-M1: the ledger's long parts fold, like "Its last runs"; the heading is the summary, with how many are in it. */
+.wdfold { margin: 0.5rem 0; }
+.wdfold > summary { cursor: pointer; padding: 0.45rem 0; min-height: 2.25rem; display: list-item; }
+.wdfold > summary .wdkicker { display: inline; margin: 0; }
+.wdfold .wdcount { font-size: 0.75rem; color: var(--lumiverse-text-hint); }
+.wdfold > .wdrow { justify-content: flex-end; }
+/* I-M2: on a phone, Story World scrolls as one: the heading and date go up out of the way, the tabs stay at the top,
+   and the close button stays in reach beside them. Before, a third of the window was a heading that never moved. */
+@media (max-width: 600px) {
+  .worlddialog { max-height: calc(100dvh - 1rem); overflow-y: auto; overscroll-behavior: contain; }
+  .worlddialog .wdbody { height: auto; min-height: 55dvh; overflow: visible; }
+  /* All six stay in sight, wrapped as before: a tab scrolled off the side of a row is a tab nobody finds. */
+  .worlddialog .wdtabs { position: sticky; top: 0; z-index: 3; padding: 0.6rem 3rem 0.5rem; background: var(--lumiverse-bg-elevated); }
+  .worlddialog #wdClose { position: sticky; top: 0.85rem; float: right; margin: 0.6rem 0.6rem -3.4rem 0; z-index: 4; }
+}
+/* I-M4: on a touch screen the reply's controls are reached with a thumb: each is given a 40px reach around the same
+   drawn button, and spaced so the reaches do not overlap. */
+@media (pointer: coarse) {
+  body .msg .tools { column-gap: 14px; }
+  body .msg .tools button { position: relative; }
+  body .msg .tools button::after { content: ""; position: absolute; inset: -8px; }
+}

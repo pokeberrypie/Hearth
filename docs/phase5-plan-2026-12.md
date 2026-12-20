@@ -1,6 +1,6 @@
 # Phase 5 plan · Device testing and mobile usability (December 2026)
 
-**Status:** proposed, for the author's approval. Nothing here is implemented.
+**Status:** approved (author, 20 Dec). In progress: the invitation timing is fixed (D-0047); the browser audit's results and repairs are in `issues.md` §6a.
 **Scope:** story mode on an Android phone first; Tabletop preserved and tested proportionately (CLAUDE.md §5a). Interim APKs as work completes.
 **Protected, unchanged:** the radial launcher (geometry, icons, animations), the bookshelf, the mode transition, the title and date interactions, the existing gestures (A13). Phase 6, the broader visual redesign, stays separate and needs approval.
 **Carried in:** the Offstage invitation timing (issues.md, 20 Dec), and the three open Phase 4 live checks, tracked in play, not blocking.

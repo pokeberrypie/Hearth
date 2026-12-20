@@ -156,6 +156,26 @@ Earlier record (17 Dec): **Done; partly shown, and the gap found is filed (I-W13
 - **Cost:** the reply was 410 tokens (as the provider reported it). The Offstage run's and the Steward's tokens are not recorded per call (`offstage_runs` has no token column), so no total is given.
 - **Seen in the reply:** a stray "Ser Arys Oakheart:" lead, two CJK characters, a "[Melda: asks...]" placeholder, and the reply filed under Jaime though Melda speaks it. **Traced in I-W18:** the filing comes from Hearth's speaker choice; the label probably copies an earlier misfiled reply; the rest is the model's.
 
+## 6a · Phase 5: mobile usability (browser audit, 20 Dec)
+
+**Method.** Chromium (Playwright) at 390 × 844 with touch, on a disposable copy of the Roseroad chat (server pid 1199, then 1887 at `807b93a`, clean, then with these changes uncommitted), with a stand-in model on this machine streaming slowly for the generation checks (no paid calls). Every launcher panel, the chat options sheet, the `+` tray and every Story World tab were opened and measured: page overflow, controls under 36 × 32 px, nested scrollers, the usable height of each window. Generation, swiping, editing and a shrinking viewport (the keyboard's stand-in) were driven with the thread scrolled to the end and scrolled up. Tabletop: the chat, the tray, the sheet and every Story World tab, the same measures. What a browser cannot show (the real keyboard, touch feel, the back button, speed, the WebView) is on the device checklist (`phase5-plan-2026-12.md` §2).
+
+**Sound, as it is:** no page wider than the screen in either mode; no page errors. During a reply the thread follows it, and a reader who scrolls up is left there; another take follows its new text; an edit opens in place with the position kept. The launcher, the bookshelf and the chat options sheet are within reach and unchanged.
+
+**Repaired** (browser suite `src/phone.slow.ts`, run at checkpoints like the chaos suite):
+- **I-M1 · The Offstage ledger was sixty screens of one scroll.** At 390 px, unsealed: 31,337 px through a 489 px window; "Who knows what" alone 12,400 px, reached only by scrolling past every goal. Its long parts now fold, as "Its last runs" already did, each with its count; Goals open by default, the rest as last left (per viewer, in this browser). 6,700 px with Goals open. Nothing removed or reordered.
+- **I-M2 · A third of Story World on a phone was a heading that never moved.** The window was 734 px tall with 489 px of content: the flourish, title, date and two rows of tabs stayed fixed. On phones (≤ 600 px) the window now scrolls as one: the heading and date scroll away, the tabs (all six, wrapped as before) stay pinned at the top, and the close button stays beside them. A new tab starts at its own top. Desktop unchanged (seen at 1280 px).
+- **I-M3 · The keyboard opening hid the end of the thread.** A reader at the end was left 300 px above it when the viewport shrank. The thread now keeps a reader at the end at the end on any resize; one who has scrolled up is left where they are. Device check still needed: the WebView's own keyboard behaviour (checklist item 5).
+- **I-M4 · A reply's controls were 26 px targets 14 px apart** (Read aloud, Copy, Edit, Branch, Remove; Remove beside Branch). On touch screens each now answers a tap within 40 px, spaced so neighbours' reaches meet without overlapping. The drawn buttons are the same size; the row is a little wider-spaced.
+
+**Open, recorded (not changed):**
+- **I-M5 · Small targets elsewhere** (touch, under 36 × 32 px): the cast panel's Edit/Remove (23 px), the `+` tray's round buttons (34 px), the home list's Delete chat (28 px; it has Undo), classes' Edit/Delete (30 px), Story World's "No" on a proposal (24 × 33), the ledger's text buttons (Done, Give up, Remove, Now, Skip), the close button (30 px). Lower use than the reply's controls; a shared touch reach like I-M4 is the likely repair, taken one surface at a time with a device check.
+- **I-M6 · Reasoning scrolls inside the thread.** An opened "Thought for …" block is a 272 px scroller inside the thread's scroller. Whether that is awkward under a thumb is a device question (checklist item 4).
+- **I-M7 · Long Story World settings.** The Story World panel with its parts open is 4,584 px with 46 controls; reaching a model setting ("The Steward's model") takes the launcher, the panel and a long scroll. Recorded for the redesign rather than repaired here.
+- **I-M8 · Steps to the gossip tools.** Planting a rumour: date line → Offstage → Unseal → Plant a rumour (four taps, then the form). Reasonable for an author's tool that is sealed on purpose; no change.
+
+**For Phase 6 (design opportunities, not repairs):** a phone layout for Story World's heading (the flourish, title and date take ~190 px before the tabs); grouping "Who knows what" by rumour with its holders folded; a single reach and spacing rule for every icon button; the Story World settings panel split by system.
+
 ## 7 · The stale-server incident: review of every change made from its results
 
 During the rev-3 live tests, restarts failed with EADDRINUSE and the old server (pid 2611, code `aa35ddf`) kept answering. Steward rebuilds 2–4 and one Offstage run used old code. The root cause is I-P1. Each change made in response was reviewed against the database and git:

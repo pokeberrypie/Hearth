@@ -547,6 +547,7 @@ There is **no long-press and no right-click menu** anywhere in the app.
 - select · Careless Ordinary Careful Masterful · manner=Ser Arys Oakheart
 - select · Careless Ordinary Careful Masterful · manner=Ser Jaime Lannister
 - select · Careless Ordinary Careful Masterful · manner=Arwyn Oakheart
+- summary · Goals · Coming to you · News on its way to you · Threads, behind the scenes · What they made of it · Who knows what · What the story has been told · What they did (each a fold with its count; Goals open by default, the rest as last left; I-M1, added 20 Dec)
 - summary · Plant a rumour (sealed ledger, unsealed; D-0045, added 20 Dec)
 - input:text#wdPlantClaim · What it claims
 - input:text#wdPlantTo · Told to — someone, or a maid, a stable boy…

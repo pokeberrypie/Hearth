@@ -1234,6 +1234,11 @@ $("#scroll").addEventListener("scroll", () => {
   }, 140);
 }, { passive: true });
 
+// The thread made shorter — the phone's keyboard opening, a bar appearing above the composer — keeps a reader who was
+// at the end at the end, instead of leaving the last lines under the keyboard (I-M3). One who had scrolled up is left
+// where they were.
+new ResizeObserver(() => stick()).observe($("#scroll"));
+
 const initial = (n) => esc((n || "?").trim()[0] || "?").toUpperCase();
 
 function medallion(avatar, name, cls = "") {

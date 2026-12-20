@@ -219,10 +219,10 @@ function worldDialog() {
   d.className = "worlddialog";
   d.setAttribute("aria-labelledby", "worldHeading");
   d.innerHTML = `
+    <button class="ico" id="wdClose" title="Close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     <div class="wdhead">
       <div class="wdflourish" aria-hidden="true">✧</div>
       <h2 id="worldHeading">Story World</h2>
-      <button class="ico" id="wdClose" title="Close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </div>
     <div class="wddate">
       <svg class="wdmoon" viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="13"/><path id="wdMoonLit" d=""/></svg>
@@ -239,7 +239,13 @@ function worldDialog() {
   $("#wdClose").onclick = () => d.close();
   d.addEventListener("click", (e) => { if (e.target === d) d.close(); });
   for (const b of d.querySelectorAll(".wdtab")) {
-    b.onclick = () => { W.tab = b.dataset.tab; paintWorld(); };
+    b.onclick = () => {
+      W.tab = b.dataset.tab;
+      // On a phone the window scrolls as one, its tabs held at the top (I-M2): a new page starts at its own top.
+      const tabs = d.querySelector(".wdtabs");
+      if (d.scrollTop > tabs.offsetTop) d.scrollTop = tabs.offsetTop;
+      paintWorld();
+    };
   }
   return d;
 }
@@ -745,25 +751,35 @@ async function paintOffstage() {
       </div>${planted ? `<ul class="wdledger">${planted}</ul>` : ""}</details>`;
     const takes = (l.takes ?? []).map((k) => `<li><div><b>${txt(k.who)}</b>: “${txt(k.take)}”</div>${k.when ? `<div class="wdwhen">${txt(k.when)}</div>` : ""}</li>`).join("");
     const told = [...l.told.facts.map((f) => `<li>True now: ${txt(f.text)}</li>`), ...l.told.hooks.map((h) => `<li>Could be noticed: ${txt(h.text)}</li>`)].join("");
+    // Each long part folds, as "Its last runs" does: on a phone the whole ledger was sixty screens of one scroll, with
+    // no way to reach "Who knows what" but through every goal. Goals open by default; the rest as last left (I-M1).
+    const folds = (() => { try { return JSON.parse(localStorage.getItem("hearth.wdfolds") || "{}"); } catch { return {}; } })();
+    const fold = (id, kicker, n, inner, lead = "") => `<details class="wdfold" data-fold="${id}"${(folds[id] ?? id === "goals") ? " open" : ""}>
+      <summary><span class="wdkicker">${kicker}</span>${n ? ` <span class="wdcount">${n}</span>` : ""}</summary>${lead}${inner}</details>`;
     body.innerHTML = `${off}
       <div class="wdrow wdledgerbar"><span class="wdkicker">The ledger</span><button type="button" class="linkish" id="wdReseal">Seal it again</button></div>
       ${run}
-      <div class="wdrow"><span class="wdkicker">Goals</span>${ended ? `<button type="button" class="linkish" id="wdClearGoals">Clear ${ended} ended</button>` : ""}</div>
-      ${goals ? `<ul class="wdledger">${goals}</ul>` : `<p class="hint">None yet.</p>`}
+      ${fold("goals", "Goals", l.goals.length, goals ? `<ul class="wdledger">${goals}</ul>` : `<p class="hint">None yet.</p>`,
+        ended ? `<div class="wdrow"><span></span><button type="button" class="linkish" id="wdClearGoals">Clear ${ended} ended</button></div>` : "")}
       ${addGoal}${manner}
-      ${coming ? `<div class="wdkicker">Coming to you — it will play out in the story</div><ul class="wdledger">${coming}</ul>` : ""}
-      ${news ? `<div class="wdkicker">News on its way to you</div><ul class="wdledger">${news}</ul>` : ""}
-      ${threads ? `<div class="wdkicker">Threads, behind the scenes</div><ul class="wdledger">${threads}</ul>` : ""}
-      ${takes ? `<div class="wdkicker">What they made of it</div><ul class="wdledger">${takes}</ul>` : ""}
+      ${coming ? fold("coming", "Coming to you — it will play out in the story", (l.news ?? []).filter((n) => n.mode === "scene").length, `<ul class="wdledger">${coming}</ul>`) : ""}
+      ${news ? fold("news", "News on its way to you", (l.news ?? []).filter((n) => n.mode !== "scene").length, `<ul class="wdledger">${news}</ul>`) : ""}
+      ${threads ? fold("threads", "Threads, behind the scenes", (l.threads ?? []).length, `<ul class="wdledger">${threads}</ul>`) : ""}
+      ${takes ? fold("takes", "What they made of it", (l.takes ?? []).length, `<ul class="wdledger">${takes}</ul>`) : ""}
       ${plant}
-      ${whispers ? `<div class="wdrow"><span class="wdkicker">Who knows what</span>${l.untold ? `<button type="button" class="linkish" id="wdTidyWhispers" title="Rumours told across the realm, or to someone the teller had no reason to tell — and what was passed on from them">Clear ${l.untold} that couldn't have travelled</button>` : ""}</div><ul class="wdledger">${whispers}</ul>` : ""}
+      ${whispers ? fold("whispers", "Who knows what", groups.size, `<ul class="wdledger">${whispers}</ul>`,
+        l.untold ? `<div class="wdrow"><span></span><button type="button" class="linkish" id="wdTidyWhispers" title="Rumours told across the realm, or to someone the teller had no reason to tell — and what was passed on from them">Clear ${l.untold} that couldn't have travelled</button></div>` : "") : ""}
       ${(l.notPeople ?? []).length ? `<div class="wdkicker">Not people</div>
         <p class="hint">Left out of the world: they hear nothing, tell nothing, are blamed for nothing and want nothing.</p>
         <ul class="wdledger">${l.notPeople.map((n) => `<li class="wdrow"><span>${txt(n.who)} <span class="wdwhen">· ${n.byYou ? "you set them aside" : "Hearth read them as no one"}</span></span>
           <button type="button" class="linkish" data-someone="${txt(n.who)}">${n.byYou ? "Undo" : "They are a person"}</button></li>`).join("")}</ul>` : ""}
-      <div class="wdkicker">What the story has been told</div>${told ? `<ul class="wdledger">${told}</ul>` : `<p class="hint">Nothing yet.</p>`}
+      ${fold("told", "What the story has been told", l.told.facts.length + l.told.hooks.length, told ? `<ul class="wdledger">${told}</ul>` : `<p class="hint">Nothing yet.</p>`)}
       ${l.problem ? `<div class="wdhealth bad">The Offstage's last run failed, so nobody moved: <i>${txt(l.problem)}</i> If this keeps happening, try a different model under Story World settings → Living World → ⚙ The Offstage's model.</div>` : ""}
-      <div class="wdkicker">What they did</div>${acts ? `<ul class="wdledger">${acts}</ul>` : `<p class="hint">Nothing yet.</p>`}`;
+      ${fold("acts", "What they did", l.actions.filter((a) => a.outcome !== "routine").length, acts ? `<ul class="wdledger">${acts}</ul>` : `<p class="hint">Nothing yet.</p>`)}`;
+    for (const d of body.querySelectorAll("details.wdfold")) d.addEventListener("toggle", () => {
+      folds[d.dataset.fold] = d.open;
+      try { localStorage.setItem("hearth.wdfolds", JSON.stringify(folds)); } catch {}
+    });
   }
   $("#wdUnseal")?.addEventListener("click", () => { W.ledgerOpen = true; paintOffstage(); });
   for (const sel of body.querySelectorAll("[data-manner]")) {
