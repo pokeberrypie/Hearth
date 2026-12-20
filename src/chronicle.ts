@@ -560,7 +560,10 @@ export function alike(a: string, b: string): boolean {
   const x = norm(a), y = norm(b);
   if (!x || !y) return false;
   if (x === y || (Math.min(x.length, y.length) >= 12 && (x.includes(y) || y.includes(x)))) return true;
-  const words = (s: string) => new Set(s.split(" ").filter((w) => w.length > 3));
+  // Words of weight: three letters count ("man", "son", "oath") — only the little words that carry none do not (D-0038:
+  // "learn who the thin man answers to" and "… serves" are one aim).
+  const LIGHT = new Set(["the", "and", "for", "who", "his", "her", "its", "but", "not", "are", "was", "has", "had", "him", "she", "they", "with", "that", "this", "from", "into", "what", "when", "will", "them", "their"]);
+  const words = (s: string) => new Set(s.split(" ").filter((w) => w.length >= 3 && !LIGHT.has(w)));
   const A = words(x), B = words(y);
   if (A.size < 2 || B.size < 2) return false;
   const shared = [...A].filter((w) => B.has(w)).length;

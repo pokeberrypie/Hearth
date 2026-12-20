@@ -288,3 +288,13 @@ Only those R1–R12 leave open. Do not re-ask settled ones.
 - **Message reading: precision over coverage.** An ambiguous movement waits for clarification. Collective movement carries only established companions, never every member or the library. Being spoken to, written to, called for or remembered is not being here.
 - **The Steward** reads presence more fully in its existing call, without forcing here/away where the passage does not show it. A complete scene assessment can supersede earlier mistaken inferences; someone a partial update leaves out keeps their established state. No extra model calls; ordinary conversation never depends on the Steward being on.
 - **Tabletop:** addressed cards get their turns and follow-ups keep continuity, as in a story; initiative in structured encounters and the founding card's narrator role are kept. An absent card is never chosen merely because no present card is available. The founder narrating is not that character physically in the scene.
+
+### A18 · Aims, wherever their holders are (author, 20 December 2026; I-W24)
+
+- **Goals and ambitions stay active whether a character is here, away or of unknown whereabouts.** Present characters' dialogue, behaviour, decisions and private thoughts are shaped by them, and onstage events can change them.
+- **The Offstage is one way of pursuing aims outside the scene,** not a prerequisite for having or developing them.
+- **The Steward and the Offstage keep the same agenda entries.** No duplicate aims, contradictory updates or repeated processing of one event. Changes are evidence-based; there is no duty to invent ambitions; existing aims stay unless there is a meaningful reason. Edits, swipes, deletions and regenerations reconcile what was derived from the words.
+- **Whoever is being played is given their own active aims,** regardless of presence. That neither establishes presence nor grants knowledge.
+- **The founding card:** its personal aims apply when it acts as its own character, not to neutral narration or to its portrayal of other people. Narrator capacity and character capacity are distinguished; the founder is not permanently excluded.
+- **The daily assessment** must not silently lose significant developments earlier in a long in-story day; use recorded events rather than more context.
+- **With the Steward and the Offstage both off,** automatic aim development is off; existing aims still influence characters. No additional model calls.

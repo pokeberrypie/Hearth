@@ -112,7 +112,9 @@ for (const mode of ["story", "tabletop"] as const) describe(`${mode} mode`, () =
       db.query("INSERT INTO chronicle (id, chat_id, message_id, kind, subject, object, amount, title, source, visibility, created_at) VALUES (?, ?, 'rDoor', 'bond', ?, 'Yvenna Hightower', 5, ?, 'steward', 'table', ?)")
         .run(`b-${i}-${k}`, CH, n, k === 1 ? "sworn to her" : "trusts her more", 10 + i * 2 + k);
     const p = await prompt("g");
-    const drives = section(p, "What drives the people in the scene");
+    // Story: the Gamekeeper is a card of its own, played here, and named as speaking; at the table it narrates.
+    expect(p).toContain(mode === "story" ? "What drives The Gamekeeper, who is speaking now, and the people in the scene" : "What drives the people in the scene");
+    const drives = section(p, "What drives");
     expect(drives).toContain("keep Yvenna's letter safe");
     expect(drives).not.toContain("Queen's favour");
     expect(drives).not.toContain("Lady Sansa");
@@ -167,7 +169,10 @@ for (const mode of ["story", "tabletop"] as const) describe(`${mode} mode`, () =
     await stewardTurn(CH);
     const asked = JSON.stringify(sent.find((b) => JSON.stringify(b.messages).includes("You keep the records"))?.messages ?? "");
     expect(asked).toContain("WHO for each of these");
-    if (mode === "tabletop") expect(asked).not.toMatch(/WHO for each of these[^.]*The Gamekeeper/);
+    // At the table the founding card is asked about as the character it also is, with narrating set apart (D-0038).
+    expect(asked).toMatch(/WHO for each of these[^.]*The Gamekeeper/);
+    if (mode === "tabletop") expect(asked).toContain("The Gamekeeper also narrates this story");
+    else expect(asked).not.toContain("also narrates");
     // Brienne in; Arys back to unknown (not away); Jaime, left out of it, still elsewhere.
     expect(where()).toEqual({ [J]: "away", [A]: "unknown", [B]: "here" });
     const row = entries().find((e) => e.kind === "presence");

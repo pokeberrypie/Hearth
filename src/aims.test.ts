@@ -1,0 +1,248 @@
+/**
+ * Aims, wherever their holders are (D-0038). One ledger of agenda entries, kept by the Steward from the story's own
+ * words and by the Offstage alike; the aims of whoever is being played given to them, here or not; the founding card's
+ * own aims when it is that character, not when it narrates; and the daily reading told what a long day held.
+ *
+ *   bun test src/aims.test.ts
+ */
+import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { db, setSettings, wipe } from "./test-support";
+
+const { app, presenceOf, stewardTurn, offstageTurn, castWantsOf, forgetPresence } = await import("./index");
+
+const HOME = { incoming: { socket: { remoteAddress: "127.0.0.1" } } };
+const ask = (path: string, init: RequestInit = {}) => app.fetch(new Request(`http://home.test${path}`, init), HOME);
+const send = (path: string, method: string, body?: unknown) =>
+  ask(path, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+
+const realFetch = globalThis.fetch;
+let sent: any[] = [];
+let stewardAnswer = "";
+let wantsAnswer = "";
+let takesAnswer = "";
+beforeEach(() => {
+  sent = []; stewardAnswer = ""; wantsAnswer = ""; takesAnswer = "";
+  globalThis.fetch = (async (_u: any, init: any) => {
+    const body = JSON.parse(init.body);
+    const all = JSON.stringify(body.messages);
+    const say = (content: string) => Response.json({ choices: [{ message: { content } }] });
+    if (all.includes("list the people it names who matter")) return say("NONE");
+    sent.push(body);
+    if (all.includes("You keep the records")) return say(stewardAnswer || "NONE");
+    if (all.includes("say what each of its people wants")) return say(wantsAnswer || "NONE");
+    if (all.includes("privately makes of what just happened")) return say(takesAnswer || "NONE");
+    return say("NONE");
+  }) as any;
+});
+afterAll(() => { globalThis.fetch = realFetch; });
+
+const CH = "ch";
+const J = "Ser Jaime Lannister", A = "Ser Arys Oakheart", B = "Brienne of Tarth", G = "The Gamekeeper";
+const LETTER = "keep Yvenna's letter safe";
+let t = 100;
+
+function seed(mode: "story" | "tabletop", more: Record<string, string> = {}) {
+  wipe();
+  forgetPresence();
+  t = 100;
+  setSettings({ mode, story_world: "1", steward_on: "0", steward_every: "1", offstage_level: "off", scene_takes: "0", gossip_level: "court",
+    provider: "openrouter", key_openrouter: "sk-proxy", model: "story/model", ...more });
+  for (const [id, name, d] of [["g", G, "Runs the table."], ["j", J, "Lord Commander, one-handed."], ["a", A, "A gentle knight."], ["b", B, "A knight of Tarth."]])
+    db.query("INSERT INTO characters (id, name, description, created_at) VALUES (?, ?, ?, 1)").run(id, name, d);
+  db.query("INSERT INTO personas (id, name, created_at) VALUES ('y', 'Yvenna Hightower', 1)").run();
+  db.query("INSERT INTO chats (id, character_id, title, created_at, updated_at, is_group, turn_order, persona_id, location) VALUES (?, 'g', 'The Roseroad', 1, 1, 1, '', 'y', 'the taproom of the inn at the Honeywine ford')").run(CH);
+  db.query("INSERT INTO chat_members (id, chat_id, character_id, position, muted) VALUES ('x0', ?, 'g', 0, 0), ('x1', ?, 'j', 1, 0), ('x2', ?, 'a', 2, 0), ('x3', ?, 'b', 3, 0)").run(CH, CH, CH, CH);
+  aim("aim-arys", A, LETTER);
+  aim("aim-jaime", J, "win back the Queen's favour");
+  aim("aim-g", G, "see the old forest replanted");
+  reply("j", J, "*Jaime grins at the gate.* Bitterbridge by dark.", "r1");
+  player("*Yvenna steps into the taproom of the inn at the Honeywine ford with Arys.*", "u1");
+  reply("a", A, "*Arys takes the door, watching the room.*", "r2");
+}
+function aim(id: string, who: string, goal: string) {
+  db.query("INSERT INTO chronicle (id, chat_id, kind, subject, title, source, visibility, created_at) VALUES (?, ?, 'agenda', ?, ?, 'offstage', 'private', 2)").run(id, CH, who, goal);
+}
+function player(content: string, id = `u${t}`) {
+  db.query("INSERT INTO messages (id, chat_id, role, name, content, created_at) VALUES (?, ?, 'user', 'Yvenna Hightower', ?, ?)").run(id, CH, content, ++t);
+}
+function reply(characterId: string | null, name: string, content: string, id = `r${t}`) {
+  db.query("INSERT INTO messages (id, chat_id, role, name, content, created_at, character_id, swipes, swipe_index) VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?, 0)")
+    .run(id, CH, name, content, ++t, characterId, JSON.stringify([content]));
+}
+const chat = () => db.query("SELECT * FROM chats WHERE id = ?").get(CH) as any;
+const entries = () => db.query("SELECT * FROM chronicle WHERE chat_id = ?").all(CH) as any[];
+/** The ledger as the Story World panel shows it: one source for both systems. */
+const goals = async () => ((await (await ask(`/api/chats/${CH}/offstage`)).json()).goals ?? []) as { id: string; who: string; goal: string; status: string; source: string }[];
+const statusOf = async (id: string) => (await goals()).find((g) => g.id === id)?.status;
+const prompt = async (speaker: string) => JSON.stringify(await (await send(`/api/chats/${CH}/inspect`, "POST", { mode: "reply", guide: "", content: "", speaker })).json()).replace(/\\n/g, "\n");
+const drives = (p: string) => (p.split("What drives")[1] ?? "").split(/\n\n|\n# /)[0];
+const stewardAsked = () => JSON.stringify(sent.find((b) => JSON.stringify(b.messages).includes("You keep the records"))?.messages ?? "");
+const readAgain = () => db.query("UPDATE chats SET steward_at = 0 WHERE id = ?").run(CH);
+
+for (const mode of ["story", "tabletop"] as const) describe(`${mode} mode`, () => {
+  describe("the Steward keeps the same ledger as the Offstage", () => {
+    test("it is shown the aims held and who may take one up, and ends one only on the story's words", async () => {
+      seed(mode, { steward_on: "1" });
+      reply("a", A, "*Arys presses the sealed letter into Lord Leyton's own hand. It is delivered, and safe.*", "r3");
+      stewardAnswer = `AIM | achieved | 1 | "Arys presses the sealed letter into Lord Leyton's own hand"`;
+      await stewardTurn(CH);
+      const asked = stewardAsked();
+      expect(asked).toContain(`1. ${A}: ${LETTER}`);
+      expect(asked).toContain("Most parts change no aim");
+      // Wherever they are: Jaime, away, and Brienne, never seen, may take up an aim too.
+      expect(asked).toMatch(new RegExp(`AIM new only when one of these people[^.]*${J}[^.]*${B}`));
+      expect(await statusOf("aim-arys")).toBe("achieved");
+      expect(await statusOf("aim-jaime")).toBe("active");
+      const row = entries().find((e) => e.kind === "agenda" && e.source === "steward");
+      expect(row.message_id).toBe("r3");
+    });
+
+    test("an aim is taken up by someone away, once — read again, the same reading is not counted twice", async () => {
+      seed(mode, { steward_on: "1" });
+      player("*A rider brings word: at Bitterbridge, Jaime swears he will see the Kingslayer's name made clean before he dies.*", "u2");
+      stewardAnswer = `AIM | new | ${J} | clear his name | the oath he swore | "Jaime swears he will see the Kingslayer's name made clean before he dies"`;
+      await stewardTurn(CH);
+      readAgain();
+      await stewardTurn(CH);
+      const held = (await goals()).filter((g) => g.who === J && g.status === "active");
+      expect(held.map((g) => g.goal).sort()).toEqual(["clear his name", "win back the Queen's favour"]);
+      // Reading where someone is takes nothing from the aim: Jaime is still away.
+      expect(presenceOf(chat(), entries())(J)).toBe("away");
+    });
+
+    test("no duplicate of an aim already held, nothing unquoted, nobody outside the chat's own characters, and silence changes nothing", async () => {
+      seed(mode, { steward_on: "1" });
+      reply("a", A, "*Arys touches the letter at his breast. He will keep it safe, whatever comes.*", "r3");
+      stewardAnswer = [
+        `AIM | new | ${A} | keep the letter safe | his oath | "He will keep it safe, whatever comes"`,
+        `AIM | new | ${B} | find Lady Sansa | duty | "words that are in no story at all, anywhere"`,
+        `AIM | new | Yvenna Hightower | marry well | ambition | "He will keep it safe, whatever comes"`,
+      ].join("\n");
+      await stewardTurn(CH);
+      expect((await goals()).filter((g) => g.status === "active")).toHaveLength(3);
+      stewardAnswer = "NONE";
+      reply("a", A, "*The fire burns low.*");
+      await stewardTurn(CH);
+      expect((await goals()).filter((g) => g.status === "active").map((g) => g.id).sort()).toEqual(["aim-arys", "aim-g", "aim-jaime"]);
+    });
+
+    test("the private reactions that follow in the same turn do not add the aim the Steward has just recorded", async () => {
+      seed(mode, { steward_on: "1", scene_takes: "1" });
+      reply("a", A, "*Arys looks at the stair. He will learn who the thin man answers to, before the letter is shown.*", "r3");
+      stewardAnswer = [`EVENT | Arys eyes the stair | ${A} | "Arys looks at the stair"`,
+        `AIM | new | ${A} | learn who the thin man answers to | caution | "He will learn who the thin man answers to"`].join("\n");
+      takesAnswer = `TAKE | ${A} | The thin man worries him.\nAIM | ${A} | learn who the thin man serves | the letter`;
+      await stewardTurn(CH);
+      expect(sent.some((b) => JSON.stringify(b.messages).includes("privately makes of what just happened"))).toBe(true);
+      expect((await goals()).filter((g) => g.who === A && g.status === "active" && /thin man/.test(g.goal))).toHaveLength(1);
+    });
+
+    test("an aim the Offstage has already ended is not ended again the other way", async () => {
+      seed(mode, { steward_on: "1" });
+      db.query("INSERT INTO chronicle (id, chat_id, kind, subject, title, data, source, visibility, created_at) VALUES ('end', ?, 'agenda', ?, '', ?, 'offstage', 'private', 3)")
+        .run(CH, A, JSON.stringify({ of: "aim-arys", status: "abandoned" }));
+      reply("a", A, "*Arys presses the sealed letter into Lord Leyton's own hand.*", "r3");
+      // Offered as held — the Steward is shown only active aims, so its number now names another.
+      stewardAnswer = `AIM | achieved | 1 | "Arys presses the sealed letter into Lord Leyton's own hand"`;
+      await stewardTurn(CH);
+      expect(stewardAsked()).not.toContain(LETTER);
+      expect(await statusOf("aim-arys")).toBe("abandoned");
+    });
+
+    test("edits, swipes, deletions and regenerations take back what the words gave", async () => {
+      // At the table the words are rewritten only where the table allows it (tabletop_edits); locked, nothing moves.
+      for (const change of ["locked", "edit", "swipe", "delete"] as const) {
+        if (change === "locked" && mode === "story") continue;
+        seed(mode, { steward_on: "1", tabletop_edits: change === "locked" ? "0" : "1" });
+        reply("a", A, "*Arys presses the sealed letter into Lord Leyton's own hand.*", "r3");
+        player("*Yvenna watches, and Jaime, far off, swears to see the Kingslayer's name made clean.*", "u3");
+        stewardAnswer = [`AIM | achieved | 1 | "Arys presses the sealed letter into Lord Leyton's own hand"`,
+          `AIM | new | ${J} | clear his name | an oath | "Jaime, far off, swears to see the Kingslayer's name made clean"`].join("\n");
+        await stewardTurn(CH);
+        expect(await statusOf("aim-arys")).toBe("achieved");
+        if (change === "edit" || change === "locked") await send("/api/messages/r3", "PUT", { content: "*Arys keeps the letter a while longer.*" });
+        if (change === "locked") { expect(await statusOf("aim-arys")).toBe("achieved"); continue; }
+        if (change === "swipe") {
+          db.query("UPDATE messages SET swipes = ? WHERE id = 'r3'").run(JSON.stringify(["*Arys presses the sealed letter into Lord Leyton's own hand.*", "*Arys keeps the letter a while longer.*"]));
+          await send("/api/messages/r3/swipe", "POST", { index: 1 });
+        }
+        if (change === "delete") await send("/api/messages/r3", "DELETE");
+        // The aim the changed words ended is held again; the one taken up in words that stand is still taken up.
+        expect(await statusOf("aim-arys")).toBe("active");
+        expect((await goals()).some((g) => g.goal === "clear his name" && g.status === "active")).toBe(true);
+      }
+    });
+  });
+
+  describe("aims played wherever their holder is", () => {
+    test("the card being played is given its own aims, here or not, without being placed or told anything", async () => {
+      seed(mode);
+      db.query("INSERT INTO chronicle (id, chat_id, kind, title, source, visibility, created_at, day) VALUES ('ev', ?, 'event', 'a rider went north', 'offstage', 'private', 1, 0)").run(CH);
+      db.query("INSERT INTO chronicle (id, chat_id, kind, subject, title, data, source, visibility, created_at, day) VALUES ('k', ?, 'knows', ?, 'a rider went north with a sealed letter', ?, 'offstage', 'private', 3, 0)")
+        .run(CH, A, JSON.stringify({ of: "ev", source: "told", from: "a carter", distortion: 0, blames: "", spreads: true, day: 0, by: ["a carter"], at: "King's Landing" }));
+      const p = await prompt("j");
+      expect(p).toContain(`What drives ${J}, who is speaking now, and the people in the scene`);
+      expect(drives(p)).toContain("win back the Queen's favour");
+      expect(drives(p)).toContain(LETTER);
+      expect(presenceOf(chat(), entries())(J)).toBe("away");
+      // No one else's aim is his, and nobody here learns his: Brienne's world and the Gamekeeper's stay their own.
+      expect(drives(p)).not.toContain("old forest");
+      expect(p).toContain("Elsewhere now, or not known to be here");
+    });
+
+    test("with the Steward and the Offstage both off, aims still drive whoever is played; nothing new is read", async () => {
+      seed(mode);
+      expect(drives(await prompt("a"))).toContain(LETTER);
+      await stewardTurn(CH);
+      await offstageTurn(CH);
+      expect(sent.filter((b) => !b.stream)).toEqual([]);
+    });
+  });
+});
+
+describe("the founding card: narrator or itself", () => {
+  test("at the table, narrating carries none of its own aims, and its narration does not place it", async () => {
+    seed("tabletop");
+    reply("g", G, "The fire gutters; the innkeeper sets down two cups.");
+    const p = await prompt("g");
+    expect(p).not.toContain("old forest");
+    expect(presenceOf(chat(), entries())(G)).toBe("unknown");
+  });
+
+  test("at the table, once the story brings the Gamekeeper in as a person, its own aims are played", async () => {
+    seed("tabletop");
+    player("\"Sit with us,\" she says, and The Gamekeeper joins us at the hearth.");
+    expect(presenceOf(chat(), entries())(G)).toBe("here");
+    expect(drives(await prompt("a"))).toContain("old forest");
+  });
+
+  test("in a story the same card is only itself: speaking, its aims are its own", async () => {
+    seed("story");
+    expect(drives(await prompt("g"))).toContain("old forest");
+  });
+});
+
+describe("the daily reading of what the cast want", () => {
+  test("is told what was recorded earlier in a long day, beyond its last ten messages, and not twice", async () => {
+    seed("story", { offstage_level: "balanced" });
+    db.query("INSERT INTO chronicle (id, chat_id, message_id, kind, title, source, visibility, created_at, day) VALUES ('oath', ?, 'r1', 'event', 'Jaime swears an oath to Yvenna at the gate', 'steward', 'table', 5, 0)").run(CH);
+    db.query("INSERT INTO chronicle (id, chat_id, message_id, kind, title, source, visibility, created_at, day) VALUES ('door', ?, 'r2', 'event', 'Arys bars the taproom door', 'steward', 'table', 6, 0)").run(CH);
+    db.query("INSERT INTO chronicle (id, chat_id, kind, title, source, visibility, created_at, day) VALUES ('plot', ?, 'event', 'Cersei sends a rider in secret', 'offstage', 'private', 7, 0)").run(CH);
+    for (let i = 0; i < 10; i++) { player(`*She waits.* (${i})`); reply("a", A, `*Arys waits too.* (${i})`); }
+    await castWantsOf(CH);
+    const asked = JSON.stringify(sent.find((b) => JSON.stringify(b.messages).includes("say what each of its people wants"))?.messages ?? "");
+    expect(asked).toContain("Earlier, since yesterday, as the story's record has it");
+    expect(asked).toContain("Jaime swears an oath to Yvenna at the gate");
+    expect(asked).toContain("Arys bars the taproom door");
+    // A plan made offstage is not the story's record, and stays out of it.
+    expect(asked).not.toContain("Cersei sends a rider");
+  });
+
+  test("leaves out what its ten messages already show", async () => {
+    seed("story", { offstage_level: "balanced" });
+    db.query("INSERT INTO chronicle (id, chat_id, message_id, kind, title, source, visibility, created_at, day) VALUES ('door', ?, 'r2', 'event', 'Arys bars the taproom door', 'steward', 'table', 6, 0)").run(CH);
+    await castWantsOf(CH);
+    const asked = JSON.stringify(sent.find((b) => JSON.stringify(b.messages).includes("say what each of its people wants"))?.messages ?? "");
+    expect(asked).not.toContain("Earlier, since yesterday");
+  });
+});

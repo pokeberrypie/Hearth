@@ -4109,7 +4109,10 @@ ${DICE_BRIEF}` : DICE_BRIEF;
   const tale = taleBrief(chat.id);
   // And the record of what is so: the date, and how everyone is.
   const remembered: { value?: ReturnType<typeof recall> } = {};
-  const storyWorld = worldBrief(chat, s, history, remembered, replacing);
+  // Whose own aims are played this turn (D-0038): the speaking card's, wherever it is — not the storyteller's, and at
+  // the table not the founding card's, whose reply is the narrator's.
+  const played = (char as any)?.id && !(s.mode === "tabletop" && (char as any).id === chat.character_id) ? String(char.name ?? "") : "";
+  const storyWorld = worldBrief(chat, s, history, remembered, replacing, played);
 
   if (s.mode === "tabletop") {
     const table: string[] = [];
@@ -4940,7 +4943,9 @@ function worldBrief(chat: any, s: Record<string, string>, history?: { id: string
   /** Filled with what was remembered and why, for the prompt inspector. */
   remembered?: { value?: ReturnType<typeof recall> },
   /** A swipe: the take it replaces, whose world is not this take's to be written from. */
-  replacing: string | null = null): string | null {
+  replacing: string | null = null,
+  /** The character being played this turn, whose own aims are given wherever they are (D-0038). */
+  played = ""): string | null {
   // Story World off: a plain story, with nothing of it in the prompt.
   if (s.story_world === "0") return null;
   const cal = calendarOf(chat.id);
@@ -4988,7 +4993,7 @@ function worldBrief(chat: any, s: Record<string, string>, history?: { id: string
   const memory = rememberFor(chat, s, entries, cal, open.map((t) => t.title), history);
   if (remembered) remembered.value = memory;
   add(5, ...recallBrief(memory));
-  for (const line of offstageBrief(chat.id, entries)) {
+  for (const line of offstageBrief(chat.id, entries, played)) {
     add(line.startsWith("Bring this into the story now") ? 0 : line.startsWith("News reaches") ? 1
       : line.startsWith("What drives") || line.startsWith("What the people here have privately") || line.startsWith("What some of the people here") ? 4 : 6, line);
   }
@@ -5974,6 +5979,13 @@ export async function castWantsOf(chatId: string): Promise<{ goals: number; ende
   // scene's, and goes with it when it is swiped. A goal "achieved" in a take nobody kept was never achieved.
   const from = recent.at(-1)?.id ?? null;
   const recap = latestRecap(chat);
+  // What else the day held (D-0038): it reads the last ten messages, and a long day's earlier turns — an oath sworn
+  // at noon, a rival killed in the morning — were lost to it. Not more of the story, but what the record already
+  // keeps of it: the events read from the story since yesterday, outside those ten. The latest twelve.
+  const shown = new Set(recent.map((r: any) => r.id));
+  const earlier = liveEntries(entries).filter((e) => e.kind === "event" && ["steward", "narrator", "user"].includes(e.source)
+    && (e.day ?? at.day) >= at.day - 1 && !(e.message_id && shown.has(e.message_id)) && String(e.title ?? "").trim())
+    .sort((a, b) => a.created_at - b.created_at).slice(-12);
   const lineFor = (m: any) => {
     const theirs = active.filter((g) => g.who === m.name);
     const where = (status[m.name] as any)?.location?.title;
@@ -5986,6 +5998,7 @@ export async function castWantsOf(chatId: string): Promise<{ goals: number; ende
   const system = "You read a story and say what each of its people wants: the aims they are working toward over days, from who they are and where they stand. You never continue the story and never explain yourself.";
   const prompt = [
     recap ? `How things stood, from the story's latest recap:\n${recap.content.replace(/\s+/g, " ").slice(0, 1500)}` : "",
+    earlier.length ? `Earlier, since yesterday, as the story's record has it:\n${earlier.map((e) => `- ${clip(e.title, 160)}${e.body ? ` (${clip(e.body, 120)})` : ""}`).join("\n")}` : "",
     `Where the story is now:\n\n${recent.map((r: any, i: number, all: any[]) => `${r.name ? `${r.name}: ` : ""}${trimmed(storyOnly(readAs("offstage", r, all.length - 1 - i)), 600)}`).join("\n\n")}`,
     `The player's character: ${player || "the player"} — never someone you choose for.`,
     `The people:\n${members.map(lineFor).join("\n")}`,
@@ -7107,9 +7120,10 @@ function sameSpot(a: string, b: string): boolean {
 
 /** Whose whereabouts the Steward assesses (A17): the chat's own characters, not muted, and not the table's narrator. */
 function presenceAsked(chat: any): string[] {
-  const narrator = narratorCardOf(chat);
+  // At the table the founding card is asked about too, as the character it also is (D-0038): its narrating is set
+  // apart in the Steward's rules, and its own replies establish nothing (see presenceOf).
   const player = whoAmI(chat.persona_id)?.name ?? "";
-  return (membersOf(chat) as any[]).filter((m) => m.name && !m.muted && m.name !== narrator && m.name !== player).map((m) => String(m.name));
+  return (membersOf(chat) as any[]).filter((m) => m.name && !m.muted && m.name !== player).map((m) => String(m.name));
 }
 
 /** At the table the founding card tells the story: its replies are the narrator's, not that character in the room. */
@@ -7195,7 +7209,8 @@ export function presenceOf(chat: any, entries: ChronicleEntry[], replacing: stri
     }
     apply(byMessage.get(i));
   });
-  if (narrator) state.delete(narrator);
+  // The founding card at the table is here only on the story's evidence of the character itself — joined, placed by
+  // the Steward — never on its own replies, which are the narrator's (D-0038).
   return (name: string) => (name === player ? "here" : state.get(name) ?? "unknown");
 }
 
@@ -7378,7 +7393,7 @@ function messagesUntilMidday(chatId: string, since?: number): number {
  * noticed, and a threat let in as a scene. Never a name with a secret, never
  * a plan — those are in the ledger, and the ledger is not in the prompt.
  */
-function offstageBrief(chatId: string, entries: ChronicleEntry[]): string[] {
+function offstageBrief(chatId: string, entries: ChronicleEntry[], played = ""): string[] {
   const live = liveEntries(entries);
   const day = clockOf(calendarOf(chatId), entries).day;
   // A "fact" of a word or two ("Word") is a model's answer broken off, not something true in the world.
@@ -7426,12 +7441,16 @@ function offstageBrief(chatId: string, entries: ChronicleEntry[]): string[] {
     const chat = db.query("SELECT * FROM chats WHERE id = ?").get(chatId) as any;
     const isHere = chat ? inScene(chat, entries) : () => false;
     const here = new Set(chat ? (membersOf(chat) as any[]).filter((m) => !m.muted && isHere(m.name)).map((m) => m.name) : []);
+    // And whoever is being played this turn, wherever they are: their own aims, which neither place them in the scene
+    // nor tell anyone else of them (D-0038).
+    const apart = !!played && !here.has(played);
+    if (played) here.add(played);
     const drives = agendasOf(entries).filter((g) => g.status === "active" && here.has(g.who)).slice(0, 8);
     if (drives.length) {
       // Each aim is its holder's alone (I-W8): in a group, nobody acts on another's. Written as "X's aim: …", which reads
       // whether the aim was given as "to watch the column" or "Watch the column" (I-W10).
       const several = new Set(drives.map((g) => g.who)).size > 1;
-      out.push(`What drives the people in the scene — their own aims, which the player's character does not know${several ? ". Each is known only to the one who holds it: nobody else here knows it, and nobody acts on another's — it is for you to play through its holder" : ""}. They pursue them: when there is an opening, they take a step toward what they want — ask, push, steer, bargain, slip away, scheme — rather than wait on the player. Let it show in what they do and say; never state it in the telling, and never have them confess it unless the moment truly draws it out: ${drives.map((g) => `${g.who}'s aim${several ? ", theirs alone" : ""}: ${g.goal.replace(/^\s*(?:to\s+)?/i, "").replace(/\.$/, "")}${g.why ? ` (${g.why})` : ""}`).join("; ")}.`);
+      out.push(`What drives ${apart ? `${played}, who is speaking now${here.size > 1 ? ", and the people in the scene" : ""}` : "the people in the scene"} — their own aims, which the player's character does not know${several ? ". Each is known only to the one who holds it: nobody else here knows it, and nobody acts on another's — it is for you to play through its holder" : ""}. They pursue them: when there is an opening, they take a step toward what they want — ask, push, steer, bargain, slip away, scheme — rather than wait on the player. Let it show in what they do and say; never state it in the telling, and never have them confess it unless the moment truly draws it out: ${drives.map((g) => `${g.who}'s aim${several ? ", theirs alone" : ""}: ${g.goal.replace(/^\s*(?:to\s+)?/i, "").replace(/\.$/, "")}${g.why ? ` (${g.why})` : ""}`).join("; ")}.`);
     }
     // What they made of what has happened here: the latest take of each, while it is fresh.
     const takes = new Map<string, string>();
@@ -8297,9 +8316,17 @@ async function stewardRunNow(chat: any, rows: any[], s: Record<string, string>) 
     ? { title: planned.title, ending: planned.ending.trim() || planned.purpose.trim() || "its purpose is fulfilled",
         ahead: scenesAhead(taleBook!, taleMark!).slice(0, 8) }
     : undefined;
+  // Aims (D-0038): those held as the world stood before these messages — the one ledger the Offstage keeps too — and
+  // who may take up a new one: the chat's own characters, wherever they are. The latest twelve, numbered.
+  const player = whoAmI(chat.persona_id)?.name ?? "";
+  const dead = deadIn(before);
+  const aimsAsked = {
+    aims: agendasOf(before).filter((g) => g.status === "active" && g.who && g.who !== player && !dead.has(g.who)).slice(-12).map((g) => ({ id: g.id, who: g.who, goal: g.goal })),
+    aimHolders: (membersOf(chat) as any[]).map((m) => String(m.name ?? "")).filter((n) => n && n !== player && !dead.has(n)),
+  };
   const conn = stewardConnection(s);
   const start = clockOf(cal, before);
-  const req = stewardRequest(conn.model, people, formatDate(cal, start), passages, { tracking, factions: groups, threads, surfacing, scene, world: getSettings().mode !== "tabletop", presence: presenceAsked(chat) });
+  const req = stewardRequest(conn.model, people, formatDate(cal, start), passages, { tracking, factions: groups, threads, surfacing, scene, world: getSettings().mode !== "tabletop", presence: presenceAsked(chat), narrator: narratorCardOf(chat) || undefined, ...aimsAsked });
 
   let said = "";
   let thought = "";
@@ -8344,7 +8371,7 @@ async function stewardRunNow(chat: any, rows: any[], s: Record<string, string>) 
   };
   const checked = problem
     ? { claims: [] as Claim[], dropped: [], none: false, noise: 0 }
-    : checkAnswer(said, passages, people, cal, start, limits, { tracking, factions: groups, threads, surfacing, scene, world: getSettings().mode !== "tabletop", presence: presenceAsked(chat) });
+    : checkAnswer(said, passages, people, cal, start, limits, { tracking, factions: groups, threads, surfacing, scene, world: getSettings().mode !== "tabletop", presence: presenceAsked(chat), narrator: narratorCardOf(chat) || undefined, ...aimsAsked });
   if (!problem && !checked.claims.length && !checked.none) problem = "Nothing in the answer could be used.";
   // A reading that failed has not read these messages: they are read again next time, not skipped for good.
   if (problem) db.query("UPDATE chats SET steward_at = ? WHERE id = ? AND steward_at = ?").run(readFrom, chat.id, upTo);
@@ -8368,7 +8395,7 @@ async function stewardRunNow(chat: any, rows: any[], s: Record<string, string>) 
     const timed = new Set(liveEntries(chronicleOf(chat.id))
       .filter((e) => e.kind === "time" && e.source !== "steward" && e.message_id).map((e) => e.message_id));
     // In story order, and within one message: time first, then what happened, then how everyone is after it.
-    const rank = { time: 0, person: 1, event: 1, status: 2, death: 2, bond: 3, faction: 4, standing: 4, thread: 5, scene: 6, place: 7, who: 8 } as const;
+    const rank = { time: 0, person: 1, event: 1, status: 2, death: 2, bond: 3, faction: 4, standing: 4, thread: 5, scene: 6, place: 7, who: 8, aim: 9 } as const;
     const story = [...checked.claims].filter((c) => !(c.kind === "time" && timed.has(c.message_id))).sort((a, b) =>
       order.get(a.message_id)! - order.get(b.message_id)! || rank[a.kind] - rank[b.kind]);
     let at = start;
@@ -8433,6 +8460,20 @@ async function stewardRunNow(chat: any, rows: any[], s: Record<string, string>) 
       } else if (claim.kind === "who") {
         // Gathered below into one reading of who is where, at its message (A17).
         continue;
+      } else if (claim.kind === "aim") {
+        // The one ledger (D-0038), checked as it stands now, with what this reading has already written: an aim that
+        // has ended since — by the Offstage, by hand — is not ended again, and an aim its holder already has, or has
+        // just been given, is not given twice.
+        const ledger = agendasOf([...chronicleOf(chat.id), ...entries]);
+        const base = { message_id: claim.message_id, day: at.day, minute: at.minute, source: "steward", visibility: "private" as const, evidence: claim.evidence, created_at: t++ };
+        if (claim.change === "new") {
+          if (ledger.some((g) => g.status === "active" && g.who === claim.subject && alike(g.goal, claim.goal!))) continue;
+          entries.push(normaliseChronicleEntry({ ...base, id: uid(), kind: "agenda", subject: claim.subject, title: claim.goal!, body: claim.why ?? "" }));
+        } else {
+          if (!ledger.some((g) => g.id === claim.aim && g.status === "active")) continue;
+          entries.push(normaliseChronicleEntry({ ...base, id: uid(), kind: "agenda", subject: claim.subject, title: "",
+            data: { of: claim.aim, status: claim.change, how: clip(claim.evidence, 200) } }));
+        }
       } else if (claim.kind === "person") {
         // Into the running cast, which is the one list of people the story has met or knows of — not a second one.
         castPerson(chat.id, claim);

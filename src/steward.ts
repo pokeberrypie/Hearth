@@ -68,7 +68,12 @@ export type Claim =
   /** Where the scene now is (Story mode; at the table the narrator marks it). */
   | { kind: "place"; where: string; evidence: string; message_id: string }
   /** Where one of the chat's own characters is, physically (A17): here or away on the story's words, or unsure. */
-  | { kind: "who"; subject: string; state: "here" | "away" | "unsure"; evidence: string; message_id: string };
+  | { kind: "who"; subject: string; state: "here" | "away" | "unsure"; evidence: string; message_id: string }
+  /**
+   * An aim moved by the story itself (D-0038): one held already achieved or dropped, by its id; or a new one taken up
+   * openly by one of the chat's own characters. The same agenda entries the Offstage keeps.
+   */
+  | { kind: "aim"; change: "achieved" | "dropped" | "new"; subject: string; aim?: string; goal?: string; why?: string; evidence: string; message_id: string };
 
 export type Dropped = { line: string; why: string };
 
@@ -103,6 +108,17 @@ export type Options = {
    * here or away with a quote, or unsure. In both modes; at the table not the narrator.
    */
   presence?: string[];
+  /**
+   * At the table, the founding card: it narrates, and it is also a character of its own. Asked about like the others,
+   * with narrating set apart from being there.
+   */
+  narrator?: string;
+  /**
+   * Aims (D-0038): those held now, numbered in this order, and who may take up a new one — the chat's own characters.
+   * Absent, nothing about aims is asked.
+   */
+  aims?: { id: string; who: string; goal: string }[];
+  aimHolders?: string[];
 };
 
 /**
@@ -163,6 +179,10 @@ export function stewardSystem(o: Options = { tracking: true }): string {
     'THREAD | open or settled | a short name for it | "the exact words from the story that show it"',
     ...(o.world ? ['PLACE | where the scene is now, in a few words | "the exact words from the story that show it"'] : []),
     ...(o.presence?.length ? ['WHO | person number | here or away | "the exact words from the story that show it"', "WHO | person number | unsure"] : []),
+    ...(o.aimHolders?.length ? [
+      ...(o.aims?.length ? ['AIM | achieved or dropped | aim number | "the exact words from the story that show it"'] : []),
+      'AIM | new | person number | what they now mean to bring about, in a few words | why, from where they stand | "the exact words from the story that show it"',
+    ] : []),
     ...(o.world && o.factions?.length ? ['STANDING | a faction already known | + or - | "the exact words from the story that show it"'] : []),
     ...(o.scene ? ['SCENE | done | "the exact words from the story that show the planned scene has reached its end"'] : []),
     ...(o.scene?.ahead?.length ? ['SCENE | number of a scene planned later | "the exact words from the story that show the story is now in that scene"'] : []),
@@ -182,6 +202,11 @@ export function stewardSystem(o: Options = { tracking: true }): string {
     "- THREAD open for something the story leaves hanging that should come back: a promise, a secret, a debt, a question, a letter not yet answered. THREAD settled when one of the open threads listed is resolved here — use its name exactly as listed.",
     ...(o.world ? ["- PLACE only when the scene moves somewhere new, or first shows where it is: the place the player is now, not somewhere only spoken of. One line at most."] : []),
     ...(o.presence?.length ? [`- WHO for each of these, once, by their number: ${o.presence.join(", ")}. here only if this part of the story shows them physically in the scene with the player at its end — seen, speaking or acting there; away if it shows them somewhere else, or leaving; unsure, with no quote, if it does not show where they are. Being spoken to, written to, called for, looked for or remembered is not being here.`] : []),
+    ...(o.presence?.length && o.narrator ? [`- ${o.narrator} also narrates this story: telling it, describing a place, or speaking for other people is not ${o.narrator} being there. here only if the story shows ${o.narrator} themself, as a person, in the scene.`] : []),
+    ...(o.aimHolders?.length ? [
+      `- AIM only when this part of the story plainly shows it. Most parts change no aim: write none rather than guess.${o.aims?.length ? ` achieved when one of these aims has come to pass in the story; dropped when it can no longer happen or its holder plainly gives it up: ${o.aims.map((a, i) => `${i + 1}. ${a.who}: ${a.goal}`).join("; ")}.` : ""}`,
+      `- AIM new only when one of these people openly takes up a lasting purpose of their own in this part — something they will work toward over days, not a feeling, a mood or one act: ${o.aimHolders.join(", ")}. Never for a purpose an aim of theirs already covers, and never invented to have something to say. At most two AIM lines.`,
+    ] : []),
     ...(o.world && o.factions?.length ? ["- STANDING when the player's own deeds or words clearly raise (+) or lower (-) how a listed faction regards them: a favour done, an insult given, a promise to it kept or broken. Not other people's standing, not mere feelings of one member."] : []),
     ...(o.scene ? ["- SCENE done only when this part of the story actually reaches the end of the planned scene given below. Not when it is merely heading there. If reaching it also settles one of the open threads, write that THREAD settled line too, with its own quote."] : []),
     ...(o.scene?.ahead?.length ? ["- SCENE with a number only when the story has clearly already moved into one of the scenes planned later — its people, its place and what it is about are happening now."] : []),
@@ -251,7 +276,8 @@ export function stewardRequest(model: string, people: Person[], nowText: string,
 
 // ---- reading the answer ---------------------------------------------------
 
-const KIND_WORDS: Record<string, "time" | "event" | "status" | "bond" | "faction" | "thread" | "scene" | "death" | "person" | "standing" | "place" | "who" | "none"> = {
+const KIND_WORDS: Record<string, "time" | "event" | "status" | "bond" | "faction" | "thread" | "scene" | "death" | "person" | "standing" | "place" | "who" | "aim" | "none"> = {
+  AIM: "aim", AIMS: "aim", GOAL: "aim", AMBITION: "aim",
   STANDING: "standing", REPUTATION: "standing",
   PLACE: "place", LOCATION: "place", SETTING: "place",
   WHO: "who", PRESENCE: "who", PRESENT: "who",
@@ -310,6 +336,7 @@ export type Parsed = {
   standing: { faction: string; way: string; evidence: string }[];
   place: { where: string; evidence: string }[];
   who: { who: string; state: string; evidence: string }[];
+  aims: { change: string; ref: string; goal: string; why: string; evidence: string }[];
   none: boolean;
   dropped: Dropped[];
   /** Lines that were not findings at all — chatter, headings — counted, not judged. */
@@ -318,7 +345,7 @@ export type Parsed = {
 
 /** The answer as lines, before anything is checked against the story. */
 export function parseAnswer(raw: string): Parsed {
-  const out: Parsed = { time: [], events: [], status: [], bonds: [], factions: [], threads: [], scene: [], deaths: [], people: [], standing: [], place: [], who: [], none: false, dropped: [], noise: 0 };
+  const out: Parsed = { time: [], events: [], status: [], bonds: [], factions: [], threads: [], scene: [], deaths: [], people: [], standing: [], place: [], who: [], aims: [], none: false, dropped: [], noise: 0 };
   const text = fielded(withoutThinking(raw).replace(/```[a-z]*\n?/gi, ""));
   for (const original of text.split(/\r?\n/)) {
     const line = tidyLine(original);
@@ -353,6 +380,10 @@ export function parseAnswer(raw: string): Parsed {
       const middle = parts.slice(2, -1).map(unquote);
       const place = middle.length && /^(here|present|in the scene|away|elsewhere|absent|offstage)$/i.test(middle[middle.length - 1].trim()) ? middle.pop()!.trim() : "";
       out.people.push({ name: first, who: middle.join(" "), here: /^(here|present|in the scene)$/i.test(place), evidence });
+    } else if (kind === "aim") {
+      // "AIM | achieved | 2 | quote" or "AIM | new | 3 | what | why | quote".
+      if (parts.length < 4) { out.dropped.push({ line: original.trim(), why: "an AIM line needs a change, a number, and a quote" }); continue; }
+      out.aims.push({ change: first.toLowerCase(), ref: unquote(parts[2]), goal: parts.length > 4 ? unquote(parts[3]) : "", why: parts.length > 5 ? unquote(parts.slice(4, -1).join(" ")) : "", evidence });
     } else if (kind === "who") {
       if (parts.length < 4) { out.dropped.push({ line: original.trim(), why: "a WHO line needs a person, here or away, and a quote" }); continue; }
       out.who.push({ who: first, state: unquote(parts[2]).trim().toLowerCase(), evidence });
@@ -708,6 +739,40 @@ export function checkAnswer(
     if (!at) { dropped.push({ line, why: "the quote is not in the story" }); continue; }
     assessed.add(person.name);
     claims.push({ kind: "who", subject: person.name, state, evidence: w.evidence, message_id: at });
+  }
+
+  // Aims (D-0038): only when asked; one change to an aim, one new aim to a person, two in all; each quoted.
+  const aimed = new Set<string>();
+  let aimLines = 0;
+  for (const a of p.aims) {
+    const line = `AIM | ${a.change} | ${a.ref}${a.goal ? ` | ${a.goal}` : ""} | "${a.evidence}"`;
+    if (!o.aimHolders?.length) { dropped.push({ line, why: "not asked for" }); continue; }
+    const change = /^(achieved|done|met|fulfilled|succeeded|won|accomplished|complete[d]?)$/.test(a.change) ? "achieved"
+      : /^(dropped|abandoned|given up|lost|failed|ended|over)$/.test(a.change) ? "dropped"
+      : /^(new|takes up|taken up|begins?|started?|adopted|added)$/.test(a.change) ? "new" : null;
+    if (!change) { dropped.push({ line, why: "not achieved, dropped or new" }); continue; }
+    if (aimLines >= 2) { dropped.push({ line, why: "more aims than allowed in one go" }); continue; }
+    let subject = "", aim: string | undefined, goal: string | undefined, why: string | undefined;
+    if (change === "new") {
+      const person = whoIs(a.ref, people);
+      if (!person || !o.aimHolders.includes(person.name)) { dropped.push({ line, why: "not one of those who may take up an aim" }); continue; }
+      goal = a.goal.replace(/\s+/g, " ").trim().slice(0, 120);
+      if (words(goal).length < 2) { dropped.push({ line, why: "no aim given" }); continue; }
+      if (aimed.has(`new:${person.name}`)) { dropped.push({ line, why: "two new aims for one person" }); continue; }
+      subject = person.name; why = a.why.replace(/\s+/g, " ").trim().slice(0, 300);
+      aimed.add(`new:${person.name}`);
+    } else {
+      const n = Number(String(a.ref).replace(/[^\d]/g, ""));
+      const held = Number.isInteger(n) && n >= 1 ? o.aims?.[n - 1] : undefined;
+      if (!held) { dropped.push({ line, why: "not one of the aims listed" }); continue; }
+      if (aimed.has(held.id)) { dropped.push({ line, why: "the same aim twice" }); continue; }
+      subject = held.who; aim = held.id;
+    }
+    const at = findEvidence(a.evidence, passages);
+    if (!at) { dropped.push({ line, why: "the quote is not in the story" }); continue; }
+    if (aim) aimed.add(aim);
+    aimLines++;
+    claims.push({ kind: "aim", change, subject, aim, goal, why, evidence: a.evidence, message_id: at });
   }
 
   return { claims, dropped, none: p.none && !claims.length, noise: p.noise };
