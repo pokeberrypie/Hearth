@@ -11,7 +11,9 @@ import { completedAnswer } from "./steward";
 import { thinkingRoom } from "./providers";
 import { db, setSettings, wipe } from "./test-support";
 
-const { stewardTurn } = await import("./index");
+const { app, stewardTurn } = await import("./index");
+const HOME = { incoming: { socket: { remoteAddress: "127.0.0.1" } } };
+const readNow = async () => (await app.fetch(new Request("http://home.test/api/chats/ch/steward/now", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }), HOME)).json();
 
 const realFetch = globalThis.fetch;
 afterAll(() => { globalThis.fetch = realFetch; });
@@ -182,4 +184,49 @@ test("completedAnswer: only whole final lines", () => {
   expect(completedAnswer(`drafts\n\n${GOOD}\nNONE`)).toBe(`${GOOD}\nNONE`);
   expect(completedAnswer(`${GOOD}\nHmm, should I?`)).toBe("");
   expect(completedAnswer(`${GOOD}\nWHO | 1 | here | "x" — no wait`)).toBe("");
+});
+
+test("a stretch set aside stays counted after later readings succeed, and Read now reads it — no silent gap", async () => {
+  seed();
+  const fail = { content: "", finish: "length", reasoning: "thinking…" };
+  replies = [fail, fail, fail];
+  await Bun.sleep(3); await stewardTurn("ch");
+  say("user", "*She waits.*"); await Bun.sleep(3); await stewardTurn("ch");
+  say("assistant", "*Arys waits.*"); say("user", "*She waits more.*"); await Bun.sleep(3); await stewardTurn("ch");
+  say("assistant", "*Time passes.*"); await Bun.sleep(3); await stewardTurn("ch");   // set aside
+  const aside = runs().find((r) => r.problem.startsWith("Set aside"));
+  expect(aside.problem).toContain('5 messages not yet read ("Read now" reads them)');
+  // Later passages read fine, more than once.
+  replies = [{ content: "NONE", finish: "stop" }, { content: "NONE", finish: "stop" }];
+  for (let i = 0; i < 2; i++) { say(i ? "user" : "assistant", `*A new day.* (${i})`); await Bun.sleep(3); await stewardTurn("ch"); }
+  expect(lastRun().problem).toBe("");
+  // Still identifiable: the panel's health counts it after those successes.
+  const state = await (await app.fetch(new Request("http://home.test/api/chats/ch/chronicle"), HOME)).json() as any;
+  expect(state.steward.aside).toBe(5);
+  // Recoverable: Read now reads exactly that stretch, and what it finds is kept.
+  replies = [{ content: GOOD, finish: "stop" }];
+  const before = sent.length;
+  const r = await readNow();
+  expect(sent.length).toBe(before + 1);
+  expect(JSON.stringify(sent.at(-1).messages)).toContain("Decide tonight, not at the gate");
+  expect(r.read).toMatchObject({ kept: 1, left: 0 });
+  expect(kept().map((e) => e.title)).toEqual(["Arys urges a decision"]);
+  expect(JSON.parse((db.query("SELECT diagnostics FROM steward_runs WHERE id = ?").get(aside.id) as any).diagnostics).recovered).toBeGreaterThan(0);
+  // Read, it is no longer counted, and is not read again.
+  expect((await readNow()).note).toBe("Nothing new since it last read.");
+});
+
+test("Read now failing on a set-aside stretch keeps it outstanding", async () => {
+  seed();
+  const fail = { content: "", finish: "length", reasoning: "thinking…" };
+  replies = [fail, fail, fail];
+  await Bun.sleep(3); await stewardTurn("ch");
+  say("user", "*a*"); await Bun.sleep(3); await stewardTurn("ch");
+  say("assistant", "*b*"); say("user", "*c*"); await Bun.sleep(3); await stewardTurn("ch");
+  say("assistant", "*d*"); await Bun.sleep(3); await stewardTurn("ch");
+  replies = [fail];
+  const r = await readNow();
+  expect(r.read.problem).toContain("ran out of room");
+  const aside = runs().find((x) => x.problem.startsWith("Set aside"));
+  expect(JSON.parse(aside.diagnostics).recovered).toBeUndefined();
 });

@@ -460,11 +460,12 @@ function timelineHtml(s, who) {
   const st = s.steward;
   const health = !st ? "" : !st.on
     ? `<div class="wdhealth off">The Steward is off, so the date and how everyone is change only when you change them. Turn it on in Story World settings → The Chronicle.</div>`
-    : `<div class="wdhealth${st.last?.problem ? " bad" : ""}">${st.last?.problem
+    : `<div class="wdhealth${st.last?.problem || st.aside ? " bad" : ""}">${st.last?.problem
         ? `The Steward's last reading failed, so nothing new was written down: <i>${txt(st.last.problem)}</i>. Check its provider and model in Story World settings.`
+        : st.aside ? `${st.aside} message${st.aside === 1 ? " was" : "s were"} set aside after the Steward failed to read ${st.aside === 1 ? "it" : "them"} three times, and ${st.aside === 1 ? "is" : "are"} not in the records yet.`
         : st.unread ? `${st.unread} message${st.unread === 1 ? "" : "s"} since the Steward last read${st.next ? `; it reads again after ${st.next} more` : ""}.`
         : "The Steward is up to date."}
-        ${st.unread ? `<button type="button" class="linkish" id="wdReadNow">Read now</button>` : ""}</div>`;
+        ${st.unread || st.aside ? `<button type="button" class="linkish" id="wdReadNow">Read now</button>` : ""}</div>`;
   return `${health}<ol class="wdline">${items}</ol>${empty}
     <div class="wdtools">
       <div class="wdrow"><span class="hint">Let time pass</span>

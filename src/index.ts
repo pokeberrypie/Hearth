@@ -8608,10 +8608,16 @@ export async function stewardTurn(chatId: string) {
   let fails = 0;
   for (const r of recent) { if (!r.problem || String(r.problem).startsWith(SET_ASIDE)) break; fails++; }
   if (fails >= STEWARD_TRIES) {
-    const upTo = fresh.filter((m) => m.created_at <= recent[0].created_at).at(-1)?.created_at;
+    // The stretch is remembered, not dropped: its bounds go in the run's diagnostics, the Story World panel counts
+    // it until it is read, and "Read now" reads it first (asideStretches) — never a silent, permanent gap.
+    const left = fresh.filter((m) => m.created_at <= recent[0].created_at);
+    const upTo = left.at(-1)?.created_at;
     if (upTo) db.query("UPDATE chats SET steward_at = MAX(steward_at, ?) WHERE id = ?").run(upTo, chatId);
-    db.query("INSERT INTO steward_runs (id, chat_id, model, kept, proposed, dropped, problem, answer, created_at, tokens, read_tokens, diagnostics) VALUES (?,?,?,0,0,'[]',?,'',?,0,0,'')")
-      .run(uid(), chatId, stewardConnection(s).model, `${SET_ASIDE} after ${STEWARD_TRIES} failed readings in a row; the last: ${String(recent[0].problem).slice(0, 300)}`, now());
+    const aside = upTo ? JSON.stringify({ aside_from: Number(chat.steward_at ?? 0), aside_to: upTo, messages: left.length }) : "";
+    db.query("INSERT INTO steward_runs (id, chat_id, model, kept, proposed, dropped, problem, answer, created_at, tokens, read_tokens, diagnostics) VALUES (?,?,?,0,0,'[]',?,'',?,0,0,?)")
+      .run(uid(), chatId, stewardConnection(s).model,
+        `${SET_ASIDE} after ${STEWARD_TRIES} failed readings in a row: ${left.length} message${left.length === 1 ? "" : "s"} not yet read ("Read now" reads them). The last failure: ${String(recent[0].problem).slice(0, 300)}`,
+        now(), aside);
     return;
   }
   if (fails) {
@@ -8724,6 +8730,26 @@ export async function censusTurn(chatId: string): Promise<{ found: number; read:
   return { found: found.length, read: fresh.length };
 }
 
+/**
+ * Stretches the automatic Steward set aside after failing on them (I-W25) and nobody has read since, oldest first,
+ * with the messages still in them — only those it has passed (a swipe or edit that sent it back reads them anyway).
+ */
+function asideStretches(chatId: string) {
+  const at = Number((db.query("SELECT steward_at FROM chats WHERE id = ?").get(chatId) as any)?.steward_at ?? 0);
+  const out: { run: string; diag: any; rows: any[] }[] = [];
+  for (const r of db.query("SELECT id, diagnostics FROM steward_runs WHERE chat_id = ? AND problem LIKE ? AND diagnostics != '' ORDER BY created_at").all(chatId, `${SET_ASIDE}%`) as any[]) {
+    let diag: any; try { diag = JSON.parse(r.diagnostics); } catch { continue; }
+    if (!diag?.aside_to || diag.recovered) continue;
+    const rows = db.query("SELECT id, role, name, content, created_at FROM messages WHERE chat_id = ? AND created_at > ? AND created_at <= ? ORDER BY created_at, rowid")
+      .all(chatId, diag.aside_from, Math.min(diag.aside_to, at)) as any[];
+    out.push({ run: r.id, diag, rows });
+  }
+  return out;
+}
+function asideRead(run: string, diag: any) {
+  db.query("UPDATE steward_runs SET diagnostics = ? WHERE id = ?").run(JSON.stringify({ ...diag, recovered: now() }), run);
+}
+
 /** Whether the Steward is on, what became of its last reading, and how many messages until the next. */
 function stewardHealth(chatId: string) {
   const s = getSettings();
@@ -8731,7 +8757,8 @@ function stewardHealth(chatId: string) {
   const last = db.query("SELECT kept, proposed, problem, created_at FROM steward_runs WHERE chat_id = ? ORDER BY created_at DESC LIMIT 1").get(chatId) as any;
   const fresh = (db.query("SELECT COUNT(*) n FROM messages WHERE chat_id = ? AND created_at > ?").get(chatId, chat?.steward_at ?? 0) as any)?.n ?? 0;
   const every = Number(s.steward_every) || 0;
-  return { on: s.steward_on === "1" && s.story_world !== "0", every, unread: fresh, next: every > 0 ? Math.max(0, every - fresh) : null,
+  const aside = asideStretches(chatId).reduce((n, a) => n + a.rows.length, 0);
+  return { on: s.steward_on === "1" && s.story_world !== "0", every, unread: fresh, aside, next: every > 0 ? Math.max(0, every - fresh) : null,
     last: last ? { at: last.created_at, kept: last.kept, proposed: last.proposed, problem: last.problem || "" } : null };
 }
 
@@ -8744,12 +8771,32 @@ api.post("/chats/:id/steward/now", async (c) => {
   if (s.story_world === "0") return c.json({ error: "Story World is off." }, 400);
   const fresh = db.query("SELECT id, role, name, content, created_at FROM messages WHERE chat_id = ? AND created_at > ? ORDER BY created_at, rowid")
     .all(chatId, chat.steward_at ?? 0) as any[];
-  if (!fresh.length) return c.json({ ...chronicleState(chatId), note: "Nothing new since it last read." });
-  // Everything unread, oldest first, in stretches it can read well — not just the latest forty, with the rest
-  // skipped for good. A hundred at a press; what is left is said, for another press.
-  const STRETCH = 20, MOST = 100;
+  // First what was set aside after failed readings, oldest first: read now, or still counted and offered.
   const total = { kept: 0, proposed: 0, dropped: 0, problem: "" };
   let read = 0;
+  const STRETCH = 20, MOST = 100;
+  const asides = asideStretches(chatId);
+  for (const a of asides) {
+    for (let i = 0; i < a.rows.length && !total.problem;) {
+      const stretch = thatFit(a.rows.slice(i, i + STRETCH), s);
+      const r = await stewardRun(db.query("SELECT * FROM chats WHERE id = ?").get(chatId) as any, stretch, s);
+      if (r.problem || (r as any).stale || (r as any).yielded) { total.problem = r.problem || "The story changed while it read; press again."; break; }
+      total.kept += r.kept; total.proposed += r.proposed; total.dropped += r.dropped;
+      read += stretch.length; i += stretch.length;
+    }
+    if (total.problem) break;
+    asideRead(a.run, a.diag);
+  }
+  if (total.problem) return c.json({ ...chronicleState(chatId), read: { ...total, read, left: asides.reduce((n, a) => n + a.rows.length, 0) - read + fresh.length } });
+  if (!fresh.length) {
+    if (asides.length) {
+      await sceneTakes(chatId).catch(() => {}); await offstageTurn(chatId).catch(() => {}); await censusTurn(chatId).catch(() => {});
+      return c.json({ ...chronicleState(chatId), read: { ...total, read, left: 0 } });
+    }
+    return c.json({ ...chronicleState(chatId), note: "Nothing new since it last read." });
+  }
+  // Everything unread, oldest first, in stretches it can read well — not just the latest forty, with the rest
+  // skipped for good. A hundred at a press; what is left is said, for another press.
   // Each stretch no more than the model holds (see thatFit): a long one is read in as many as it takes.
   for (let i = 0; i < Math.min(fresh.length, MOST);) {
     const stretch = thatFit(fresh.slice(i, Math.min(i + STRETCH, MOST)), s);
