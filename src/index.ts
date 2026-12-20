@@ -2188,7 +2188,7 @@ api.post("/messages/:id/swipe", async (c) => {
   if (index !== m.swipe_index) forgetSteward([m.id], !back, true, { from: m.swipe_index });
   db.query("UPDATE messages SET content = ?, swipe_index = ? WHERE id = ?")
     .run(list[index], index, m.id);
-  if (back) { unparkTake(m.id, index); worldChanged(m.chat_id); }
+  if (back) { unparkTake(m.id, index); placeReturned(m.chat_id, m.id); worldChanged(m.chat_id); }
   if (index !== m.swipe_index) bringNotesBack(m.id, index);
   // The take chosen opens on its own time — "Two days later" — read as a new reply's is.
   if (index !== m.swipe_index && m.role === "assistant") openingTime(m.chat_id, m.id, String(list[index] ?? ""));
@@ -8155,6 +8155,8 @@ function bringNotesBack(messageId: string, swipe: number) {
 
 function forgetSteward(messageIds: string[], reread = true, narrator = true, take?: { from: number }) {
   const t = now();
+  // The places these words set (I-D6), before they are taken back with them: the location is settled after.
+  const placed = messageIds.flatMap((id) => db.query(`SELECT * FROM chronicle WHERE message_id = ? AND kind = 'place' AND undone_at IS NULL AND source IN (${narrator ? "'steward', 'narrator'" : "'steward'"})`).all(String(id)) as any[]);
   // Only a change to the words — a swipe, a regeneration, a delete — not the Steward reading them again, nor an edit.
   if (narrator) for (const id of messageIds) setNotesAside(String(id), take && messageIds.length === 1 ? take.from : null);
   if (take && messageIds.length === 1) parkTake(String(messageIds[0]), take.from, t);
@@ -8212,6 +8214,7 @@ function forgetSteward(messageIds: string[], reread = true, narrator = true, tak
       chats.add(m.chat_id);
     }
   })();
+  for (const id of new Set(placed.map((p) => p.chat_id as string))) settlePlace(id, placed.filter((p) => p.chat_id === id));
   for (const id of chats) worldChanged(id);
 }
 
@@ -8414,7 +8417,7 @@ async function stewardRunNow(chat: any, rows: any[], s: Record<string, string>) 
       }
       if (claim.kind === "place") {
         // The same place the table's [[scene:]] mark sets, and the scene's ambience follows it the same way.
-        db.query("UPDATE chats SET location = ? WHERE id = ?").run(claim.where, chat.id);
+        placeFrom(chat.id, claim.where, "steward", claim.message_id);
         dressTheScene(chat.id, claim.where);
         continue;
       }
@@ -10192,6 +10195,36 @@ function recordNarrated(chatId: string, fields: Record<string, unknown>) {
 }
 
 /** The reply is saved: whatever the narrator marked in it now belongs to it. */
+/**
+ * Where the scene is, set by a message's words (I-D6): the chat's location, and a private "place" entry tied to that
+ * message with the place it replaced — so the words taken back (swipe, edit, delete) take the place back with them.
+ */
+function placeFrom(chatId: string, where: string, source: "steward" | "narrator", messageId: string | null) {
+  const was = String((db.query("SELECT location FROM chats WHERE id = ?").get(chatId) as any)?.location ?? "");
+  copyChronicle([normaliseChronicleEntry({ id: uid(), kind: "place", title: where, source, message_id: messageId, visibility: "private",
+    created_at: now(), data: { was } })], chatId);
+  db.query("UPDATE chats SET location = ? WHERE id = ?").run(where, chatId);
+}
+
+/**
+ * The place a message set, taken back: unless the location has moved on since (by hand, or by later words), it goes
+ * back to the latest place still standing, else to what the first taken-back place replaced.
+ */
+function settlePlace(chatId: string, gone: ChronicleEntry[]) {
+  if (!gone.length) return;
+  const loc = String((db.query("SELECT location FROM chats WHERE id = ?").get(chatId) as any)?.location ?? "");
+  if (!gone.some((g) => g.title === loc)) return;
+  const standing = liveEntries(chronicleOf(chatId)).filter((e) => e.kind === "place").sort((a, b) => a.created_at - b.created_at).at(-1);
+  const back = standing?.title ?? String(dataOf([...gone].sort((a, b) => a.created_at - b.created_at)[0]).was ?? "");
+  db.query("UPDATE chats SET location = ? WHERE id = ?").run(back, chatId);
+}
+
+/** A take chosen again: if the place it set is the latest standing, the scene is there again. */
+function placeReturned(chatId: string, messageId: string) {
+  const standing = liveEntries(chronicleOf(chatId)).filter((e) => e.kind === "place").sort((a, b) => a.created_at - b.created_at).at(-1);
+  if (standing && standing.message_id === messageId) db.query("UPDATE chats SET location = ? WHERE id = ?").run(standing.title, chatId);
+}
+
 function tieNarration(chatId: string, messageId: string, since: number) {
   db.query("UPDATE chronicle SET message_id = ? WHERE chat_id = ? AND source = 'narrator' AND message_id IS NULL AND created_at >= ?")
     .run(messageId, chatId, since);
@@ -10390,7 +10423,8 @@ export function applyVerbs(chatId: string, text: string, playerId?: string | nul
   for (const intent of intents) {
     if (intent.kind !== "npc" && intent.kind !== "scene") continue;
     if (intent.kind === "scene") {
-      db.query("UPDATE chats SET location = ? WHERE id = ?").run(intent.where, chatId);
+      // The narrator's, with no message yet: tieNarration gives it the reply it was written in.
+      placeFrom(chatId, intent.where, "narrator", null);
       dressTheScene(chatId, intent.where);
       continue;
     }

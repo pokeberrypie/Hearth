@@ -39,7 +39,9 @@ export const KINDS = ["event", "time", "set", "status", "bond", "faction", "stan
   // How much people would talk about something someone knows: rated once, it decides how far the rumour goes.
   "gossip",
   // Who the Steward read as physically in the scene, away, or not to be told (A17): data { here, away, unsure }.
-  "presence"] as const;
+  "presence",
+  // Where the scene was set from a message's words, and what it replaced (I-W/I-D6): taken back with the words.
+  "place"] as const;
 
 /**
  * Bonds run from 0 to 100 and start in the middle: a stranger is neither

@@ -355,3 +355,9 @@ Carefulness already existed under the name `discretion` (how cautiously someone 
 **Why not the alternatives.** Running the daily reading without the Offstage would be a new model call on a new cadence; the Steward already reads every passage and sees every aim. Raising the ten-message window would cost context on every run and still miss long days. Excluding the founder permanently left its own ambitions unplayed even when the story had it in the room.
 
 **Questions.** A question stays with whoever answered last when it continues the exchange: asked aloud, or a bare line when the player's previous message was put to them. An action that puts it to the room ("She looks around the campfire", "to no one in particular") makes it open, for the turn order among those present.
+
+### D-0039 · The scene's place goes with the words that set it · Implementation (I-D6)
+
+**What.** The Steward's PLACE and the table's `[[scene:]]` now go through `placeFrom`: `chats.location` as before, plus a private `place` chronicle entry tied to the message (the narrator's tied by `tieNarration`), holding the place it replaced. `forgetSteward` collects those entries before taking the words back and `settlePlace` then restores the latest place still standing, else what the first one replaced — only if the location is still the one taken back, so a place set by hand since stays. Choosing a parked take again (`unparkTake`) brings its place back when it is the latest standing (`placeReturned`). No schema change: `place` is a chronicle kind.
+
+**Why not the alternatives.** Deriving the location from the chronicle on every read would change every consumer of `chats.location` and lose hand-set places that have no entry; storing a history column would be a schema change for the same effect.
