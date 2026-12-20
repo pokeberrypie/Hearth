@@ -85,6 +85,8 @@ import {
   PRESET_FIELDS, DEFAULT_BLOCKS, HEARTH_MARKERS, fromHearth, fromSillyTavern, isHearthPreset, keptOnly, normaliseBlocks,
   toSillyTavernPreset, type PresetData, type PromptBlock,
 } from "./presets";
+import { needsEngine, renderBlocks, baseVars, withTake, stValues } from "./stpreset";
+import type { Vars, Warning as StWarning } from "./stmacro";
 import { TABLE_PRESET, tablePresetOn } from "./tablepreset";
 import { WRITE_SYSTEM, looksWritten, parseWritten, writePrompt } from "./campaignwrite";
 import { CAMPAIGNS, campaignById, campaignForPrompt, dreamCampaign, normaliseCampaign, openingBrief,
@@ -2097,6 +2099,7 @@ api.post("/chats/:id/generate", async (c) => {
           const joined = (a.prefill ?? "") + full;
           db.query("UPDATE messages SET content = ?, ms = ?, tokens = ? WHERE id = ?")
             .run(joined, ms, tokens, continuingId);
+          keepStVars(a, continuingId);
           savedId = continuingId;
           tieNarration(chatId, continuingId, t0);
           send({ done: true, id: continuingId, text: joined, thrown, ...stats });
@@ -2108,6 +2111,7 @@ api.post("/chats/:id/generate", async (c) => {
             "UPDATE messages SET content = ?, swipes = ?, swipe_index = ?, reasoning = ?, tokens = ?, ms = ?, wait_ms = ?, read_tokens = ? WHERE id = ?",
           ).run(full, JSON.stringify(list), list.length - 1, think, tokens, ms, wait, read, swipeTarget.id);
           savedId = swipeTarget.id;
+          keepStVars(a, swipeTarget.id);
           // What the Steward made of the reply this one replaced no longer happened.
           forgetSteward([swipeTarget.id], true, true, { from: swipeTarget.swipe_index ?? 0 });
           tieNarration(chatId, swipeTarget.id, t0);
@@ -2121,6 +2125,7 @@ api.post("/chats/:id/generate", async (c) => {
           ).run(id, chatId, "assistant", who.name, full, now(), JSON.stringify([full]), 0,
                 think, tokens, ms, wait, read, who.id ?? null);
           savedId = id;
+          keepStVars(a, id);
           tieNarration(chatId, id, t0);
           openingTime(chatId, id, full);
           send({ done: true, id, text: full, swipes: 1, index: 0, name: who.name, avatar: who.avatar ?? "", character_id: who.id ?? null, thrown, ...stats });
@@ -2936,8 +2941,8 @@ api.post("/messages/:id/branch", (c) => {
     .all(m.chat_id, m.created_at, m.created_at, m.id) as any[];
 
   const ins = db.query(
-    `INSERT INTO messages (id, chat_id, role, name, content, created_at, swipes, swipe_index, reasoning, tokens, ms)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+    `INSERT INTO messages (id, chat_id, role, name, content, created_at, swipes, swipe_index, reasoning, tokens, ms, st_vars)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
   );
   // Which copy each message became, so the chronicle can follow them across.
   const kept = new Map<string, string>();
@@ -2946,7 +2951,7 @@ api.post("/messages/:id/branch", (c) => {
       const copy = uid();
       kept.set(r.id, copy);
       ins.run(copy, newId, r.role, r.name, r.content, r.created_at, r.swipes, r.swipe_index,
-              r.reasoning ?? "", r.tokens ?? 0, r.ms ?? 0);
+              r.reasoning ?? "", r.tokens ?? 0, r.ms ?? 0, r.st_vars ?? "");
     }
   })();
 
@@ -3641,6 +3646,8 @@ export type Assembled = {
   provider: string;
   /** How much of it, roughly, is the conversation itself: the part that gives way when everything is too much. */
   historyTokens: number;
+  /** A SillyTavern preset's variables after this take, and what its macros could not do. Stored only by a reply. */
+  st?: { locals: Vars; globals: Vars; warnings: (StWarning & { block: string })[] };
 };
 
 /**
@@ -3662,6 +3669,18 @@ export type Assembled = {
  * conversation takes, and, if it is all too much, once more with the conversation given what is left. Worked out
  * from the rest, not from what the conversation came to, so its window still holds still from turn to turn.
  */
+/**
+ * A reply keeps the SillyTavern variables its take left, on that take (stpreset.ts), and the global ones go to the
+ * settings. Called only once a reply is saved, so an inspection, an impersonation or a failed generation changes nothing.
+ */
+function keepStVars(a: Assembled, messageId: string) {
+  if (!a.st) return;
+  const row = db.query("SELECT st_vars, swipe_index FROM messages WHERE id = ?").get(messageId) as { st_vars: string; swipe_index: number } | null;
+  if (!row) return;
+  db.query("UPDATE messages SET st_vars = ? WHERE id = ?").run(withTake(row.st_vars, Number(row.swipe_index ?? 0), a.st.locals), messageId);
+  setSettings({ st_globals: JSON.stringify(a.st.globals) });
+}
+
 export function assemble(chat: any, mode: string, guide: string, stagedUser = "", speaker?: any): Assembled {
   // The first build only measures. Where the window starts is the build that is sent's to say: let the measuring
   // one move it and the two would pull it back and forth every turn, and a local server would read it all again.
@@ -3706,8 +3725,8 @@ function assembleWith(
   };
 
   let history = db
-    .query("SELECT id, role, content, name FROM messages WHERE chat_id = ? ORDER BY created_at, rowid")
-    .all(chat.id) as { id: string; role: string; content: string; name: string }[];
+    .query("SELECT id, role, content, name, swipe_index, st_vars, created_at FROM messages WHERE chat_id = ? ORDER BY created_at, rowid")
+    .all(chat.id) as { id: string; role: string; content: string; name: string; swipe_index?: number; st_vars?: string; created_at?: number }[];
   if (staged) history = [...history, { id: "", role: "user", content: staged, name: "" }];
 
   // Continue resumes the last reply and swipe replaces it. Either way that
@@ -3722,7 +3741,9 @@ function assembleWith(
 
   // Old tracker sheets leave what is sent after the latest few messages: each was the state as it was then,
   // and a stack of them is tokens spent on telling the model something no longer true. The chat keeps them.
-  const keepSheets = Number(s.tracker_keep);
+  // A SillyTavern preset has its own count, all of them by default, as SillyTavern sends them.
+  const fromSt = !tablePresetOn(getSettings()) && !!readActivePreset()?.st;
+  const keepSheets = Number(fromSt ? s.tracker_keep_st ?? "31" : s.tracker_keep);
   if (Number.isFinite(keepSheets) && keepSheets > 0 && keepSheets <= 30) {
     const cut = history.length - keepSheets;
     history = history.map((h, i) => (i < cut ? { ...h, content: withoutSheets(h.content) } : h));
@@ -3862,6 +3883,18 @@ function assembleWith(
     const before = order.slice(0, at).reverse().map((m) => on.findIndex((b) => b.marker === m)).find((i) => i !== -1);
     const after = order.slice(at + 1).map((m) => on.findIndex((b) => b.marker === m)).find((i) => i !== -1);
     on.splice(before !== undefined ? before + 1 : after !== undefined ? after : 0, 0, f);
+  }
+  // A SillyTavern preset's macros, in its own order, on the variables the take before this one left (I-W28). What is
+  // switched off by a condition is gone before anything below reads it, so an empty block is dropped as any is.
+  let st: Assembled["st"];
+  if (needsEngine(on)) {
+    let globals: Vars = {};
+    try { globals = JSON.parse(getSettings().st_globals || "{}") ?? {}; } catch {}
+    const lastAt = history.filter((h) => h.id).at(-1)?.created_at;
+    const r = renderBlocks(on, { locals: baseVars(history), globals }, stValues(char, me, history, s, mode),
+      chat.id, lastAt ? new Date(lastAt) : null);
+    on.splice(0, on.length, ...r.blocks);
+    st = { locals: r.locals, globals: r.globals, warnings: r.warnings };
   }
   // A hand-made list need not mention the transcript at all; there the role is
   // the seam instead, which is the simpler thing to reason about.
@@ -4319,6 +4352,7 @@ ${DICE_BRIEF}` : DICE_BRIEF;
     remembered: remembered.value ?? null,
     sampling: sampling(s), model: s.model, provider: s.provider,
     historyTokens,
+    st,
   };
 }
 
@@ -4382,6 +4416,8 @@ api.post("/chats/:id/inspect", async (c) => {
     provider: a.provider, model: a.model, sampling: a.sampling,
     speaker: speaker ? { id: speaker.id, name: speaker.name } : null,
     sections: a.sections, lore: a.lore, remembered: a.remembered,
+    // What a SillyTavern preset's macros could not do here; null when the preset has none to evaluate.
+    compat: a.st ? a.st.warnings : null,
     turns: a.messages.length,
     chars,
     estTokens: Math.round(chars / 4),

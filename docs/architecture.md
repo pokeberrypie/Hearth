@@ -155,8 +155,9 @@ sequenceDiagram
 
 - **Regex**: each ST script has two switches, `promptOnly` (what the model is sent) and `markdownOnly` (what you see). Model-facing scripts apply to **narrator history only**. Background systems (Steward, Offstage, auto-lore) receive **raw text**, and no regex reaches them. Ruling 10 approves per-system configuration; Phase 4.
 - `storyOnly()` (used for voice and display) keeps the text *inside* stripped tags (I-D12).
+- **SillyTavern macros** (D-0049): `src/stmacro.ts` (the language), `src/stpreset.ts` (assembly's use of it). In `assembleWith`, once the enabled list `on` is settled, `renderBlocks` evaluates every block's text in list order on copies of the variables the previous take left (`baseVars` over the history, which for swipe and continue already excludes the replaced take) plus `st_globals`; the rendered blocks replace `on`, so the main and post-history prompts are rendered too. `Assembled.st` carries the resulting state and warnings; generate's `keepStVars` stores the state on the saved take (`messages.st_vars`, per swipe) and the globals in settings. Inspect returns the warnings as `compat`. Branching copies `st_vars`. Swipe/edit/branch: no rollback needed; each take carries its own state.
 
-**Tests:** `presetmarkers`, `promptorder`, `planblocks`, `regex`, `sliders`.
+**Tests:** `presetmarkers`, `promptorder`, `planblocks`, `regex`, `sliders`, `stmacro` (differential), `stpreset`.
 
 ---
 

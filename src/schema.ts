@@ -433,6 +433,9 @@ export const ALTER_TABLES: string[] = [
   "ALTER TABLE chronicle ADD COLUMN parked INTEGER NOT NULL DEFAULT 0",
   // How each of the Offstage's readings ended (D-0041): finish reason, output source, room, thinking, per call.
   "ALTER TABLE offstage_runs ADD COLUMN diagnostics TEXT NOT NULL DEFAULT ''",
+  // The SillyTavern variables each take left, one entry per swipe (JSON array; '' before this, or for plain presets).
+  // A new take starts from the take before it, so swipes and regenerates do not pile up (stpreset.ts).
+  "ALTER TABLE messages ADD COLUMN st_vars TEXT NOT NULL DEFAULT ''",
 ];
 
 /** Group chats. A chat keeps its `character_id` as the one it was started
@@ -729,6 +732,11 @@ export const DEFAULTS: Record<string, string> = {
   show_trackers: "0",
   /** How many of the latest messages keep their tracker sheets in what is sent to the model; 31 keeps them all. */
   tracker_keep: "4",
+  /**
+   * The same, while the active preset came from SillyTavern: all of them by default, as SillyTavern sends them
+   * (author, 20 Dec). Fewer is Hearth's own trimming, and the panel says so.
+   */
+  tracker_keep_st: "31",
   gossip_distortion: "15",
   gossip_misinfo: "1",
   gossip_decay: "10",

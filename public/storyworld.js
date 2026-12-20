@@ -1138,9 +1138,21 @@ function paintSetDate() {
 const WORLD_KEYS = ["story_world", "steward_provider", "steward_model", "steward_on", "steward_every", "steward_ask_days", "tracker_source",
   "heraldry_contrast", "heraldry_style", "apocrypha_blind", "offstage_level", "offstage_protection", "offstage_per_day",
   "offstage_provider", "offstage_model", "takes_provider", "takes_model", "gossip_level", "gossip_distortion", "gossip_misinfo", "gossip_decay",
-  "offstage_threat_ask", "show_trackers", "tracker_keep", "goal_archive", "news_reach", "news_wrong", "scene_takes"];
+  "offstage_threat_ask", "show_trackers", "tracker_keep", "tracker_keep_st", "goal_archive", "news_reach", "news_wrong", "scene_takes"];
 const WORLD_CHECKS = new Set(["story_world", "steward_on", "heraldry_contrast", "apocrypha_blind", "gossip_misinfo",
   "offstage_threat_ask", "show_trackers", "goal_archive", "news_wrong", "scene_takes"]);
+
+/**
+ * Which "Sheets sent to the model" the panel shows: a SillyTavern preset has its own, all of them by default, as
+ * SillyTavern sends them. Called again whenever the presets change, since the panel may already be built.
+ */
+function keepWhich() {
+  const a = $("#keepHearth"), b = $("#keepSt");
+  if (!a || !b) return;
+  const st = typeof presetsCache !== "undefined" && !!presetData(presetsCache.find((p) => p.is_active)).st;
+  a.hidden = st;
+  b.hidden = !st;
+}
 
 /** Whether Story World is on at all; until the settings are read, it is. */
 const worldOn = () => W.enabled !== false;
@@ -1234,8 +1246,10 @@ async function paintWorldSettings() {
           ["hearth", "Hearth", "Hearth's own tracker, kept by the Steward and shown on the portraits."],
           ["preset", "My preset", "Your preset's sheets instead; Hearth keeps none of its own."]])}
         ${swSwitch("show_trackers", "Show tracker sheets in replies", "The @Status and &lt;status&gt; blocks a preset has the model write. Off, replies read as just the scene.")}
-        ${swSlider("tracker_keep", "Sheets sent to the model", 1, 31)}
-        <small class="swsays">Older sheets leave what is sent, so the model is not told how everyone was ten replies ago. The chat keeps them.</small>
+        <div id="keepHearth">${swSlider("tracker_keep", "Sheets sent to the model", 1, 31)}
+        <small class="swsays">Older sheets leave what is sent, so the model is not told how everyone was ten replies ago. The chat keeps them.</small></div>
+        <div id="keepSt" hidden>${swSlider("tracker_keep_st", "Sheets sent to the model", 1, 31)}
+        <small class="swsays">Your preset is from SillyTavern, which sends every sheet. Fewer is Hearth's own trimming, not SillyTavern's. The chat keeps them.</small></div>
         ${model("The Steward", "The same as the story")}`, true)}
       ${swCard("living", "Living World", "People act on their own, offstage", `
         ${swPills("offstage_level", "How alive", [
@@ -1303,8 +1317,10 @@ async function paintWorldSettings() {
       : reach < 40 ? "mostly what touches you" : reach > 60 ? "most of what works" : "what touches you, and some of the rest";
     $("#v_gossip_distortion").textContent = `${Number($("#gossip_distortion").value || 0)}% a telling`;
     $("#v_gossip_decay").textContent = `${Number($("#gossip_decay").value || 10)} days`;
-    const keep = Number($("#tracker_keep").value || 4);
-    $("#v_tracker_keep").textContent = keep > 30 ? "all of them" : `the last ${keep} message${keep === 1 ? "" : "s"}`;
+    const kept = (n) => n > 30 ? "all of them" : `the last ${n} message${n === 1 ? "" : "s"}`;
+    $("#v_tracker_keep").textContent = kept(Number($("#tracker_keep").value || 4));
+    $("#v_tracker_keep_st").textContent = kept(Number($("#tracker_keep_st").value || 31));
+    keepWhich();
   };
   const parts = () => { const p = $("#worldParts"); p.classList.toggle("notinuse", !$("#story_world").checked); p.inert = !$("#story_world").checked; };
   every();

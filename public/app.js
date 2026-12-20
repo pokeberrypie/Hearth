@@ -5082,6 +5082,17 @@ async function openInspect() {
       (mem.bonds.length ? `<div class="memsub">Between the people here</div><ul class="memlist">${mem.bonds.map(row).join("")}</ul>` : ""));
   }
 
+  // A SillyTavern preset's macros: evaluated before anything was sent, and what they could not do, by block.
+  if (r.compat) {
+    const KIND = { unknown: "not a macro", invalid: "used wrongly", unsupported: "not in Hearth", equivalent: "Hearth's own", malformed: "malformed" };
+    $("#i_lore").insertAdjacentHTML("beforeend",
+      `<div class="activehead${r.compat.length ? "" : " dim"}">Preset macros</div>` +
+      (r.compat.length
+        ? `<ul class="memlist">${r.compat.map((w) => `<li><div><span class="mono">${esc(w.macro)}</span> · ${esc(KIND[w.kind] || w.kind)}</div>` +
+            `<div class="memwhy">${esc(w.block)}: ${esc(w.detail)}</div></li>`).join("")}</ul>`
+        : `<div class="memnone">All evaluated as SillyTavern would.</div>`));
+  }
+
   // Biggest contributors first — that is what you came to find out.
   const sorted = [...r.sections].sort((a, b) => b.chars - a.chars);
   $("#i_sections").innerHTML = sorted.map((sec) =>
@@ -6961,6 +6972,7 @@ async function refreshPresets() {
   // changes stays exactly as it is until they are saved or thrown away.
   if (!blocksDirty) loadBlocks();
   if (presetView === "generation") paintKept();
+  if (typeof keepWhich === "function") keepWhich();
 }
 
 /*

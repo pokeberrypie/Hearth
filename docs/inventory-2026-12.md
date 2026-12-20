@@ -298,7 +298,8 @@ There is **no long-press and no right-click menu** anywhere in the app.
 - button · Hearth · v=hearth
 - button · My preset · v=preset
 - input:checkbox#show_trackers · Show tracker sheets in replies The @Status and <status> blocks a prese
-- input:range#tracker_keep · Sheets sent to the model the last 4 messages
+- input:range#tracker_keep · Sheets sent to the model the last 4 messages (shown while the active preset is Hearth's)
+- input:range#tracker_keep_st · Sheets sent to the model all of them (shown instead while the active preset came from SillyTavern; D-0049)
 - summary · The Steward's model
 - select#steward_provider · Provider The same as the story OpenRouter NanoGPT Google AI Studio Ant
 - input:text#steward_model · Model
@@ -1079,6 +1080,7 @@ Includes controls in dialogs and hidden sections the crawl could not open: the c
   - `button` #msgBarDone Done
 
 #### Dialog: #inspectDialog
+- "Preset macros" list (only with a macro-using preset): what the preset's macros could not do, by block (D-0049)
 
 - **What is being sent**
   - `button` #i_close Close
@@ -1388,6 +1390,8 @@ Everything else that looks like a menu is a sheet or dialog (chat options, the `
 | `goal_archive` | `1` | yes | set from app.js |
 | `show_trackers` | `0` | yes | set from app.js |
 | `tracker_keep` | `4` | yes | set from app.js |
+| `tracker_keep_st` | `31` | yes | set from storyworld.js; used while the active preset came from SillyTavern |
+| `st_globals` | (unset) | no | SillyTavern global variables, written by generate (D-0049) |
 | `gossip_distortion` | `15` | yes | set from app.js |
 | `gossip_misinfo` | `1` | yes | set from app.js |
 | `gossip_decay` | `10` | yes | set from app.js |
