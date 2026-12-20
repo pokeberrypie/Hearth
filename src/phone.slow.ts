@@ -8,7 +8,9 @@
  * - I-M1: the ledger's long parts fold, and stay as they were left.
  * - I-M2: Story World scrolls as one on a phone; its tabs, all six in sight, and its close button stay in reach.
  * - I-M3: the keyboard opening keeps a reader at the end of the thread at the end, and leaves one who scrolled up.
- * - I-M4: a reply's controls answer a thumb a little outside the drawn button.
+ * - I-M4, I-M5: small controls answer a thumb about 44px across, and side-by-side ones split the space between them at
+ *   the midpoint — so a tap meant for Edit never lands on Remove.
+ * - I-M7: where Story World names a setting, the words open the settings at that system's card.
  */
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { join } from "node:path";
@@ -37,6 +39,8 @@ beforeAll(async () => {
   db.query("INSERT INTO characters (id, name, created_at) VALUES ('j', 'Jaime Lannister', 1)").run();
   db.query("INSERT INTO personas (id, name, created_at) VALUES ('y', 'Yvenna Hightower', 1)").run();
   db.query("INSERT INTO chats (id, character_id, title, created_at, updated_at, persona_id) VALUES ('ch', 'j', 'The Hand', 1, 1, 'y')").run();
+  db.query("INSERT INTO characters (id, name, created_at) VALUES ('a', 'Arys Oakheart', 1)").run();
+  db.query("INSERT INTO chat_members (id, chat_id, character_id, position) VALUES ('x1', 'ch', 'j', 0), ('x2', 'ch', 'a', 1)").run();
   for (let i = 0; i < 24; i++) {
     db.query("INSERT INTO messages (id, chat_id, role, name, character_id, content, created_at) VALUES (?, 'ch', ?, ?, ?, ?, ?)")
       .run(`m${i}`, i % 2 ? "assistant" : "user", i % 2 ? "Jaime Lannister" : "Yvenna Hightower", i % 2 ? "j" : null, i % 2 ? LONG : "We wait.", 10 + i);
@@ -178,3 +182,77 @@ test("I-M1, I-M2: Story World scrolls as one; every tab and the close stay in re
   expect(errors).toEqual([]);
   await p.close();
 }, 60_000);
+
+/**
+ * For every small control in `sel` that is drawn: how far its reach runs from its centre (to 25px each way), and, for
+ * each pair standing side by side in one row, whether a tap 2px either side of the midpoint between them lands on the
+ * nearer one — and never on the other.
+ */
+const reaches = (sel: string) => (globalThis as any).__page.evaluate((sel: string) => {
+  const bs = [...document.querySelectorAll(sel)].filter((b) => b.getBoundingClientRect().width > 0) as HTMLElement[];
+  const owner = (x: number, y: number) => document.elementFromPoint(x, y)?.closest("button, [role=button]");
+  const out = { small: [] as string[], split: [] as string[], n: bs.length };
+  for (const b of bs) {
+    b.scrollIntoView({ block: "center" });
+    const r = b.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    let up = 0; while (up < 25 && owner(cx, cy - up - 1) === b && owner(cx, cy + up + 1) === b) up++;
+    if (2 * up + 1 < 43) out.small.push(`${b.title || b.getAttribute("aria-label")}: ${2 * up + 1}px tall`);
+    const next = b.nextElementSibling as HTMLElement | null;
+    if (next?.matches(sel) && next.getBoundingClientRect().width > 0) {
+      const n = next.getBoundingClientRect();
+      if (Math.abs(n.top - r.top) < 4) {
+        const mid = (r.right + n.left) / 2;
+        // Close together, each owns its own side of the midpoint; far apart (Delete messages, set apart on purpose),
+        // the space between may be nobody's, but never the other one's.
+        const close = n.left - r.right < 16;
+        const crossed = owner(mid - 2, cy) === next || owner(mid + 2, cy) === b;
+        if (crossed || (close && (owner(mid - 2, cy) !== b || owner(mid + 2, cy) !== next))) out.split.push(`${b.title || b.getAttribute("aria-label")} | ${next.title || next.getAttribute("aria-label")}`);
+      }
+    }
+  }
+  return out;
+}, sel);
+
+test("I-M5: small controls are about 44px tall to a thumb, and neighbours meet at the midpoint without overlapping", async () => {
+  const { p, errors } = await phone();
+  (globalThis as any).__page = p;
+  const check = async (what: string, sel: string) => {
+    const r = await reaches(sel);
+    expect(r.n, what).toBeGreaterThan(0);
+    expect(r.small, what).toEqual([]);
+    expect(r.split, what).toEqual([]);
+  };
+  await check("a reply's controls", "#thread .msg:last-child .tools button");
+  await check("a reply's swipe arrows", "#thread .msg:last-child .swipes button");
+  await p.evaluate(() => (document.querySelector("#plusBtn") as any).click());
+  await p.waitForTimeout(600); // the tray rises into place
+  await check("the + tray", ".hc-guided-actions .hc-round");
+  await p.evaluate(() => (document.querySelector("#plusBtn") as any).click());
+  await p.evaluate(() => (globalThis as any).pickPanel("cast"));
+  await p.waitForSelector('[data-panel="cast"] .btools .bico');
+  await p.waitForTimeout(600); // the drawer slides in
+  // The cast panel's Edit and Remove, 23px icons a few px apart: their reaches split the gap, and Remove takes none of Edit's.
+  await check("the cast panel's Edit and Remove", '[data-panel="cast"] .btools .bico');
+  expect(errors).toEqual([]);
+  await p.close();
+}, 60_000);
+
+test("I-M7: \"Story World settings → The Chronicle\" opens the settings on that card", async () => {
+  const { p, errors } = await phone();
+  await p.click("#worldLine");
+  await p.waitForSelector('.wdhealth [data-settings="chronicle"]');
+  await p.click('.wdhealth [data-settings="chronicle"]');
+  await p.waitForTimeout(400);
+  const at = await p.evaluate(() => ({
+    dialog: (document.querySelector("#worldDialog") as any).open,
+    panel: !(document.querySelector('[data-panel="world"]') as HTMLElement).hidden,
+    open: [...document.querySelectorAll("details.swcard")].filter((d: any) => d.open).map((d: any) => d.dataset.card),
+    top: Math.round(document.querySelector('details.swcard[data-card="chronicle"]')!.getBoundingClientRect().top),
+  }));
+  expect(at).toMatchObject({ dialog: false, panel: true });
+  expect(at.open).toContain("chronicle");
+  expect(at.top).toBeLessThan(120);
+  expect(errors).toEqual([]);
+  await p.close();
+}, 60_000);
+

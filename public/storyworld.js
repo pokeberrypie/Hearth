@@ -467,9 +467,9 @@ function timelineHtml(s, who) {
   // How the Steward is doing: why the date is or is not moving, said plainly, with a way to make it read now.
   const st = s.steward;
   const health = !st ? "" : !st.on
-    ? `<div class="wdhealth off">The Steward is off, so the date and how everyone is change only when you change them. Turn it on in Story World settings → The Chronicle.</div>`
+    ? `<div class="wdhealth off"><span>The Steward is off, so the date and how everyone is change only when you change them. Turn it on in <button type="button" class="linkish wdgo" data-settings="chronicle">Story World settings → The Chronicle</button>.</span></div>`
     : `<div class="wdhealth${st.last?.problem || st.aside ? " bad" : ""}">${st.last?.problem
-        ? `The Steward's last reading failed, so nothing new was written down: <i>${txt(st.last.problem)}</i>. Check its provider and model in Story World settings.`
+        ? `<span>The Steward's last reading failed, so nothing new was written down: <i>${txt(st.last.problem)}</i>. Check its provider and model in <button type="button" class="linkish wdgo" data-settings="chronicle" data-more="The Steward">Story World settings → The Chronicle → ⚙ The Steward's model</button>.</span>`
         : st.aside ? `${st.aside} message${st.aside === 1 ? " was" : "s were"} set aside after the Steward failed to read ${st.aside === 1 ? "it" : "them"} three times, and ${st.aside === 1 ? "is" : "are"} not in the records yet.`
         : st.unread ? `${st.unread} message${st.unread === 1 ? "" : "s"} since the Steward last read${st.next ? `; it reads again after ${st.next} more` : ""}.`
         : "The Steward is up to date."}
@@ -775,7 +775,7 @@ async function paintOffstage() {
         <ul class="wdledger">${l.notPeople.map((n) => `<li class="wdrow"><span>${txt(n.who)} <span class="wdwhen">· ${n.byYou ? "you set them aside" : "Hearth read them as no one"}</span></span>
           <button type="button" class="linkish" data-someone="${txt(n.who)}">${n.byYou ? "Undo" : "They are a person"}</button></li>`).join("")}</ul>` : ""}
       ${fold("told", "What the story has been told", l.told.facts.length + l.told.hooks.length, told ? `<ul class="wdledger">${told}</ul>` : `<p class="hint">Nothing yet.</p>`)}
-      ${l.problem ? `<div class="wdhealth bad">The Offstage's last run failed, so nobody moved: <i>${txt(l.problem)}</i> If this keeps happening, try a different model under Story World settings → Living World → ⚙ The Offstage's model.</div>` : ""}
+      ${l.problem ? `<div class="wdhealth bad"><span>The Offstage's last run failed, so nobody moved: <i>${txt(l.problem)}</i> If this keeps happening, try a different model under <button type="button" class="linkish wdgo" data-settings="living" data-more="The Offstage">Story World settings → Living World → ⚙ The Offstage's model</button>.</span></div>` : ""}
       ${fold("acts", "What they did", l.actions.filter((a) => a.outcome !== "routine").length, acts ? `<ul class="wdledger">${acts}</ul>` : `<p class="hint">Nothing yet.</p>`)}`;
     for (const d of body.querySelectorAll("details.wdfold")) d.addEventListener("toggle", () => {
       folds[d.dataset.fold] = d.open;
@@ -1420,3 +1420,26 @@ async function openStatus(msg, button) {
 
 $("#worldLine")?.addEventListener("click", openWorld);
 paintWorldSettings();
+
+/**
+ * Where Story World says a setting is ("Story World settings → Living World → ⚙ The Offstage's model"), the words take
+ * you there (I-M7): the window closes, the settings panel opens on that system's card, and the model's fold where one
+ * is named, scrolled to the top. The way the launcher opens it; no other way in.
+ */
+function openWorldSettings(card, more = "") {
+  $("#worldDialog")?.close();
+  if (typeof pickPanel === "function") pickPanel("world");
+  requestAnimationFrame(() => {
+    const c = document.querySelector(`details.swcard[data-card="${card}"]`);
+    if (!c) return;
+    c.open = true;
+    const m = more ? [...c.querySelectorAll("details.swmore")].find((d) => d.querySelector("summary")?.textContent.includes(more)) : null;
+    if (m) m.open = true;
+    (m ?? c).scrollIntoView({ block: "start" });
+  });
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest?.("[data-settings]");
+  if (b) openWorldSettings(b.dataset.settings, b.dataset.more ?? "");
+});
+

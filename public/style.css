@@ -2704,6 +2704,8 @@ body[data-msgstyle="page"] .tools {
 /* Each row: put back, put back as it came (built-in classes and races), or delete for good. */
 #binList .item { cursor: default; }
 #binList .rowtools { display: flex; flex-wrap: wrap; gap: 0.3rem 0.9rem; justify-content: flex-end; }
+/* "Delete for good" broke a word a line in a column one word wide (I-M9): each label stays on one line. */
+#binList .rowtools button { white-space: nowrap; }
 #binList .rowtools .linkish:hover { color: var(--lumiverse-primary); }
 #binList .rowtools .linkish.danger:hover { color: var(--lumiverse-danger, #c0574a); }
 
@@ -8868,10 +8870,27 @@ body .msg[data-teller="1"] .plate > .meta-line { align-self: center; }
   .worlddialog .wdtabs { position: sticky; top: 0; z-index: 3; padding: 0.6rem 3rem 0.5rem; background: var(--lumiverse-bg-elevated); }
   .worlddialog #wdClose { position: sticky; top: 0.85rem; float: right; margin: 0.6rem 0.6rem -3.4rem 0; z-index: 4; }
 }
-/* I-M4: on a touch screen the reply's controls are reached with a thumb: each is given a 40px reach around the same
-   drawn button, and spaced so the reaches do not overlap. */
+/* I-M4, I-M5: on a touch screen, small controls are reached with a thumb. Each gets an unseen reach of at least
+   44 × 44 px centred on the same drawn button. Where controls stand side by side, each reach is exactly the button and
+   the gap (--reach-w), never a minimum on top: neighbours' reaches meet at the midpoint and never overlap, so a tap meant
+   for Edit can never land on Remove (with a 44px minimum, the later of two close buttons — Remove — took the overlap).
+   The gaps bring that to about 46px where the row has room (the cast panel's, which has no room to give, about 31 × 44). Delete chat
+   on the home list is left as it is on purpose: its row opens the chat, and a bigger Delete would take its taps. */
 @media (pointer: coarse) {
-  body .msg .tools { column-gap: 14px; }
-  body .msg .tools button { position: relative; }
-  body .msg .tools button::after { content: ""; position: absolute; inset: -8px; }
+  body .msg .tools { column-gap: 20px; --reach-w: calc(100% + 20px); }
+  .btools { gap: 8px; --reach-w: calc(100% + 8px); }
+  .kindtools { gap: 16px; --reach-w: calc(100% + 16px); }
+  .rowtools, #binList .rowtools { gap: 16px; --reach-w: calc(100% + 16px); }
+  .hc-guided-actions { column-gap: 12px; --reach-w: calc(100% + 12px); }
+  .wdpropbtns { gap: 20px; --reach-w: calc(100% + 20px); }
+  .wdgoaltools { gap: 12px; --reach-w: calc(100% + 12px); }
+  :is(body .msg .tools button, .btools .bico, .kindtools .ico, .rowtools button:not([data-del-chat]), .hc-guided-actions .hc-round,
+      .swipes button, .castedit, .wdpropbtns button, .wdgoaltools button, .wdx, #tgCopy, .panelmore) { position: relative; }
+  :is(body .msg .tools button, .btools .bico, .kindtools .ico, .rowtools button:not([data-del-chat]), .hc-guided-actions .hc-round,
+      .swipes button, .castedit, .wdpropbtns button, .wdgoaltools button, .wdx, #tgCopy, .panelmore, #wdClose)::after {
+    content: ""; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    width: var(--reach-w, max(44px, 100%)); height: max(44px, 100%);
+  }
 }
+/* I-M7: a direction to a setting, inside a sentence, is a link that goes there; it reads as part of the sentence. */
+.wdhealth .wdgo { display: inline; width: auto; min-height: 0; margin: 0; padding: 0; font: inherit; text-align: inherit; text-decoration: underline; text-underline-offset: 2px; }
