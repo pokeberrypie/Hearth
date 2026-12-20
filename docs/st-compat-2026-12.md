@@ -1,5 +1,7 @@
 # SillyTavern compatibility: state and evidence (December 2026)
 
+**Status: partial.** The macro engine (Steps 1–2) is approved and complete as a stage (author, 20 Dec). Full SillyTavern preset compatibility is **not** complete; the remaining phases are below.
+
 Running record for the approved workstream (`proposal-st-presets-2026-12.md`). Updated with each step.
 
 ## Reference
@@ -55,3 +57,16 @@ Global variables were not recorded by the reference harness; the fixture's start
 | Continue in a new chat (recap) | Variables start fresh there | Small follow-up |
 | Global variables | Not rolled back (as upstream) | By design |
 | Malformed nesting (18 recorded cases) | Differs from upstream on templates no shipped preset is known to use | Pinned; revisit if a real preset hits one |
+
+## Remaining phases: author's requirements (20 Dec)
+
+Recorded on approving the macro engine. Each is planned, not implemented.
+
+1. **Hearth-exported presets recognised as SillyTavern-compatible** without losing their customisations. Separate what can be recovered from the Hearth file (block text, order, enabled states, roles, sampling) from what needs the original SillyTavern file (injection position and depth, prompt-level `forbid_overrides`, preset-level fields such as `new_chat_prompt`, `names_behavior`, squash and format strings), and say which is which in the interface.
+2. **"Continue in a new chat" keeps the macro variables** of the story it continues.
+3. **Rollback documented for users:** chat-local variables follow the take (swipe, regenerate, continue, edit, branch); global variables are not rolled back, as in SillyTavern.
+4. **Warnings visible at import and in preset configuration**, not only in the prompt viewer: unsupported macros and compatibility limits, per preset.
+5. **Macro evaluation for character card fields and the typed message**, following upstream semantics (the typed message evaluated at send and stored as evaluated).
+6. **Prompt ordering, injection depth and position, roles, one message per prompt, and preset-level configuration**, as planned in `proposal-st-presets-2026-12.md` §4.3.
+
+**Policy.** The 18 malformed-template differences stay documented and pinned; they are not pursued further unless a real preset hits one. Historical tracker content in replies is never rewritten or deleted because the active preset no longer asks for that format.
