@@ -8846,3 +8846,8 @@ body .msg[data-teller="1"] .plate > .body { order: 2; }
 body .msg[data-teller="1"] .plate > .swipes { order: 3; margin: 0.6rem 0 0 !important; padding: 0 !important; justify-content: flex-start; opacity: 0.75; }
 body .msg[data-teller="1"] .plate > .tools { order: 4; position: static !important; inset: auto !important; transform: none !important; margin-top: 0.3rem; align-self: flex-end; }
 body .msg[data-teller="1"] .plate > .meta-line { order: 5; margin: 0.2rem 0 0 !important; font-size: 0.72rem; }
+/* Centred on the prose's own axis: the thinking above it, the take-counter, controls and stamp below. */
+body .msg[data-teller="1"] .plate > .think { align-self: stretch; margin: 0 0 0.9rem !important; position: static !important; }
+body .msg[data-teller="1"] .plate > .swipes { align-self: center; justify-content: center; }
+body .msg[data-teller="1"] .plate > .tools { align-self: center !important; justify-content: center; display: flex; gap: 0.35rem; margin: 0.35rem 0 0; }
+body .msg[data-teller="1"] .plate > .meta-line { align-self: center; }
