@@ -36,6 +36,7 @@ import { fielded } from "./fields";
 import { later, readSpan, type Calendar, type Moment } from "./calendar";
 import { BOND_STEP, STATUS_FIELDS, type StatusField } from "./chronicle";
 import { namedAsThing } from "./persons";
+import { isRole } from "./whispers";
 
 /** Someone the Steward may refer to, by number. */
 export type Person = {
@@ -56,7 +57,7 @@ export type Passage = { id: string; who: string; text: string };
 
 export type Claim =
   | { kind: "time"; span: number; said: string; evidence: string; message_id: string; proposed: boolean }
-  | { kind: "event"; title: string; people: string[]; evidence: string; message_id: string }
+  | { kind: "event"; title: string; people: string[]; evidence: string; message_id: string; by?: string[]; saw?: string[] }
   | { kind: "status"; subject: string; field: StatusField; value: string; evidence: string; message_id: string }
   | { kind: "bond"; from: string; to: string; amount: number; label: string; evidence: string; message_id: string }
   | { kind: "faction"; name: string; description: string; symbol: string; evidence: string; message_id: string }
@@ -171,7 +172,7 @@ export function stewardSystem(o: Options = { tracking: true }): string {
     "",
     "Write each finding on its own line, exactly like this:",
     'TIME | how much time passed | "the exact words from the story that show it"',
-    'EVENT | a short title for something that happened | "the exact words from the story that show it"',
+    'EVENT | a short title for something that happened | who did it, by person number | who saw, heard or overheard it without taking part, by person number, or as they are called if unnamed (a maid), or - | "the exact words from the story that show it"',
     ...(o.tracking ? ['STATUS | person number | what | how they are now | "the exact words from the story that show it"'] : []),
     'DEATH | person number, or their name if they are not listed | "the exact words from the story that show it"',
     'PERSON | their name | who they are, in a few words | here or away | "the exact words from the story that name them"',
@@ -191,7 +192,8 @@ export function stewardSystem(o: Options = { tracking: true }): string {
     "Rules:",
     "- The quote must be copied exactly from the story: four to twenty-five words, in the story's own language.",
     "- TIME when the story shows time passing: \"three days later\", \"they rode until dawn\" — and also when it simply moves on to a later part of the day or the next one without saying how long: they wake to morning light (\"the next morning\"), the sun has set (\"until dusk\"), they sleep the night (\"until dawn\"). Say how long in plain words (\"3 days\", \"until dawn\", \"the next morning\"). One line for each step, in the order they happen.",
-    "- EVENT only for something that actually happened in this part. Not plans, threats, guesses, dreams, or memories of the past.",
+    "- EVENT only for something that actually happened in this part. Not plans, threats, guesses, dreams, or memories of the past. Something someone said is an event only as their saying it (\"Yvenna tells the maid Jaime is in love\"), never as the thing said being true.",
+    "- Who did it: those who took part; someone telling another something did it, and the one told heard it. Who saw it: anyone who watched, overheard or came upon it without taking part, even hidden. Record the deed once, with its watchers; someone's watching is an event of its own only if the watching itself matters.",
     ...(o.tracking ? [
       "- STATUS only for people marked (here), or marked last known elsewhere when this part of the story shows them — arriving, leaving, seen or heard of — using their number from the list, and only when the story changes something about them or shows it for the first time. Never give someone elsewhere what was done or said in a scene they are not in.",
       "- For STATUS, \"what\" is one of: physical (injuries, health, tiredness), mental (mood, state of mind), clothes (what they wear), location (where they are), inventory (what they carry). Say how they are now in a few words.",
@@ -206,7 +208,7 @@ export function stewardSystem(o: Options = { tracking: true }): string {
     ...(o.presence?.length && o.narrator ? [`- ${o.narrator} also narrates this story: telling it, describing a place, or speaking for other people is not ${o.narrator} being there. here only if the story shows ${o.narrator} themself, as a person, in the scene.`] : []),
     ...(o.aimHolders?.length ? [
       `- AIM only when this part of the story plainly shows it. Most parts change no aim: write none rather than guess.${o.aims?.length ? ` achieved when one of these aims has come to pass in the story; dropped when it can no longer happen or its holder plainly gives it up: ${o.aims.map((a, i) => `${i + 1}. ${a.who}: ${a.goal} (${a.horizon || "goal"})`).join("; ")}. ${HORIZON_RULE}` : ""} A new aim says ${HORIZON_PICK}. ${LIFELONG_RULE}`,
-      `- AIM new only when one of these people shows, in this part, that they want something that will last — a purpose they take up, or an enduring desire they make plain, even privately, reluctantly or ashamedly, even one they take back or will not act on — not a passing remark, a feeling of the moment, a mood or one act: ${o.aimHolders.join(", ")}. An aim is what they want, not only what they have planned: a desire need not be put as a plan to count, and taking back an embarrassing confession is not giving the desire up. Never for a purpose an aim of theirs already covers, and never invented to have something to say. At most two AIM lines.`,
+      `- AIM new only when one of these people shows, in this part, that they want something that will last — a purpose they take up, or an enduring desire they make plain, even privately, reluctantly or ashamedly, even one they take back or will not act on — not a passing remark, a feeling of the moment, a mood or one act: ${o.aimHolders.join(", ")}. An aim is what they want, not only what they have planned: a desire need not be put as a plan to count, and taking back an embarrassing confession is not giving the desire up. A lasting want is an AIM even when the same words also show a mood (STATUS) or a feeling for someone (BOND): write those too, but the want itself belongs here. Two wants are one only when they are the same want: wanting to belong to someone, or to be someone's, is not the same as a task like keeping them safe. Never for a purpose an aim of theirs already covers, and never invented to have something to say. At most two AIM lines.`,
     ] : []),
     ...(o.world && o.factions?.length ? ["- STANDING when the player's own deeds or words clearly raise (+) or lower (-) how a listed faction regards them: a favour done, an insult given, a promise to it kept or broken. Not other people's standing, not mere feelings of one member."] : []),
     ...(o.scene ? ["- SCENE done only when this part of the story actually reaches the end of the planned scene given below. Not when it is merely heading there. If reaching it also settles one of the open threads, write that THREAD settled line too, with its own quote."] : []),
@@ -326,7 +328,7 @@ const unquote = (s: string) => s.replace(QUOTES, "").trim();
 
 export type Parsed = {
   time: { said: string; evidence: string }[];
-  events: { title: string; people: string; evidence: string }[];
+  events: { title: string; people: string; evidence: string; saw?: string }[];
   status: { who: string; field: string; value: string; evidence: string }[];
   bonds: { from: string; to: string; way: string; label: string; evidence: string }[];
   factions: { name: string; description: string; symbol: string; evidence: string }[];
@@ -407,6 +409,8 @@ export function parseAnswer(raw: string): Parsed {
     } else if (kind === "place") {
       out.place.push({ where: first, evidence });
     } else if (kind === "time") out.time.push({ said: first, evidence });
+    // "EVENT | title | doers | watchers | quote" (D-0044), or the older "EVENT | title | people | quote".
+    else if (parts.length >= 5) out.events.push({ title: first, people: parts[2], saw: parts.slice(3, -1).join(","), evidence });
     else out.events.push({ title: first, people: parts.length > 3 ? parts.slice(2, -1).join(",") : "", evidence });
   }
   return out;
@@ -589,7 +593,13 @@ export function checkAnswer(
     if (!at) { dropped.push({ line, why: "the quote is not in the story" }); continue; }
     seen.add(key);
     const named = e.people.split(/[,;]+/).map((r) => whoIs(r, people)?.name).filter((n): n is string => !!n);
-    claims.push({ kind: "event", title, people: [...new Set(named)], evidence: e.evidence, message_id: at });
+    // Watchers apart from doers (D-0044): who saw it is not who did it, and the first name in a title decides neither.
+    // An unnamed listener ("a maid") is kept as they are called: one of the place's own people (D-0045).
+    const watched = (e.saw ?? "").split(/[,;]+/).map((r) => r.trim()).filter((r) => r && r !== "-")
+      .map((r) => whoIs(r, people)?.name ?? (isRole(r.replace(/^["“]|["”]$/g, "")) ? r.replace(/^["“]|["”]$/g, "").toLowerCase().slice(0, 40) : undefined))
+      .filter((n): n is string => !!n && !named.includes(n));
+    claims.push({ kind: "event", title, people: [...new Set([...named, ...watched])], evidence: e.evidence, message_id: at,
+      ...(e.saw !== undefined ? { by: [...new Set(named)], saw: [...new Set(watched)] } : {}) });
   }
 
   const tracked = new Set<string>();

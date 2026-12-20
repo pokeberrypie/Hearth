@@ -5097,7 +5097,7 @@ function chronicleState(chatId: string) {
 }
 
 /** Not the Offstage's: its ledger is private, and what it hands the narrator is the narrator's alone. */
-const OFFSTAGE_KINDS = new Set(["agenda", "offstage", "hook", "consequence", "threat", "trait", "knows", "conflict"]);
+const OFFSTAGE_KINDS = new Set(["agenda", "offstage", "hook", "consequence", "threat", "trait", "knows", "conflict", "rumour"]);
 const onStage = (e: ChronicleEntry) => e.visibility !== "private" && !OFFSTAGE_KINDS.has(e.kind);
 
 api.get("/calendars", (c) => c.json(BUILTINS));
@@ -7025,10 +7025,19 @@ export function witnessScene(chat: any, written: ChronicleEntry[], s: Record<str
   for (const e of events) {
     const listed = (/^With (.+)\.$/.exec(e.body ?? "")?.[1] ?? "").split(/,\s*/).filter(Boolean);
     const named = listed.map((n) => cast.find((c) => c.toLowerCase() === n.trim().toLowerCase() || meansPerson(n, c))).filter(Boolean) as string[];
+    // Who did it and who saw it, as the Steward read them (D-0044); an older event without them, its first-named.
+    const d = dataOf(e);
     const doer = [player, ...cast].filter(Boolean).map((p) => ({ p, at: firstMention(e.title, p) })).filter((x) => x.at >= 0).sort((a, b) => a.at - b.at)[0];
-    const by = doer ? [doer.p] : [];
+    const by = Array.isArray(d.by) ? (d.by as string[]) : doer ? [doer.p] : [];
     // Who saw it: those the event itself names, and whoever did it (R8). Being in the room is not having seen
     // everything: someone present but not named is unknown, and unknown stays unknown, so they are given nothing.
+    // The place's own people who saw or heard it (D-0045): "a maid" told at the inn is the inn's maid.
+    const place = String(chat.location ?? "").trim();
+    for (const w of (Array.isArray(d.saw) ? d.saw as string[] : []).filter((p) => isRole(p) && !!place)) {
+      add.push(knowingEntry({ holder: w, version: e.title, of: e.id, source: "saw", from: "", distortion: 0, blames: "",
+        spreads: willSpread(w, by, g, { rng: Math.random, closeness }), day: e.day ?? 0, by, scene: true, at: place },
+        { message_id: e.message_id, day: e.day, minute: e.minute, source: "steward", visibility: "private" }, t++));
+    }
     for (const w of new Set([...named, ...by].filter((p) => p !== player && (present.includes(p) || named.includes(p))))) {
       add.push(knowingEntry({ holder: w, version: e.title, of: e.id, source: "saw", from: "", distortion: 0, blames: "",
         spreads: willSpread(w, by, g, { rng: Math.random, closeness }), day: e.day ?? 0, by, scene: true },
@@ -7186,6 +7195,21 @@ function presenceAsked(chat: any): string[] {
   // apart in the Steward's rules, and its own replies establish nothing (see presenceOf).
   const player = whoAmI(chat.persona_id)?.name ?? "";
   return (membersOf(chat) as any[]).filter((m) => m.name && !m.muted && m.name !== player).map((m) => String(m.name));
+}
+
+/**
+ * Who the Steward is asked WHO about for these passages: the chat's own characters, and the running cast already met
+ * whom the passages themselves name (a courier, the thin man in grey) — at most four, never every NPC ever met. Being
+ * named only puts them on the list; here still needs the story's own words (A17), and unsure stays unsure.
+ */
+function presenceAskedFor(chat: any, passages: { text: string }[]): string[] {
+  const members = presenceAsked(chat);
+  const text = passages.map((p) => p.text).join("\n");
+  const lower = text.toLowerCase();
+  const dead = deadIn(chronicleOf(chat.id));
+  const met = (db.query("SELECT name FROM npcs WHERE chat_id = ? AND deleted_at IS NULL AND parked = 0 AND seen = 1 ORDER BY created_at DESC").all(chat.id) as any[])
+    .map((n) => String(n.name)).filter((n) => n && !members.includes(n) && !dead.has(n) && (lower.includes(n.toLowerCase()) || meansPerson(text, n)));
+  return [...members, ...met.slice(0, 4)];
 }
 
 /** At the table the founding card tells the story: its replies are the narrator's, not that character in the room. */
@@ -7780,6 +7804,11 @@ api.get("/chats/:id/offstage", (c) => {
     })(),
     // Who knows what: every version, where it came from, and whether it is still going around.
     whispers: (() => { const j = juiceMap(entries); return knowingsOf(entries).reverse().slice(0, 80).map((k) => ({ ...k, name: holderName(k), role: isRole(k.holder), juice: j.get(k.of) })); })(),
+    // Rumours planted by the player (D-0045): where each really began, for the player's eyes only, and whether it can
+    // still be taken back (nobody has passed it on yet).
+    planted: (() => { const ks = knowingsOf(entries); return liveEntries(entries).filter((e) => e.kind === "rumour").map((e) => { const d = dataOf(e);
+      return { of: e.id, claim: e.title, origin: String(d.origin ?? ""), claimed: String(d.claimed ?? ""), to: String(d.to ?? ""), at: String(d.at ?? ""),
+        holders: ks.filter((k) => k.of === e.id).length }; }); })(),
     // Rumours that, by the rules as they are now, could never have been told: what the tidy button would clear.
     untold: untold(entries).length,
     // What the people in the scene made of what happened there, newest first.
@@ -7791,6 +7820,9 @@ api.get("/chats/:id/offstage", (c) => {
     threads: threadsOf(entries, { hidden: true }).filter((t) => t.hidden || t.notes.some((n) => n.private))
       .map((t) => ({ key: t.key, title: t.title, open: t.open, hidden: t.hidden, notes: t.notes.filter((n) => n.private).map((n) => ({ ...n, when: n.day === null ? "" : formatDate(cal, { day: n.day, minute: 0 }) })) })),
     people: [...new Set([...peopleOfChat(chatId), ...agendasOf(entries).map((g) => g.who)])].filter(Boolean),
+    // For planting a rumour (D-0045): whom her own character is, and where the scene is.
+    player: (() => { const ch = db.query("SELECT persona_id, location FROM chats WHERE id = ?").get(chatId) as any; return whoAmI(ch?.persona_id)?.name ?? ""; })(),
+    place: String((db.query("SELECT location FROM chats WHERE id = ?").get(chatId) as any)?.location ?? ""),
     // The recap it reads as how things stand now.
     recap: (() => {
       const chat = db.query("SELECT * FROM chats WHERE id = ?").get(chatId) as any;
@@ -7999,6 +8031,61 @@ function untold(entries: ChronicleEntry[]): ChronicleEntry[] {
   }
   return told.filter((e) => bad.has(e.id));
 }
+
+/**
+ * Plant a rumour (D-0045): one knowing, in the gossip that is already there — whom it is told to, where if they are
+ * nobody named, and whom it is said to come from. Where it really began is kept apart, on a hidden origin entry the
+ * knowing points at: the player and the ledger see it; nobody in the story does, and nothing reads it as fact.
+ */
+api.post("/chats/:id/offstage/whispers/plant", async (c) => {
+  const chatId = c.req.param("id");
+  const chat = db.query("SELECT * FROM chats WHERE id = ?").get(chatId) as any;
+  if (!chat) return c.json({ error: "No such chat." }, 404);
+  const b = await c.req.json().catch(() => ({})) as any;
+  const claim = String(b.claim ?? "").replace(/\s+/g, " ").trim().slice(0, 400);
+  const to = String(b.to ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
+  const player = whoAmI(chat.persona_id)?.name ?? "";
+  if (claim.length < 8) return c.json({ error: "Say what the rumour claims." }, 400);
+  if (!to) return c.json({ error: "Say whom it is told to: someone, or someone at a place." }, 400);
+  if (to === player) return c.json({ error: "Your own character already knows what you plant." }, 400);
+  const s = getSettings();
+  const g = gossipOf(s.gossip_level);
+  if (g === "off") return c.json({ error: "Whispers & Rumours is off in Story World settings." }, 400);
+  const entries = chronicleOf(chatId);
+  const dead = deadIn(entries);
+  const role = isRole(to);
+  const cast = peopleOfChat(chatId).filter((p) => !dead.has(p));
+  const named = role ? to : cast.find((p) => p.toLowerCase() === to.toLowerCase());
+  if (!named) return c.json({ error: `${to} is not in this story's cast. Tell it to someone in it, or to someone at a place (a maid, a stable boy).` }, 400);
+  // An unnamed recipient is one of that place's own people: where they heard it is where they are.
+  const at = role ? String(b.at ?? "").replace(/\s+/g, " ").trim().slice(0, 120) || String(chat.location ?? "").trim() : "";
+  if (role && !at) return c.json({ error: "Say where they are: the story has no place for the scene yet." }, 400);
+  const mine = !!b.mine && !!player;
+  // Whom it is said to come from: only a claim. If the player's character tells it themself, it comes from them.
+  const claimed = String(b.from ?? "").replace(/\s+/g, " ").trim().slice(0, 80) || (mine ? player : "");
+  const day = clockOf(calendarOf(chatId), entries).day;
+  const origin = uid();
+  const t = now();
+  const bonds = new Map(bondsOf(entries).map((x) => [`${x.from}\u0000${x.to}`, x.score]));
+  const seed = knowingEntry({ holder: named, version: claim, of: origin, source: "told", from: claimed, distortion: 0, blames: "",
+    spreads: willSpread(named, [], g, { rng: Math.random, closeness: (f, to) => bonds.get(`${f}\u0000${to}`) ?? 50, candour: candours(chat, entries) }),
+    day, by: [], ...(at ? { at } : {}) }, { message_id: null, day, minute: null, source: "user", visibility: "private" }, t + 1);
+  copyChronicle([normaliseChronicleEntry({ id: origin, kind: "rumour", title: claim, source: "user", visibility: "private", day, created_at: t,
+    data: { planted: true, origin: mine ? player : "", claimed, to: named, ...(at ? { at } : {}) } }), seed], chatId);
+  return c.json({ ok: true, of: origin, holder: named, spreads: !!dataOf(seed).spreads });
+});
+
+/** Take back a planted rumour before it has gone anywhere (D-0045). Once told on, it is the world's. */
+api.post("/chats/:id/offstage/whispers/plant/:of/withdraw", (c) => {
+  const chatId = c.req.param("id"), of = c.req.param("of");
+  const entries = chronicleOf(chatId);
+  const origin = liveEntries(entries).find((e) => e.id === of && e.kind === "rumour");
+  if (!origin) return c.json({ error: "No such planted rumour." }, 404);
+  const holders = knowingsOf(entries).filter((k) => k.of === of);
+  if (holders.length > 1) return c.json({ error: "It has already been passed on: it is the world's now." }, 409);
+  db.query("UPDATE chronicle SET undone_at = ? WHERE chat_id = ? AND (id = ? OR (kind = 'knows' AND data LIKE ?)) AND undone_at IS NULL").run(now(), chatId, of, `%"of":"${of}"%`);
+  return c.json({ ok: true });
+});
 
 api.post("/chats/:id/offstage/whispers/tidy", (c) => {
   const gone = untold(chronicleOf(c.req.param("id")));
@@ -8458,7 +8545,7 @@ async function stewardRunNow(chat: any, rows: any[], s: Record<string, string>) 
   };
   const conn = stewardConnection(s);
   const start = clockOf(cal, before);
-  const req = stewardRequest(conn.model, people, formatDate(cal, start), passages, { tracking, factions: groups, threads, surfacing, scene, world: getSettings().mode !== "tabletop", presence: presenceAsked(chat), narrator: narratorCardOf(chat) || undefined, ...aimsAsked });
+  const req = stewardRequest(conn.model, people, formatDate(cal, start), passages, { tracking, factions: groups, threads, surfacing, scene, world: getSettings().mode !== "tabletop", presence: presenceAskedFor(chat, passages), narrator: narratorCardOf(chat) || undefined, ...aimsAsked });
 
   let said = "";
   let thought = "";
@@ -8530,7 +8617,7 @@ async function stewardRunNow(chat: any, rows: any[], s: Record<string, string>) 
   };
   const checked = problem
     ? { claims: [] as Claim[], dropped: [], none: false, noise: 0 }
-    : checkAnswer(said, passages, people, cal, start, limits, { tracking, factions: groups, threads, surfacing, scene, world: getSettings().mode !== "tabletop", presence: presenceAsked(chat), narrator: narratorCardOf(chat) || undefined, ...aimsAsked });
+    : checkAnswer(said, passages, people, cal, start, limits, { tracking, factions: groups, threads, surfacing, scene, world: getSettings().mode !== "tabletop", presence: presenceAskedFor(chat, passages), narrator: narratorCardOf(chat) || undefined, ...aimsAsked });
   // Nothing kept: lines of the form that all failed the checks are a reading that found nothing it could prove — the
   // reasons are in the log — and an answer with no such lines at all is one the Steward could not read. NONE, or a
   // reading whose lines were all already known, is a reading with nothing new: not a failure.
@@ -8597,6 +8684,7 @@ async function stewardRunNow(chat: any, rows: any[], s: Record<string, string>) 
           id: uid(), kind: "event", message_id: claim.message_id, day: at.day, minute: at.minute, title: claim.title,
           body: claim.people.length ? `With ${claim.people.join(", ")}.` : "",
           evidence: claim.evidence, source: "steward", created_at: t++,
+          ...(claim.by ? { data: { by: claim.by, saw: claim.saw ?? [] } } : {}),
         }));
       } else if (claim.kind === "bond") {
         entries.push(normaliseChronicleEntry({

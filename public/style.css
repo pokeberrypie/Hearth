@@ -8365,6 +8365,11 @@ body.bleed[data-mode="tabletop"][data-msgstyle="banner"] .msg:not(.mine) .plate 
 .wdsealedledger { text-align: center; padding: 1rem 0.5rem 0.4rem; }
 .wdsealedledger .wdseal { color: var(--lumiverse-primary); font-size: 1.4rem; }
 .wdoffadd { display: grid; gap: 0.45rem; margin: 0.4rem 0 1rem; }
+.wdplant { margin: 0.2rem 0 0.8rem; }
+.wdplant > summary { cursor: pointer; list-style: none; display: inline-block; padding: 0.3rem 0; }
+.wdplant > summary::-webkit-details-marker { display: none; }
+.wdcheck { display: flex; align-items: center; justify-content: flex-start; gap: 0.5rem; font-size: 0.9rem; }
+.wdcheck input { width: auto; flex: none; margin: 0; }
 .wdgoaltools { display: flex; gap: 0.7rem; flex-wrap: wrap; justify-content: flex-end; flex: none; }
 .wdledger li.achieved > div:first-child, .wdledger li.abandoned > div:first-child, .wdledger li.died > div:first-child { opacity: 0.72; }
 .wdoffadd.wdstir { grid-template-columns: 1fr auto; margin: 0.8rem 0 0.2rem; }
@@ -8743,3 +8748,101 @@ body[data-msgstyle="portrait"] .think { overflow: hidden; }
 .wdcharset label { display: block; margin: 0.6rem 0 0.15rem; }
 .wdcharset select { width: 100%; }
 .wdcharset .swpills { margin-top: 0.6rem; width: fit-content; }
+
+/* ---- the narrator's own voice ----------------------------------------------
+   A neutral narrator turn (I-W18) is the story speaking, not someone in it: no
+   face, no name plate, no card. Its prose sits on the page between two quiet
+   rules, under a small label, with a feathered scrim behind it — never a box —
+   so it stays readable over a wallpaper. Presentation only: who said it, and
+   every control on it, are as for any reply. */
+body .msg[data-teller="1"] {
+  display: block !important;
+  position: relative;
+  padding: 1.3rem 0 1.1rem;
+  --teller-rule: color-mix(in srgb, var(--lumiverse-primary-muted) 70%, transparent);
+}
+body .msg[data-teller="1"] .who,
+body .msg[data-teller="1"] .plate > .inlay,
+body .msg[data-teller="1"] .plate > .medallion,
+body .msg[data-teller="1"] .platename { display: none !important; }
+body .msg[data-teller="1"] .plate {
+  display: block !important;
+  position: relative;
+  isolation: isolate;
+  max-width: var(--measure, 44rem);
+  min-height: 0 !important;
+  margin: 0 auto !important;
+  padding: 0.2rem 0.5rem !important;
+  background: none !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+          backdrop-filter: none !important;
+}
+/* Readable over a wallpaper: a soft pool of the page's own colour, feathered out at every edge. */
+body .msg[data-teller="1"] .plate::before {
+  content: "";
+  position: absolute;
+  inset: -1.2rem -1.4rem;
+  z-index: -1;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--lumiverse-bg-deep, var(--lumiverse-bg)) 68%, transparent);
+  /* Feathered on every side, so it reads as shade on the page and never as a card's edge. */
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 2rem, #000 calc(100% - 2rem), transparent),
+                      linear-gradient(transparent, #000 2rem, #000 calc(100% - 2rem), transparent);
+  -webkit-mask-composite: source-in;
+          mask-image: linear-gradient(to right, transparent, #000 2rem, #000 calc(100% - 2rem), transparent),
+                      linear-gradient(transparent, #000 2rem, #000 calc(100% - 2rem), transparent);
+          mask-composite: intersect;
+}
+body .msg[data-teller="1"]::before,
+body .msg[data-teller="1"]::after {
+  display: block;
+  position: static;
+  width: auto;
+  height: auto;
+  transform: none;
+  box-shadow: none;
+  z-index: auto;
+  text-align: center;
+  color: var(--lumiverse-primary-muted);
+  background:
+    linear-gradient(to left, var(--teller-rule), transparent) left center / calc(50% - 4.6rem) 1px no-repeat,
+    linear-gradient(to right, var(--teller-rule), transparent) right center / calc(50% - 4.6rem) 1px no-repeat;
+  pointer-events: none;
+}
+body .msg[data-teller="1"]::before {
+  content: "Narration";
+  font-size: 0.7rem;
+  letter-spacing: 0.32em;
+  text-transform: uppercase;
+  margin: 0 auto 0.9rem;
+  max-width: var(--measure, 44rem);
+}
+body .msg[data-teller="1"]::after {
+  content: "◇";
+  font-size: 0.8rem;
+  line-height: 1;
+  margin: 0.6rem auto 0;
+  max-width: var(--measure, 44rem);
+  background:
+    linear-gradient(to left, var(--teller-rule), transparent) left center / calc(50% - 1.4rem) 1px no-repeat,
+    linear-gradient(to right, var(--teller-rule), transparent) right center / calc(50% - 1.4rem) 1px no-repeat;
+}
+/* Its closing ornament is the divider: the message after it needs no diamond of its own. */
+body .msg[data-teller="1"] + .msg::before { display: none; }
+body .msg[data-teller="1"] .meta-line,
+body .msg[data-teller="1"] .swipes { border: 0 !important; }
+body .msg[data-teller="1"] .meta-line { opacity: 0.6; text-align: center; }
+/* Its controls are all there, and quiet until wanted. */
+body .msg[data-teller="1"] .tools { opacity: 0.5; transition: opacity 0.15s; }
+body .msg[data-teller="1"]:hover .tools,
+body .msg[data-teller="1"]:focus-within .tools { opacity: 1; }
+@media (hover: none) { body .msg[data-teller="1"] .tools { opacity: 0.7; } }
+/* The prose first; its take-counter, stamp and controls after it, as a quiet footer. */
+body .msg[data-teller="1"] .plate { display: flex !important; flex-direction: column; }
+body .msg[data-teller="1"] .plate > .think { order: 1; }
+body .msg[data-teller="1"] .plate > .body { order: 2; }
+body .msg[data-teller="1"] .plate > .swipes { order: 3; margin: 0.6rem 0 0 !important; padding: 0 !important; justify-content: flex-start; opacity: 0.75; }
+body .msg[data-teller="1"] .plate > .tools { order: 4; position: static !important; inset: auto !important; transform: none !important; margin-top: 0.3rem; align-self: flex-end; }
+body .msg[data-teller="1"] .plate > .meta-line { order: 5; margin: 0.2rem 0 0 !important; font-size: 0.72rem; }

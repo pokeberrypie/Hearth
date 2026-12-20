@@ -38,6 +38,9 @@ export const KINDS = ["event", "time", "set", "status", "bond", "faction", "stan
   "take",
   // How much people would talk about something someone knows: rated once, it decides how far the rumour goes.
   "gossip",
+  // Where a planted rumour really began (D-0045): its claim, who started it and whom it was said to come from. Never
+  // an event: what it claims is nobody's fact. The knowings of it point here, as a told thing points at its deed.
+  "rumour",
   // Who the Steward read as physically in the scene, away, or not to be told (A17): data { here, away, unsure }.
   "presence",
   // Where the scene was set from a message's words, and what it replaced (I-W/I-D6): taken back with the words.

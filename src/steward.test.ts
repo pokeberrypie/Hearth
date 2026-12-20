@@ -465,3 +465,25 @@ describe("I-W11: the status the audit thought misfiled (Roseroad, 17 December)",
     expect(filed).toEqual([["Yvenna Hightower", "location"], ["Yvenna Hightower", "mental"], ["Ser Arys Oakheart", "mental"]]);
   });
 });
+
+describe("who did it and who saw it (D-0044)", () => {
+  test("watchers apart from doers; an unnamed listener kept as they are called; the older form unchanged", () => {
+    const r = check('EVENT | Yvenna laughs at Loras | 3 | 2, a maid | "Yvenna laughed, turning toward him"');
+    const e = r.claims.find((c) => c.kind === "event") as any;
+    expect(e.by).toEqual(["Yvenna Hightower"]);
+    expect(e.saw).toEqual(["Jaime Lannister", "a maid"]);
+    expect(e.people).toEqual(["Yvenna Hightower", "Jaime Lannister", "a maid"]);
+    const none = check('EVENT | Yvenna laughs at Loras | 3, 1 | - | "Yvenna laughed, turning toward him"').claims.find((c) => c.kind === "event") as any;
+    expect(none.by).toEqual(["Yvenna Hightower", "Loras Tyrell"]);
+    expect(none.saw).toEqual([]);
+    const old = check('EVENT | Yvenna laughs at Loras | 3 | "Yvenna laughed, turning toward him"').claims.find((c) => c.kind === "event") as any;
+    expect(old.people).toEqual(["Yvenna Hightower"]);
+    expect(old.by).toBeUndefined();
+  });
+
+  test("it is told a deed is recorded once, with its watchers, and a telling is not its claim made true", () => {
+    expect(STEWARD_SYSTEM).toContain("who saw, heard or overheard it without taking part");
+    expect(STEWARD_SYSTEM).toContain("Record the deed once, with its watchers");
+    expect(STEWARD_SYSTEM).toContain("never as the thing said being true");
+  });
+});

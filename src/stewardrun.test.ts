@@ -754,3 +754,20 @@ describe("what a reading spent (A15 item 7)", () => {
     expect(runs[0]).toMatchObject({ tokens: 0, read_tokens: 0 });
   });
 });
+
+describe("the running cast it is asked about (D-0044)", () => {
+  test("a met NPC the passages name is asked WHO about, and found here by the story's words; one only remembered is not asked", async () => {
+    seed(3);
+    const t = Date.now() - 1_000_000;
+    db.query("INSERT INTO npcs (id, chat_id, name, created_at, seen) VALUES ('n1', 'ch', 'Lord Gyles', ?, 1), ('n2', 'ch', 'Ser Balon', ?, 1)").run(t, t);
+    db.query("UPDATE messages SET content = 'Lord Gyles coughed into his sleeve by the hearth. Three days later, the court gathered in the Great Hall, and Jaime publicly affirmed his betrothal to Yvenna before the king.' WHERE id = 'm3'").run();
+    answers = [`${GOOD}\nWHO | 3 | here | "Lord Gyles coughed into his sleeve by the hearth"`];
+    await stewardTurn("ch");
+    const prompt = JSON.stringify(sent[0].messages);
+    expect(prompt).toContain("WHO for each of these, once, by their number: Loras Tyrell, Jaime Lannister, Lord Gyles.");
+    expect(prompt).not.toMatch(/WHO for each of these[^.]*Ser Balon/);
+    expect(prompt).toContain("3. Lord Gyles");
+    const presence = db.query("SELECT data FROM chronicle WHERE kind = 'presence' AND undone_at IS NULL").all() as any[];
+    expect(presence.map((p) => JSON.parse(p.data))).toContainEqual(expect.objectContaining({ here: ["Lord Gyles"], complete: false }));
+  });
+});

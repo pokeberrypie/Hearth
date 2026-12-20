@@ -728,6 +728,20 @@ async function paintOffstage() {
       const rated = ks[0].juice ?? null;
       return `<li><div><div class="wdsaid">“${txt(first.version)}”</div>${rated === null ? "" : `<div class="wdwhen">${JUICE[rated] ?? ""}</div>`}${rows}</div></li>`;
     }).join("");
+    // Planting a rumour (D-0045): the seed is the player's; what it becomes is the world's.
+    const planted = (l.planted ?? []).map((p) => `<li><div><div class="wdsaid">“${txt(p.claim)}”</div>
+        <div class="wdwhen">planted by ${p.origin ? txt(p.origin) : "your hand, unseen"} · told to ${txt(p.to)}${p.at ? ` at ${txt(p.at)}` : ""}${p.claimed && p.claimed !== p.origin ? ` · said to come from ${txt(p.claimed)}` : ""} · ${p.holders > 1 ? `${p.holders} know it now` : "not passed on yet"}</div></div>
+        ${p.holders > 1 ? "" : `<button type="button" class="linkish" data-unplant="${txt(p.of)}">Withdraw</button>`}</li>`).join("");
+    const plant = `<details class="wdplant"><summary class="linkish">Plant a rumour</summary>
+      <p class="hint">It goes to one person, and from there it is theirs: they may keep it, believe it, twist it or pin it on someone else. Nobody in the story learns you started it unless the story finds out.</p>
+      <div class="wdoffadd">
+        <input id="wdPlantClaim" placeholder="What it claims — Ser Jaime is sleeping with Lord Renly">
+        <input id="wdPlantTo" list="wdGoalPeople" placeholder="Told to — someone, or a maid, a stable boy…" autocomplete="off">
+        <input id="wdPlantAt" placeholder="Where, for someone unnamed" value="${txt(l.place ?? "")}">
+        <input id="wdPlantFrom" list="wdGoalPeople" placeholder="Said to come from (optional)" autocomplete="off">
+        ${l.player ? `<label class="wdcheck"><input type="checkbox" id="wdPlantMine"> ${txt(l.player)} tells it themself</label>` : ""}
+        <button type="button" class="ghost" id="wdPlantGo">Plant it</button>
+      </div>${planted ? `<ul class="wdledger">${planted}</ul>` : ""}</details>`;
     const takes = (l.takes ?? []).map((k) => `<li><div><b>${txt(k.who)}</b>: “${txt(k.take)}”</div>${k.when ? `<div class="wdwhen">${txt(k.when)}</div>` : ""}</li>`).join("");
     const told = [...l.told.facts.map((f) => `<li>True now: ${txt(f.text)}</li>`), ...l.told.hooks.map((h) => `<li>Could be noticed: ${txt(h.text)}</li>`)].join("");
     body.innerHTML = `${off}
@@ -740,6 +754,7 @@ async function paintOffstage() {
       ${news ? `<div class="wdkicker">News on its way to you</div><ul class="wdledger">${news}</ul>` : ""}
       ${threads ? `<div class="wdkicker">Threads, behind the scenes</div><ul class="wdledger">${threads}</ul>` : ""}
       ${takes ? `<div class="wdkicker">What they made of it</div><ul class="wdledger">${takes}</ul>` : ""}
+      ${plant}
       ${whispers ? `<div class="wdrow"><span class="wdkicker">Who knows what</span>${l.untold ? `<button type="button" class="linkish" id="wdTidyWhispers" title="Rumours told across the realm, or to someone the teller had no reason to tell — and what was passed on from them">Clear ${l.untold} that couldn't have travelled</button>` : ""}</div><ul class="wdledger">${whispers}</ul>` : ""}
       ${(l.notPeople ?? []).length ? `<div class="wdkicker">Not people</div>
         <p class="hint">Left out of the world: they hear nothing, tell nothing, are blamed for nothing and want nothing.</p>
@@ -783,6 +798,16 @@ async function paintOffstage() {
   }
     $("#wdClearGoals")?.addEventListener("click", () => goalCall(`/chats/${S.chatId}/offstage/goals/clear`, { method: "POST" }));
     $("#wdTidyWhispers")?.addEventListener("click", () => goalCall(`/chats/${S.chatId}/offstage/whispers/tidy`, { method: "POST" }));
+    for (const b of body.querySelectorAll("[data-unplant]")) b.onclick = () => goalCall(`/chats/${S.chatId}/offstage/whispers/plant/${b.dataset.unplant}/withdraw`, { method: "POST" });
+    $("#wdPlantGo")?.addEventListener("click", async () => {
+      const claim = $("#wdPlantClaim").value.trim(), to = $("#wdPlantTo").value.trim();
+      if (!claim || !to) return toast("A rumour needs what it claims, and whom it is told to.");
+      const r = await api(`/chats/${S.chatId}/offstage/whispers/plant`, { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ claim, to, at: $("#wdPlantAt").value.trim(), from: $("#wdPlantFrom").value.trim(), mine: !!$("#wdPlantMine")?.checked }) }).catch(() => ({ error: "That could not be saved." }));
+      if (r?.error) return toast(r.error);
+      toast(r.spreads ? `${r.holder} has heard it, and will pass it on.` : `${r.holder} has heard it — and may keep it to themselves.`);
+      paintOffstage();
+    });
   for (const b of body.querySelectorAll("[data-giveup]")) {
     b.onclick = async () => { await api(`/chats/${S.chatId}/offstage/goal/${b.dataset.giveup}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ status: "abandoned" }) }); paintOffstage(); };
   }

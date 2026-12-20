@@ -388,5 +388,7 @@ describe("an aim is what someone wants, not only what they plan (D-0042)", () =>
     expect(p).toContain("an enduring desire they make plain, even privately, reluctantly or ashamedly, even one they take back");
     expect(p).toContain("taking back an embarrassing confession is not giving the desire up");
     expect(p).toContain("not a passing remark");
+    expect(p).toContain("A lasting want is an AIM even when the same words also show a mood (STATUS) or a feeling for someone (BOND)");
+    expect(p).toContain("Two wants are one only when they are the same want");
   });
 });

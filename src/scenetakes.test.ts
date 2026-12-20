@@ -143,3 +143,69 @@ describe("what happens in the scene is seen, and talked about", () => {
     expect(told).toContain("each person's is theirs alone: the others here do not know it");
   });
 });
+
+describe("what was seen, by whom, and planted talk (D-0044, D-0045)", () => {
+  const knows = () => (db.query("SELECT subject, title, data FROM chronicle WHERE kind = 'knows' AND undone_at IS NULL ORDER BY created_at").all() as any[]).map((k) => ({ ...k, d: JSON.parse(k.data) }));
+  const event = (id: string, title: string, body: string, data: unknown) => {
+    db.query(`INSERT INTO chronicle (id, chat_id, message_id, kind, title, body, data, source, visibility, created_at)
+      VALUES (?, 'ch', 'm1', 'event', ?, ?, ?, 'steward', 'table', 6)`).run(id, title, body, JSON.stringify(data));
+    return { ...(db.query("SELECT * FROM chronicle WHERE id = ?").get(id) as any), proposed: false };
+  };
+
+  test("a watcher knows the deed itself, not only that he watched — and can tell it; the first name in the title decides nothing", () => {
+    seed();
+    db.query("UPDATE chats SET location = 'the Wicker Inn' WHERE id = 'ch'").run();
+    const chat = db.query("SELECT * FROM chats WHERE id = 'ch'").get();
+    const e = event("eh", "Jaime's rival Locke takes the lady's hand", "With Locke, Jaime Lannister, a maid.", { by: ["Locke"], saw: ["Jaime Lannister", "a maid"] });
+    witnessScene(chat, [e], { ...getSettings(), gossip_level: "chaotic" });
+    const k = knows();
+    const jaime = k.find((x) => x.subject === "Jaime Lannister")!;
+    expect(jaime.title).toBe("Jaime's rival Locke takes the lady's hand");
+    expect(jaime.d).toMatchObject({ source: "saw", of: "eh", by: ["Locke"] });
+    expect(k.find((x) => x.subject === "Locke")!.d.spreads).toBe(false);
+    // The place's own maid heard it there, and holds it there.
+    expect(k.find((x) => x.subject === "a maid")!.d).toMatchObject({ source: "saw", at: "the Wicker Inn", by: ["Locke"] });
+  });
+
+  test("a rumour planted in the ledger is hearsay held by whom it was told to: origin and claimed source apart, never an event", async () => {
+    seed();
+    setSettings({ gossip_level: "chaotic" });
+    db.query("UPDATE chats SET location = 'the Wicker Inn' WHERE id = 'ch'").run();
+    const plant = (b: unknown) => ask("/api/chats/ch/offstage/whispers/plant", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) });
+    expect((await plant({ claim: "x", to: "Locke" })).status).toBe(400);
+    expect((await plant({ claim: "Jaime Lannister is sleeping with Renly", to: "Cersei Lannister" })).status).toBe(400); // not in this story
+    const r = await (await plant({ claim: "Jaime Lannister is sleeping with Renly Baratheon", to: "a stable boy", from: "Locke" })).json() as any;
+    expect(r.ok).toBe(true);
+    const seedK = knows().find((x) => x.subject === "a stable boy")!;
+    expect(seedK.d).toMatchObject({ source: "told", from: "Locke", of: r.of, at: "the Wicker Inn", distortion: 0, by: [] });
+    const origin = db.query("SELECT kind, visibility, data FROM chronicle WHERE id = ?").get(r.of) as any;
+    expect(origin.kind).toBe("rumour");
+    expect(origin.visibility).toBe("private");
+    // The ledger's hand, not her character's; and Locke's name is only what the boy was told.
+    expect(JSON.parse(origin.data)).toMatchObject({ planted: true, origin: "", claimed: "Locke", to: "a stable boy" });
+    expect(db.query("SELECT COUNT(*) n FROM chronicle WHERE kind = 'event' AND title LIKE '%Renly%'").get()).toEqual({ n: 0 });
+    expect(db.query("SELECT COUNT(*) n FROM chronicle WHERE kind = 'knows' AND subject = 'Locke' AND title LIKE '%Renly%'").get()).toEqual({ n: 0 });
+    // Not on the story's pages; in the sealed ledger, with where it really began.
+    const pages = await (await ask("/api/chats/ch/chronicle")).json() as any;
+    expect(JSON.stringify(pages.entries)).not.toContain("Renly");
+    const ledger = await (await ask("/api/chats/ch/offstage")).json() as any;
+    expect(ledger.planted).toEqual([expect.objectContaining({ of: r.of, claimed: "Locke", origin: "", holders: 1 })]);
+    // The storyteller never hears who began it.
+    expect(await narrator()).not.toContain("planted");
+    // Withdrawn while nobody has passed it on: gone, origin and all.
+    expect((await ask(`/api/chats/ch/offstage/whispers/plant/${r.of}/withdraw`, { method: "POST" })).status).toBe(200);
+    expect(knows().filter((x) => x.subject === "a stable boy")).toEqual([]);
+  });
+
+  test("planted by her own character: she began it and is its source; once passed on it cannot be withdrawn", async () => {
+    seed();
+    setSettings({ gossip_level: "chaotic" });
+    const r = await (await ask("/api/chats/ch/offstage/whispers/plant", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ claim: "Locke owes the Iron Bank a fortune", to: "Jaime Lannister", mine: true }) })).json() as any;
+    expect(knows()[0].d).toMatchObject({ from: "Yvenna Hightower", source: "told" });
+    expect(JSON.parse((db.query("SELECT data FROM chronicle WHERE id = ?").get(r.of) as any).data).origin).toBe("Yvenna Hightower");
+    db.query(`INSERT INTO chronicle (id, chat_id, kind, subject, title, data, source, visibility, created_at) VALUES ('k2', 'ch', 'knows', 'Locke', 'Locke owes the Iron Bank a fortune', ?, 'offstage', 'private', 9)`)
+      .run(JSON.stringify({ of: r.of, source: "told", from: "Jaime Lannister", spreads: true, day: 0, by: [] }));
+    expect((await ask(`/api/chats/ch/offstage/whispers/plant/${r.of}/withdraw`, { method: "POST" })).status).toBe(409);
+  });
+});
