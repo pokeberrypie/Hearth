@@ -260,6 +260,8 @@ export const ALTER_TABLES: string[] = [
   "ALTER TABLE shares ADD COLUMN sharing TEXT NOT NULL DEFAULT '{}'",
   // What a background run spent, as its provider reported it (A15 item 7): 0 where it did not say.
   ...["offstage_runs", "steward_runs"].flatMap((t) => [`ALTER TABLE ${t} ADD COLUMN tokens INTEGER NOT NULL DEFAULT 0`, `ALTER TABLE ${t} ADD COLUMN read_tokens INTEGER NOT NULL DEFAULT 0`]),
+  // Why a Steward reading ended and where its text came from (I-W25): finish reason, answer or reasoning, tokens.
+  "ALTER TABLE steward_runs ADD COLUMN diagnostics TEXT NOT NULL DEFAULT ''",
   // A card's own Carefulness and Discretion across stories (D-0034); '' is not set: ordinary, and follow who they are.
   "ALTER TABLE characters ADD COLUMN carefulness TEXT NOT NULL DEFAULT ''",
   "ALTER TABLE characters ADD COLUMN candour TEXT NOT NULL DEFAULT ''",
@@ -654,6 +656,7 @@ export const DEFAULTS: Record<string, string> = {
   steward_on: "1",
   steward_every: "4",
   steward_ask_days: "7",
+  steward_max_tokens: "", // the Steward's answer room; empty = per model (THINKING_ROOM) or the usual (D-0040). No control.
   /*
    * Who keeps track of how everyone is: "hearth" (the Steward, natively) or
    * "preset" (the <status> and <tracker> blocks a preset makes the story

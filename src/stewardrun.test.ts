@@ -196,7 +196,8 @@ describe("what it records", () => {
     await stewardTurn("ch");
     expect((await chronicle()).entries).toEqual([]);
     const runs = await (await ask("/api/chats/ch/steward")).json();
-    expect(runs[0]).toMatchObject({ kept: 0, problem: "Nothing in the answer could be used." });
+    // Prose, not lines: unreadable, and said so (I-W25) — not "every line failed the checks".
+    expect(runs[0]).toMatchObject({ kept: 0, problem: "The answer had no lines in the expected form." });
   });
 
   test("a failed call keeps what was already recorded from those same messages", async () => {

@@ -215,7 +215,7 @@ export function resolveTarget(a: GenerateArgs) {
 export type Chunk =
   | { kind: "text"; text: string }
   | { kind: "reasoning"; text: string }
-  | { kind: "usage"; tokens: number; read?: number }
+  | { kind: "usage"; tokens: number; read?: number; thought?: number }
   /** Why the model stopped, when it says: "length", "content_filter", "refusal", "SAFETY"… — how an empty answer is told apart. */
   | { kind: "stop"; reason: string };
 
@@ -412,7 +412,7 @@ async function* send(a: GenerateArgs, t: ReturnType<typeof resolveTarget>, key: 
       if (typeof think === "string" && think) yield { kind: "reasoning", text: think };
       if (typeof m.content === "string" && m.content) yield { kind: "text", text: m.content };
       if (json.usage?.completion_tokens)
-        yield { kind: "usage", tokens: json.usage.completion_tokens, read: readOf(json) };
+        yield { kind: "usage", tokens: json.usage.completion_tokens, read: readOf(json), thought: thoughtOf(json) };
       // OpenRouter passes on the model's own reason beside its normalised one; the model's says more ("SAFETY").
       const c = json.choices?.[0] ?? {};
       if (typeof m.refusal === "string" && m.refusal) yield { kind: "stop", reason: "refusal" };
@@ -468,12 +468,34 @@ async function* send(a: GenerateArgs, t: ReturnType<typeof resolveTarget>, key: 
       if (typeof think === "string" && think) yield { kind: "reasoning", text: think };
       if (typeof d.content === "string" && d.content) yield { kind: "text", text: d.content };
       if (evt.usage?.completion_tokens || evt.timings?.predicted_n)
-        yield { kind: "usage", tokens: evt.usage?.completion_tokens ?? evt.timings.predicted_n, read: readOf(evt) };
+        yield { kind: "usage", tokens: evt.usage?.completion_tokens ?? evt.timings.predicted_n, read: readOf(evt), thought: thoughtOf(evt) };
       // The last chunk says why it ended; before this, a stream's reason was dropped here and never reached anyone.
       const c = evt.choices?.[0];
       if (c?.native_finish_reason || c?.finish_reason) yield { kind: "stop", reason: String(c.native_finish_reason || c.finish_reason) };
     }
   }
+}
+
+/** How much of what it wrote was thinking, when the server says (I-W25). */
+function thoughtOf(o: any): number | undefined {
+  const n = Number(o?.usage?.reasoning_tokens ?? o?.usage?.completion_tokens_details?.reasoning_tokens);
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+}
+
+/**
+ * Models that think whatever they are asked, and how much room a background reading gives them to think and still
+ * answer (I-W25). Per model, not for every model: each is measured before it is listed.
+ * - GLM 5.3 on NanoGPT: every way of switching thinking off is refused ("always thinks", reasoning_required), and the
+ *   lowest effort it takes ("low") still thought past 4,000 tokens on a heavy Steward reading and never answered.
+ *   NanoGPT allows it 131,072 output tokens.
+ */
+export const THINKING_ROOM: { provider: string; model: RegExp; tokens: number }[] = [
+  { provider: "nanogpt", model: /glm-?5\.3/i, tokens: 8192 },
+];
+
+/** The room a background reading gives this model's answer, if it is one that always thinks; otherwise null. */
+export function thinkingRoom(provider: string, model: string): number | null {
+  return THINKING_ROOM.find((r) => r.provider === provider && r.model.test(String(model ?? "")))?.tokens ?? null;
 }
 
 /** How much the model read, when the server says: the usual usage figure, or llama.cpp's own timings. */

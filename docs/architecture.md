@@ -220,7 +220,8 @@ flowchart TB
 - A second model call after replies, on a cadence (`steward_at` marks how far it has read). It reads new messages and writes typed entries in a fixed `KEY | field | field` line format (`fields.ts` tolerates model drift).
 - It **only proposes** "scene done"; it never decides the plan.
 - After a reading, `sceneTakes` (5444) asks for in-character reactions from people present.
-- **Tests:** `steward` (52), `stewardrun` (46), `fields`, `scenetakes`, `openingtime`, `untimed`.
+- Each run (`steward_runs`) records `diagnostics` JSON: finish reason, output source, room, tokens (D-0040). Thinking is never read when the reading was cut off; failures in a row back off and after 3 set the stretch aside (`stewardTurn`, `STEWARD_TRIES`).
+- **Tests:** `steward` (52), `stewardrun` (46), `stewardfinish`, `fields`, `scenetakes`, `openingtime`, `untimed`.
 
 ### 6.3 People — the running cast (ruling 2)
 

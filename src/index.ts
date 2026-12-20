@@ -9,7 +9,7 @@ import { elevenTrouble, voiceSteadiness, linesOf, voiceBase } from "./voice";
 import { bareName, fielded, hasName } from "./fields";
 import { writeFile } from "./fsx";
 import { db, uid, now, getSettings, setSettings, KEY_FIELDS, mergeDatabase, scrubbedCopy, settle } from "./db";
-import { ContextFull, generate as providerGenerate, isLocalBase, PROVIDERS, YieldedToReply, type ChatMessage } from "./providers";
+import { ContextFull, generate as providerGenerate, isLocalBase, PROVIDERS, thinkingRoom, YieldedToReply, type ChatMessage } from "./providers";
 
 /**
  * The connection half of a generate() call, from settings.
@@ -71,7 +71,7 @@ import { armsFromName, chargeFor, drawArms, normaliseBlazon, uploadProblem, UPLO
 import { alike, BOND_START, BOND_STEP, STATUS_FIELDS, clip, bondsOf, clockOf, factionsOf, threadsOf, live as liveEntries, forBranch, forCarryOn, fallen, DEPENDENT as DEPENDENT_KINDS, messageRefs, normaliseEntry as normaliseChronicleEntry, pending, statusOf, view as chronicleView, type Entry as ChronicleEntry } from "./chronicle";
 import { ACTORS_PER_RUN, OFFSTAGE_SYSTEM, identityOf, levelOf, names as namesIn, offstagePrompt, pressureOf, protectionOf, readDecision,
          resolve as resolveAttempt, saysNothing, daysIn, rule as ruleOn, traceOf, discretionOf, type Discretion, type Agenda, type View } from "./offstage";
-import { DEFAULT_LIMITS, checkAnswer, fieldOf, findEvidence, groupKey, needsFoldedSystem, storyOnly, stewardRequest, wayOf, withoutSheets, withoutThinking, type Claim, type Passage, type Person } from "./steward";
+import { DEFAULT_LIMITS, checkAnswer, completedAnswer, fieldOf, findEvidence, groupKey, needsFoldedSystem, storyOnly, stewardRequest, wayOf, withoutSheets, withoutThinking, type Claim, type Passage, type Person } from "./steward";
 import { unzipSync } from "fflate";
 import { readCard, writeCardPng, toCard } from "./cards";
 import { packIsUsable, readPackManifest, slugId } from "./avatar";
@@ -8352,6 +8352,13 @@ async function stewardRunNow(chat: any, rows: any[], s: Record<string, string>) 
   let said = "";
   let thought = "";
   let problem = "";
+  // Why it ended, as the provider said, and how much of it was thinking (I-W25).
+  let stop = "";
+  let thoughtTokens = 0;
+  // Its room: the author's own setting if there is one; else more for a model that always thinks (THINKING_ROOM,
+  // per model); else the usual. Never more than the Context size leaves (answerRoom).
+  const room = answerRoom(Number(s.steward_max_tokens) > 0 ? Math.floor(Number(s.steward_max_tokens)) : thinkingRoom(conn.provider, conn.model) ?? BACKGROUND_TOKENS,
+    JSON.stringify((req as any).messages ?? "") + String((req as any).system ?? ""));
   try {
     for await (const chunk of generate({
       ...conn,
@@ -8359,12 +8366,14 @@ async function stewardRunNow(chat: any, rows: any[], s: Record<string, string>) 
       // Low and short: it reports, it does not write. No reasoning asked for;
       // what a model thinks anyway arrives as reasoning, or is cut out of the
       // text by steward.ts.
-      sampling: { temperature: 0.1, maxTokens: answerRoom(BACKGROUND_TOKENS, JSON.stringify((req as any).messages ?? "") + String((req as any).system ?? "")), topP: 1, minP: 0,
+      sampling: { temperature: 0.1, maxTokens: room, topP: 1, minP: 0,
                   repetitionPenalty: 1, frequencyPenalty: 0, presencePenalty: 0,
                   stream: false, reasoningEffort: "off" },
     })) {
       if (chunk.kind === "text") said += chunk.text;
       else if (chunk.kind === "reasoning") thought += chunk.text;
+      else if (chunk.kind === "stop") stop = chunk.reason;
+      else if (chunk.kind === "usage") thoughtTokens += chunk.thought ?? 0;
       if (said.length > 8000) break;
     }
   } catch (e: any) {
@@ -8376,10 +8385,27 @@ async function stewardRunNow(chat: any, rows: any[], s: Record<string, string>) 
     }
     problem = e?.message || "The Steward could not be reached.";
   }
-  // Some services hand back a thinking model's lines as its thinking and leave the answer empty.
-  // Nothing in them is believed until it has been checked against the story, so they are read too.
-  if (!problem && !said.trim() && thought.trim()) said = thought.slice(-8000);
-  if (!problem && !said.trim()) problem = "Its model sent back an empty answer.";
+  // Where its text came from, and whether it finished (I-W25). Unfinished thinking is never the Story World's: a
+  // reading cut off while it thought has no answer, whatever its drafts say. Its thinking stands for the answer only
+  // when the reading finished and the thinking ends in whole lines of the answer's form (completedAnswer) — some
+  // services hand a thinking model's answer back that way. Cut off mid-answer, its last line may be half a line.
+  const cut = /^(length|max_tokens|max_output_tokens)$/i.test(stop);
+  const finished = !!stop && !cut;
+  let source = "";
+  if (!problem) {
+    if (said.trim()) {
+      source = "answer";
+      if (cut) said = said.replace(/\n?[^\n]*\s*$/, "");
+    } else if (thought.trim()) {
+      const tail = finished ? completedAnswer(thought) : "";
+      if (tail) { said = tail; source = "the final lines of its thinking"; }
+      else {
+        source = "thinking only";
+        problem = cut ? `Its model ran out of room while thinking (${thoughtTokens || "all"} of ${room} tokens) and wrote no answer.`
+          : "Its model only thought, and wrote no answer.";
+      }
+    } else problem = cut ? `Its model ran out of room (${room} tokens) before writing anything.` : "Its model sent back an empty answer.";
+  }
 
   const askDays = Number(s.steward_ask_days);
   const limits = {
@@ -8393,7 +8419,13 @@ async function stewardRunNow(chat: any, rows: any[], s: Record<string, string>) 
   const checked = problem
     ? { claims: [] as Claim[], dropped: [], none: false, noise: 0 }
     : checkAnswer(said, passages, people, cal, start, limits, { tracking, factions: groups, threads, surfacing, scene, world: getSettings().mode !== "tabletop", presence: presenceAsked(chat), narrator: narratorCardOf(chat) || undefined, ...aimsAsked });
-  if (!problem && !checked.claims.length && !checked.none) problem = "Nothing in the answer could be used.";
+  // Nothing kept: lines of the form that all failed the checks are a reading that found nothing it could prove — the
+  // reasons are in the log — and an answer with no such lines at all is one the Steward could not read. NONE, or a
+  // reading whose lines were all already known, is a reading with nothing new: not a failure.
+  if (!problem && !checked.claims.length && !checked.none)
+    problem = checked.dropped.length ? `Every line failed the checks (${checked.dropped.length} set aside; the reasons are in the log).`
+      : "The answer had no lines in the expected form.";
+  const diagnostics = JSON.stringify({ finish: stop || "not given", source: source || "none", room, tokens: spent().tokens, thinking: thoughtTokens, read: spent().read, answer_chars: said.length, thinking_chars: thought.length });
   // A reading that failed has not read these messages: they are read again next time, not skipped for good.
   if (problem) db.query("UPDATE chats SET steward_at = ? WHERE id = ? AND steward_at = ?").run(readFrom, chat.id, upTo);
 
@@ -8543,15 +8575,21 @@ async function stewardRunNow(chat: any, rows: any[], s: Record<string, string>) 
   if (stale && !problem) return { kept: 0, proposed: 0, dropped: 0, problem: "", stale: true };
   const proposed = checked.claims.filter((c) => (c.kind === "time" && c.proposed) || c.kind === "faction" || c.kind === "scene").length;
   db.query(
-    `INSERT INTO steward_runs (id, chat_id, model, kept, proposed, dropped, problem, answer, created_at, tokens, read_tokens)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+    `INSERT INTO steward_runs (id, chat_id, model, kept, proposed, dropped, problem, answer, created_at, tokens, read_tokens, diagnostics)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
   ).run(uid(), chat.id, conn.model, checked.claims.length - proposed, proposed,
-        JSON.stringify(checked.dropped.slice(0, 40)), problem.slice(0, 500), said.slice(0, 4000), now(), spent().tokens, spent().read);
+        JSON.stringify(checked.dropped.slice(0, 40)), problem.slice(0, 500),
+        // With no answer, the end of its thinking, marked as such: kept to be read by a person, never as findings.
+        (said.trim() ? said : thought.trim() ? `[thinking, not an answer]\n${thought.slice(-3500)}` : "").slice(0, 4000), now(), spent().tokens, spent().read, diagnostics);
   if (problem) console.error(`[steward] ${chat.id}: ${problem} (${said.length} chars)`);
   return { kept: checked.claims.length - proposed, proposed, dropped: checked.dropped.length, problem };
 }
 
 /** After a reply: read the new messages if enough of them have arrived. */
+/** Failed readings in a row before the messages they failed on are set aside (I-W25). */
+const STEWARD_TRIES = 3;
+const SET_ASIDE = "Set aside";
+
 export async function stewardTurn(chatId: string) {
   const s = getSettings();
   if (s.steward_on !== "1" || s.story_world === "0") return;
@@ -8563,10 +8601,22 @@ export async function stewardTurn(chatId: string) {
   if (!isDue(fresh.length, Number(s.steward_every) || 0)) return;
   // After a failed reading, the usual wait again before the next try: the messages it failed on are kept to be
   // read, but a model that is down is not asked again after every single reply, each ask paid for.
-  const last = db.query("SELECT problem, created_at FROM steward_runs WHERE chat_id = ? ORDER BY created_at DESC LIMIT 1").get(chatId) as any;
-  if (last?.problem) {
-    const since = fresh.filter((m) => m.created_at > last.created_at).length;
-    if (!isDue(since, Number(s.steward_every) || 0)) return;
+  // Failures in a row (I-W25), each paid for: the wait doubles after each, and after STEWARD_TRIES the stretch is set
+  // aside — those messages are not read again automatically ("Read now" still reads them) — so a model that cannot
+  // answer them is not asked again and again. A reading that works, or a stretch set aside, ends the run of failures.
+  const recent = db.query("SELECT problem, created_at FROM steward_runs WHERE chat_id = ? ORDER BY created_at DESC LIMIT ?").all(chatId, STEWARD_TRIES) as any[];
+  let fails = 0;
+  for (const r of recent) { if (!r.problem || String(r.problem).startsWith(SET_ASIDE)) break; fails++; }
+  if (fails >= STEWARD_TRIES) {
+    const upTo = fresh.filter((m) => m.created_at <= recent[0].created_at).at(-1)?.created_at;
+    if (upTo) db.query("UPDATE chats SET steward_at = MAX(steward_at, ?) WHERE id = ?").run(upTo, chatId);
+    db.query("INSERT INTO steward_runs (id, chat_id, model, kept, proposed, dropped, problem, answer, created_at, tokens, read_tokens, diagnostics) VALUES (?,?,?,0,0,'[]',?,'',?,0,0,'')")
+      .run(uid(), chatId, stewardConnection(s).model, `${SET_ASIDE} after ${STEWARD_TRIES} failed readings in a row; the last: ${String(recent[0].problem).slice(0, 300)}`, now());
+    return;
+  }
+  if (fails) {
+    const since = fresh.filter((m) => m.created_at > recent[0].created_at).length;
+    if (!isDue(since, (Number(s.steward_every) || 0) * 2 ** (fails - 1))) return;
   }
   // A long silence is read in its latest stretch, not handed over whole — and only as much of it as the model can
   // hold with room to answer: the rest is read next time. Sent whole, forty long replies were more than a phone's

@@ -1,0 +1,185 @@
+/**
+ * I-W25: how a Steward reading ended, and what of it is believed. A reading cut off while it thought has no answer,
+ * whatever its drafts say; its thinking stands for an answer only when the reading finished and the thinking ends in
+ * whole lines of the answer's form; the room it is given is the author's setting, or more only for a model listed as
+ * always thinking; failures in a row wait longer and then set the stretch aside; and every run says why it ended.
+ *
+ *   bun test src/stewardfinish.test.ts
+ */
+import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { completedAnswer } from "./steward";
+import { thinkingRoom } from "./providers";
+import { db, setSettings, wipe } from "./test-support";
+
+const { stewardTurn } = await import("./index");
+
+const realFetch = globalThis.fetch;
+afterAll(() => { globalThis.fetch = realFetch; });
+
+type Reply = { content?: string; reasoning?: string; finish?: string; reasoningTokens?: number };
+let replies: Reply[] = [];
+let sent: any[] = [];
+beforeEach(() => {
+  replies = []; sent = [];
+  globalThis.fetch = (async (_u: any, init: any) => {
+    const body = JSON.parse(init.body);
+    const all = JSON.stringify(body.messages ?? "");
+    if (!all.includes("You keep the records")) return Response.json({ choices: [{ message: { content: "NONE" }, finish_reason: "stop" }] });
+    sent.push(body);
+    const r = replies.shift() ?? { content: "NONE", finish: "stop" };
+    return Response.json({
+      choices: [{ message: { content: r.content ?? "", reasoning: r.reasoning ?? "" }, ...(r.finish ? { finish_reason: r.finish } : {}) }],
+      usage: { prompt_tokens: 3000, completion_tokens: (r.reasoningTokens ?? 0) + 50, reasoning_tokens: r.reasoningTokens ?? 0 },
+    });
+  }) as any;
+});
+
+const STORY = [
+  "*Yvenna rides on beside Arys.*",
+  "*Arys reins in on the last rise.* Almost home, my lady. Decide tonight, not at the gate.",
+];
+const GOOD = 'EVENT | Arys urges a decision | "Decide tonight, not at the gate"';
+function seed(more: Record<string, string> = {}) {
+  wipe();
+  setSettings({ mode: "story", story_world: "1", steward_on: "1", steward_every: "1", scene_takes: "0", offstage_level: "off", gossip_level: "off",
+    provider: "openrouter", key_openrouter: "sk-proxy", key_nanogpt: "sk-proxy", model: "story/model", ...more });
+  db.query("INSERT INTO characters (id, name, created_at) VALUES ('a', 'Ser Arys Oakheart', 1)").run();
+  db.query("INSERT INTO personas (id, name, created_at) VALUES ('y', 'Yvenna Hightower', 1)").run();
+  db.query("INSERT INTO chats (id, character_id, title, created_at, updated_at, persona_id) VALUES ('ch', 'a', 'Road', 1, 1, 'y')").run();
+  db.query("INSERT INTO chat_members (id, chat_id, character_id, position) VALUES ('m', 'ch', 'a', 0)").run();
+  STORY.forEach((text, i) => say(i % 2 ? "assistant" : "user", text));
+}
+let n = 0, clock = 0;
+function say(role: string, content: string) {
+  db.query("INSERT INTO messages (id, chat_id, role, name, content, created_at, character_id) VALUES (?, 'ch', ?, ?, ?, ?, ?)")
+    .run(`m${++n}`, role, role === "user" ? "Yvenna Hightower" : "Ser Arys Oakheart", content, (clock = Math.max(Date.now(), clock) + 1), role === "user" ? null : "a");
+}
+const runs = () => db.query("SELECT * FROM steward_runs WHERE chat_id = 'ch' ORDER BY created_at, rowid").all() as any[];
+const lastRun = () => runs().at(-1);
+const diag = () => JSON.parse(lastRun().diagnostics || "{}");
+const kept = () => db.query("SELECT kind, title FROM chronicle WHERE chat_id = 'ch' AND undone_at IS NULL AND kind = 'event'").all() as any[];
+
+describe("a reading cut off while it thought", () => {
+  test("has no answer: its drafts are not read, it is said plainly, and the run says why it ended", async () => {
+    seed();
+    replies = [{ content: "", finish: "length", reasoningTokens: 4000,
+      reasoning: `Let me think. ${GOOD}\nWHO | 1 | here | "Decide tonight — no wait"\nHmm, should I add a BOND? Skip.` }];
+    await Bun.sleep(3); await stewardTurn("ch");
+    expect(kept()).toEqual([]);
+    expect(lastRun().problem).toBe("Its model ran out of room while thinking (4000 of 4000 tokens) and wrote no answer.");
+    expect(lastRun().answer.startsWith("[thinking, not an answer]")).toBe(true);
+    expect(diag()).toMatchObject({ finish: "length", source: "thinking only", room: 4000, thinking: 4000 });
+  });
+
+  test("even when its drafts end in a line of the right form", async () => {
+    seed();
+    replies = [{ content: "", finish: "length", reasoning: `Thinking it over.\n\n${GOOD}` }];
+    await Bun.sleep(3); await stewardTurn("ch");
+    expect(kept()).toEqual([]);
+    expect(lastRun().problem).toContain("ran out of room while thinking");
+  });
+
+  test("cut off mid-answer: the whole lines before the cut are read, the half line is not", async () => {
+    seed();
+    replies = [{ content: `${GOOD}\nEVENT | Yvenna rides | "Yvenna rides on bes`, finish: "length" }];
+    await Bun.sleep(3); await stewardTurn("ch");
+    expect(kept().map((e) => e.title)).toEqual(["Arys urges a decision"]);
+    expect(diag()).toMatchObject({ finish: "length", source: "answer" });
+  });
+});
+
+describe("a reading that finished with its answer in its thinking", () => {
+  test("is read from its final whole lines only — never the drafts above them", async () => {
+    seed();
+    replies = [{ content: "", finish: "stop",
+      reasoning: `Draft: EVENT | Yvenna rides on | "Yvenna rides on beside Arys" — maybe not.\nOK, final:\n\n${GOOD}` }];
+    await Bun.sleep(3); await stewardTurn("ch");
+    expect(kept().map((e) => e.title)).toEqual(["Arys urges a decision"]);
+    expect(lastRun().problem).toBe("");
+    expect(diag()).toMatchObject({ finish: "stop", source: "the final lines of its thinking" });
+  });
+
+  test("ending in talk to itself, it only thought", async () => {
+    seed();
+    replies = [{ content: "", finish: "stop", reasoning: `${GOOD}\nShould I add a WHO line?` }];
+    await Bun.sleep(3); await stewardTurn("ch");
+    expect(kept()).toEqual([]);
+    expect(lastRun().problem).toBe("Its model only thought, and wrote no answer.");
+  });
+
+  test("and with no finish reason given, it is not trusted", async () => {
+    seed();
+    replies = [{ content: "", reasoning: GOOD }];
+    await Bun.sleep(3); await stewardTurn("ch");
+    expect(kept()).toEqual([]);
+    expect(diag().finish).toBe("not given");
+  });
+});
+
+describe("nothing to record is not a failure; failures say which kind", () => {
+  test("NONE is a reading with nothing new", async () => {
+    seed();
+    replies = [{ content: "NONE", finish: "stop" }];
+    await Bun.sleep(3); await stewardTurn("ch");
+    expect(lastRun().problem).toBe("");
+  });
+  test("lines that all fail the checks are said to have failed them — the evidence rule unchanged", async () => {
+    seed();
+    replies = [{ content: 'EVENT | a feast | "words that are nowhere in the story at all"', finish: "stop" }];
+    await Bun.sleep(3); await stewardTurn("ch");
+    expect(kept()).toEqual([]);
+    expect(lastRun().problem).toBe("Every line failed the checks (1 set aside; the reasons are in the log).");
+  });
+});
+
+describe("the room it is given", () => {
+  test("more only for a model listed as always thinking; the author's setting wins; the usual otherwise", async () => {
+    expect(thinkingRoom("nanogpt", "z-ai/glm-5.3-flash")).toBe(8192);
+    expect(thinkingRoom("openrouter", "z-ai/glm-5.3-flash")).toBeNull();
+    expect(thinkingRoom("nanogpt", "deepseek/deepseek-v3")).toBeNull();
+    seed({ provider: "nanogpt", model: "z-ai/glm-5.3-flash", model_nanogpt: "z-ai/glm-5.3-flash" });
+    await Bun.sleep(3); await stewardTurn("ch");
+    expect(sent.at(-1).max_tokens).toBe(8192);
+    seed();
+    await Bun.sleep(3); await stewardTurn("ch");
+    expect(sent.at(-1).max_tokens).toBe(4000);
+    seed({ steward_max_tokens: "6000" });
+    await Bun.sleep(3); await stewardTurn("ch");
+    expect(sent.at(-1).max_tokens).toBe(6000);
+  });
+});
+
+describe("failures in a row", () => {
+  test("wait longer each time, then set the stretch aside rather than paying for it again and again", async () => {
+    seed();
+    const fail = { content: "", finish: "length", reasoning: "thinking…" };
+    replies = [fail, fail, fail, fail, fail];
+    await Bun.sleep(3); await stewardTurn("ch");                       // 1st failure
+    expect(sent).toHaveLength(1);
+    say("user", "*She waits.*");
+    await Bun.sleep(3); await stewardTurn("ch");                       // 1 new message, every 1: retried — 2nd failure
+    expect(sent).toHaveLength(2);
+    say("assistant", "*Arys waits.*");
+    await Bun.sleep(3); await stewardTurn("ch");                       // now it waits 2
+    expect(sent).toHaveLength(2);
+    say("user", "*She waits more.*");
+    await Bun.sleep(3); await stewardTurn("ch");                       // 3rd failure
+    expect(sent).toHaveLength(3);
+    for (let i = 0; i < 4; i++) { say(i % 2 ? "user" : "assistant", `*Time passes.* (${i})`); await Bun.sleep(3); await stewardTurn("ch"); }
+    // Never a 4th paid try at the failed stretch: it was set aside, and said so.
+    expect(runs().some((r) => r.problem.startsWith("Set aside after 3 failed readings in a row"))).toBe(true);
+    const after = sent.length;
+    // The next good reading reads only what came after the stretch set aside.
+    replies = [{ content: "NONE", finish: "stop" }];
+    say("assistant", "*A new day.*");
+    await Bun.sleep(3); await stewardTurn("ch");
+    expect(sent.length).toBeGreaterThanOrEqual(after);
+    expect(JSON.stringify(sent.at(-1).messages)).not.toContain("Decide tonight, not at the gate");
+  });
+});
+
+test("completedAnswer: only whole final lines", () => {
+  expect(completedAnswer(`drafts\n\n${GOOD}\nNONE`)).toBe(`${GOOD}\nNONE`);
+  expect(completedAnswer(`${GOOD}\nHmm, should I?`)).toBe("");
+  expect(completedAnswer(`${GOOD}\nWHO | 1 | here | "x" — no wait`)).toBe("");
+});

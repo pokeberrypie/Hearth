@@ -38,8 +38,9 @@
  *   8  what a shared table hears (shares.sharing)
  *   9  what a background run spent (offstage_runs, steward_runs: tokens, read_tokens)
  * 10  a card's own Carefulness and Discretion (characters.carefulness, characters.candour)
+ * 11  why a Steward reading ended (steward_runs.diagnostics: finish reason, output source, tokens; I-W25)
  */
-export const SCHEMA_LEVEL = 10;
+export const SCHEMA_LEVEL = 11;
 
 /**
  * How big the schema is at each level: migration statements plus the tables, indexes, views and triggers the
@@ -48,7 +49,7 @@ export const SCHEMA_LEVEL = 10;
  * remembered or not. Adding a migration: raise SCHEMA_LEVEL, add its line to the list above, and add the new shape
  * here; the failing test prints it.
  */
-export const SHAPE_AT_LEVEL: Record<number, number> = { 3: 89, 4: 90, 5: 98, 6: 102, 7: 103, 8: 104, 9: 108, 10: 110 };
+export const SHAPE_AT_LEVEL: Record<number, number> = { 3: 89, 4: 90, 5: 98, 6: 102, 7: 103, 8: 104, 9: 108, 10: 110, 11: 111 };
 
 /** The size of a schema, for SHAPE_AT_LEVEL: every migration statement, and every object the CREATE text makes. */
 export function schemaShape(creates: string[], alters: string[]): number {

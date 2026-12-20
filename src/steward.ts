@@ -407,6 +407,29 @@ export function parseAnswer(raw: string): Parsed {
   return out;
 }
 
+/**
+ * A finished answer at the end of a model's thinking, or "" (I-W25). Some services hand a thinking model's answer
+ * back as its thinking and leave the answer empty; the thinking before it is drafts — "WHO | 1 | here — no wait",
+ * "Skip", "I'll include" — and none of that is the Story World's. So only the thinking's last lines, and only when
+ * every one of them is a whole line of the answer's form (or NONE): read from the end, stopping at the first line
+ * that is not. Called only for a reading the model finished; one cut off proves nothing about where it would end.
+ */
+export function completedAnswer(thought: string): string {
+  const lines = withoutThinking(String(thought ?? "")).split(/\r?\n/);
+  const kept: string[] = [];
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i].trim();
+    if (!line) { if (kept.length) break; continue; }
+    const p = parseAnswer(line);
+    const whole = p.noise === 0 && p.dropped.length === 0
+      && (p.none || [p.time, p.events, p.status, p.bonds, p.factions, p.threads, p.scene, p.deaths, p.people, p.standing, p.place, p.who, p.aims].some((x) => x.length));
+    // A line of the form, but talking to itself ("— no wait", "Hmm", "I'll include") is a draft, not an answer.
+    if (!whole || /\b(no wait|hmm|i'll|i will|maybe|actually|skip|let me|should i)\b|\?\s*$/i.test(line)) break;
+    kept.unshift(line);
+  }
+  return kept.join("\n");
+}
+
 // ---- checking it against the story ---------------------------------------
 
 /*
