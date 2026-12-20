@@ -246,7 +246,7 @@ describe("more room, once earned (I-W25, adaptive)", () => {
     expect(lastRun().problem).toBe("Its model ran out of room while thinking (4000 of 4000 tokens) and wrote no answer.");
   });
 
-  test("after running out while thinking, the next try has twice the room, then no more than 8192; an answer sets it back", async () => {
+  test("after running out while thinking, the next try has twice the room, then no more than 8192; an answer keeps it", async () => {
     seed(LATEST);
     replies = [thinkOut(4000), thinkOut(8000), { content: "NONE", finish: "stop" }, { content: "NONE", finish: "stop" }];
     await Bun.sleep(3); await stewardTurn("ch");
@@ -255,7 +255,7 @@ describe("more room, once earned (I-W25, adaptive)", () => {
     for (const t of ["*b*", "*c*"]) { say("assistant", t); await Bun.sleep(3); await stewardTurn("ch"); }
     expect(sent.map((b) => b.max_tokens)).toEqual([4000, 8000, 8192]);   // third try, capped — and still within the three
     say("user", "*d*"); await Bun.sleep(3); await stewardTurn("ch");
-    expect(sent.at(-1).max_tokens).toBe(4000);                           // the last one answered: back to the usual
+    expect(sent.at(-1).max_tokens).toBe(8192);                           // it answered on 8192: that room is kept
   });
 
   test("never for a failure that was not running out while thinking", async () => {
@@ -279,6 +279,7 @@ describe("more room, once earned (I-W25, adaptive)", () => {
     await Bun.sleep(3); const r = await readNow();
     expect(sent.map((b) => b.max_tokens)).toEqual([4000, 8000]);
     expect(r.read.kept).toBe(1);
+    setSettings({ steward_room_learned: "" });
     expect(JSON.parse(lastRun().diagnostics).room).toBe(8000);
     seed({ ...LATEST, steward_max_tokens: "3000" });
     replies = [thinkOut(3000), { content: "NONE", finish: "stop" }];
@@ -290,6 +291,68 @@ describe("more room, once earned (I-W25, adaptive)", () => {
     seed({ ...LATEST, context_tokens: "9000" });
     replies = [thinkOut(4000), { content: "NONE", finish: "stop" }];
     await Bun.sleep(3); await readNow(); await Bun.sleep(3); await readNow();
+    expect(sent.at(-1).max_tokens).toBeLessThan(8000);
+  });
+});
+
+describe("the room learned, per provider and model (I-W25, author's ruling)", () => {
+  const LATEST = { provider: "nanogpt", model: "z-ai/glm-latest", model_nanogpt: "z-ai/glm-latest" };
+  const thinkOut = (n: number) => ({ content: "", finish: "length", reasoning: "Let me think…", reasoningTokens: n });
+  const learned = () => JSON.parse(String((db.query("SELECT value FROM settings WHERE key = 'steward_room_learned'").get() as any)?.value || "{}"));
+  async function earn(more: Record<string, string> = {}) {
+    seed({ ...LATEST, ...more });
+    replies = [thinkOut(4000), { content: "NONE", finish: "stop" }];
+    await Bun.sleep(3); await readNow(); await Bun.sleep(3); await readNow();
+  }
+
+  test("kept after an escalated reading succeeds; a new chat with the same provider and model starts there", async () => {
+    await earn();
+    expect(learned()).toEqual({ "nanogpt|z-ai/glm-latest": 8000 });
+    // A new chat (its own run log empty) — as after a restart: the settings are the store.
+    db.query("DELETE FROM steward_runs").run();
+    replies = [{ content: "NONE", finish: "stop" }];
+    await Bun.sleep(3); await readNow();
+    expect(sent.at(-1).max_tokens).toBe(8000);
+  });
+
+  test("not carried to another model or another provider", async () => {
+    await earn();
+    setSettings({ model: "z-ai/glm-5.4", model_nanogpt: "z-ai/glm-5.4" });
+    say("user", "*x*"); replies = [{ content: "NONE", finish: "stop" }];
+    await Bun.sleep(3); await readNow();
+    expect(sent.at(-1).max_tokens).toBe(4000);
+    setSettings({ provider: "openrouter", model: "z-ai/glm-latest" });
+    say("user", "*y*"); replies = [{ content: "NONE", finish: "stop" }];
+    await Bun.sleep(3); await readNow();
+    expect(sent.at(-1)).toMatchObject({ model: "z-ai/glm-latest", max_tokens: 4000 });
+    // and the last chat's thinking-out on another provider does not escalate this one
+    expect(learned()).toEqual({ "nanogpt|z-ai/glm-latest": 8000 });
+  });
+
+  test("never learned from a failure, from the usual room, or from the author's own setting; never above 8192", async () => {
+    seed(LATEST);
+    replies = [thinkOut(4000), { content: 'EVENT | a feast | "nowhere in the story"', finish: "stop" }, { content: "NONE", finish: "stop" }];
+    await Bun.sleep(3); await readNow(); await Bun.sleep(3); await readNow();   // escalated, but failed the checks
+    expect(learned()).toEqual({});
+    say("user", "*z*"); await Bun.sleep(3); await readNow();                   // usual room, succeeded
+    expect(learned()).toEqual({});
+    await earn({ steward_max_tokens: "6000" });
+    expect(learned()).toEqual({});
+    setSettings({ steward_room_learned: JSON.stringify({ "nanogpt|z-ai/glm-latest": 50000 }), steward_max_tokens: "" });
+    say("user", "*w*"); replies = [{ content: "NONE", finish: "stop" }];
+    await Bun.sleep(3); await readNow();
+    expect(sent.at(-1).max_tokens).toBe(8192);
+  });
+
+  test("the author's setting still wins over what was learned, and the Context size still bounds it", async () => {
+    await earn();
+    setSettings({ steward_max_tokens: "3000" });
+    say("user", "*v*"); replies = [{ content: "NONE", finish: "stop" }];
+    await Bun.sleep(3); await readNow();
+    expect(sent.at(-1).max_tokens).toBe(3000);
+    setSettings({ steward_max_tokens: "", context_tokens: "9000" });
+    say("user", "*u*"); replies = [{ content: "NONE", finish: "stop" }];
+    await Bun.sleep(3); await readNow();
     expect(sent.at(-1).max_tokens).toBeLessThan(8000);
   });
 });

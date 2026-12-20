@@ -8290,10 +8290,31 @@ function thatFit<M extends { content?: string }>(rows: M[], s: Record<string, st
  * give so much refuses, and that refusal (no thinking-out) sends the next try back to the usual room.
  */
 const STEWARD_ROOM_CAP = 8192;
-function roomAfterThinkingOut(chatId: string, model: string): number {
+type Conn = { provider: string; model: string };
+const usualRoom = (conn: Conn) => thinkingRoom(conn.provider, conn.model) ?? BACKGROUND_TOKENS;
+/**
+ * What a provider and model have shown they need (I-W25, author's ruling): the room of a reading that succeeded on
+ * more than the usual, kept per provider+model in the settings (`steward_room_learned`, JSON) so it lasts across
+ * sessions and chats, never more than STEWARD_ROOM_CAP. Another model or provider has its own entry, or none.
+ * Learned only from readings that happen anyway; never by asking.
+ */
+const roomKey = (conn: Conn) => `${conn.provider}|${conn.model}`;
+function learnedRooms(): Record<string, number> {
+  try { const o = JSON.parse(getSettings().steward_room_learned || "{}"); return o && typeof o === "object" ? o : {}; } catch { return {}; }
+}
+function learnedRoom(conn: Conn): number {
+  const n = Number(learnedRooms()[roomKey(conn)]);
+  return Number.isFinite(n) && n > 0 ? Math.min(STEWARD_ROOM_CAP, Math.floor(n)) : 0;
+}
+function learnRoom(conn: Conn, room: number) {
+  if (room <= usualRoom(conn) || room <= learnedRoom(conn)) return;
+  setSettings({ steward_room_learned: JSON.stringify({ ...learnedRooms(), [roomKey(conn)]: Math.min(STEWARD_ROOM_CAP, room) }) });
+}
+function roomAfterThinkingOut(chatId: string, conn: Conn): number {
   const last = db.query(`SELECT model, diagnostics FROM steward_runs WHERE chat_id = ? AND problem NOT LIKE '${SET_ASIDE}%' ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(chatId) as any;
-  if (!last || last.model !== model) return 0;
+  if (!last || last.model !== conn.model) return 0;
   let d: any; try { d = JSON.parse(last.diagnostics || "{}"); } catch { return 0; }
+  if (d.provider !== conn.provider) return 0;
   const ranOut = /^(length|max_tokens|max_output_tokens)$/i.test(String(d.finish ?? "")) && d.source === "thinking only" && Number(d.room) > 0;
   return ranOut ? Math.min(STEWARD_ROOM_CAP, Number(d.room) * 2) : 0;
 }
@@ -8374,7 +8395,7 @@ async function stewardRunNow(chat: any, rows: any[], s: Record<string, string>) 
   // Its room: the author's own setting if there is one; else more for a model that always thinks (THINKING_ROOM,
   // per model); else the usual. Never more than the Context size leaves (answerRoom).
   const room = answerRoom(Number(s.steward_max_tokens) > 0 ? Math.floor(Number(s.steward_max_tokens))
-      : Math.max(thinkingRoom(conn.provider, conn.model) ?? BACKGROUND_TOKENS, roomAfterThinkingOut(chat.id, conn.model)),
+      : Math.max(usualRoom(conn), learnedRoom(conn), roomAfterThinkingOut(chat.id, conn)),
     JSON.stringify((req as any).messages ?? "") + String((req as any).system ?? ""));
   try {
     for await (const chunk of generate({
@@ -8442,7 +8463,10 @@ async function stewardRunNow(chat: any, rows: any[], s: Record<string, string>) 
   if (!problem && !checked.claims.length && !checked.none)
     problem = checked.dropped.length ? `Every line failed the checks (${checked.dropped.length} set aside; the reasons are in the log).`
       : "The answer had no lines in the expected form.";
-  const diagnostics = JSON.stringify({ finish: stop || "not given", source: source || "none", room, tokens: spent().tokens, thinking: thoughtTokens, read: spent().read, answer_chars: said.length, thinking_chars: thought.length });
+  // A reading that worked on more than the usual room teaches the room to keep — not one set by the author's own
+  // setting, and not a failure of any kind.
+  if (!problem && !(Number(s.steward_max_tokens) > 0)) learnRoom(conn, room);
+  const diagnostics = JSON.stringify({ provider: conn.provider, finish: stop || "not given", source: source || "none", room, tokens: spent().tokens, thinking: thoughtTokens, read: spent().read, answer_chars: said.length, thinking_chars: thought.length });
   // A reading that failed has not read these messages: they are read again next time, not skipped for good.
   if (problem) db.query("UPDATE chats SET steward_at = ? WHERE id = ? AND steward_at = ?").run(readFrom, chat.id, upTo);
 

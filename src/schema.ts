@@ -656,6 +656,7 @@ export const DEFAULTS: Record<string, string> = {
   steward_on: "1",
   steward_every: "4",
   steward_ask_days: "7",
+  steward_room_learned: "", // what each provider|model has shown the Steward needs (JSON); learned, no control (D-0040).
   steward_max_tokens: "", // the Steward's answer room; empty = per model (THINKING_ROOM) or the usual (D-0040). No control.
   /*
    * Who keeps track of how everyone is: "hearth" (the Steward, natively) or
