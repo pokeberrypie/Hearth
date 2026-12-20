@@ -459,3 +459,24 @@ The bar asks about one development at a time (`invitationOf`): due, not let in, 
 - An automatic census rerun.
 - An expiry on last-known locations.
 - A second location registry. Home reuses the status entries, and location remains the only source of current place.
+
+### D-0051 · SillyTavern presets: recognised, not marked; card and typed macros in upstream order · Implementation (author's requirements of 20 Dec; I-W28)
+**Context.** The author asked for six things:
+1. a way to identify a Hearth-exported preset as SillyTavern-compatible without losing customisations;
+2. variable continuity into a new chat;
+3. documented rollback;
+4. warnings at import and in configuration;
+5. macros in card fields and typed messages;
+6. prompt-manager fidelity.
+
+**Decision (1–5).**
+- Whether a preset is a SillyTavern one is **derived** (`stKind`): the kept file, or SillyTavern macros in its prompts. There is no "mark as SillyTavern" control, because the system can tell (5b).
+- The one user action is attaching the original file. It adds only what the copy cannot have, and the copy's own changes win.
+- One check (`stCheck`) feeds both the import result and the preset's settings.
+- Card fields, the persona, the typed message and the greeting are evaluated in the order the pinned reference showed, once per take, and only where the engine is in use.
+
+**Rejected.**
+- A stored "SillyTavern" flag or toggle (user administration for something derivable).
+- Rewriting a Hearth copy from the original file, which would lose the author's changes.
+- Evaluating typed text for presets that do not use the engine (it would change what plain Hearth users send).
+- Reproducing upstream's repeated evaluations: the format strings, the named fields, the prompt manager's dry run.

@@ -7198,24 +7198,56 @@ $("#savePresetBtn").onclick = saveValuesAsPreset;
 $("#presetNew").onclick = saveValuesAsPreset;
 
 /**
- * Everything a SillyTavern preset carried that Hearth keeps but does not use.
- * For the active preset, since that is the one the Generation view shows.
+ * The active preset's SillyTavern compatibility (requirements 1, 3, 4), for the Generation view: what its macros could
+ * not do, what a Hearth copy lacks and the file that adds it, how its variables roll back, and everything it carried
+ * that Hearth keeps but does not use.
  */
+function compatWarnings(c) {
+  const why = { unknown: "not a macro Hearth knows", invalid: "used wrongly", unsupported: "needs something Hearth has not got" };
+  const lines = (c.warnings || []).map((w) => `<li><span class="mono">${esc(w.macro)}</span> in “${esc(w.block)}”: ${esc(why[w.kind] || w.kind)}${w.detail ? ` (${esc(w.detail)})` : ""}</li>`);
+  for (const l of c.limits || []) lines.push(`<li>${esc(l)}</li>`);
+  return lines.length ? `<ul class="hint">${lines.join("")}</ul>` : `<p class="hint">Every macro in it is one Hearth can do.</p>`;
+}
+
 async function paintKept() {
   const fold = $("#keptFold");
   const active = presetsCache.find((p) => p.is_active);
   if (!fold) return;
-  if (!active || !presetData(active).st) { fold.hidden = true; return; }
-  const kept = await api(`/presets/${active.id}/kept`);
-  if (!Array.isArray(kept) || !kept.length) { fold.hidden = true; return; }
+  const kind = active ? (active.st_kind || (presetData(active).st ? "original" : "none")) : "none";
+  if (kind === "none") { fold.hidden = true; return; }
   fold.hidden = false;
+  const c = await api(`/presets/${active.id}/compat`);
+  if (!c || c.error) return;
+  $("#compatKind").textContent = c.kind === "original"
+    ? "Imported from SillyTavern's own file."
+    : "A Hearth copy of a SillyTavern preset: recognised by its macros, and treated as the SillyTavern preset it is.";
+  $("#compatWarn").innerHTML = compatWarnings(c);
+  $("#compatCopy").hidden = c.kind !== "recognised";
+  $("#compatHave").innerHTML = (c.recovered || []).map((x) => `<li>${esc(x)}</li>`).join("");
+  $("#compatNeed").innerHTML = (c.needsOriginal || []).map((x) => `<li>${esc(x)}</li>`).join("");
+  const kept = c.kind === "original" ? await api(`/presets/${active.id}/kept`) : [];
+  $("#keptWrap").hidden = !Array.isArray(kept) || !kept.length;
   const show = (v) => {
     const t = typeof v === "string" ? v : JSON.stringify(v);
     return t.length > 120 ? t.slice(0, 117) + "…" : t;
   };
-  $("#keptList").innerHTML = kept.map((k) =>
+  if (Array.isArray(kept)) $("#keptList").innerHTML = kept.map((k) =>
     `<dt class="mono">${esc(k.key)}</dt><dd class="mono">${esc(show(k.value))}</dd>`).join("");
 }
+
+$("#compatFile").onchange = async (e) => {
+  const f = e.target.files[0];
+  e.target.value = "";
+  const active = presetsCache.find((p) => p.is_active);
+  if (!f || !active) return;
+  const fd = new FormData();
+  fd.append("file", f);
+  const r = await uploadResult(await fetch(`/api/presets/${active.id}/original`, { method: "POST", body: fd }));
+  if (r.error) return toast(r.error);
+  toast(`Attached. ${r.matched} prompts matched${r.onlyHere.length ? `; ${r.onlyHere.length} were added in Hearth and stay` : ""}${r.onlyThere.length ? `; ${r.onlyThere.length} in the file are not in this copy and stay out` : ""}.`);
+  await refreshPresets();
+  paintKept();
+};
 
 $("#presetImport").onchange = async (e) => {
   const files = [...e.target.files];
@@ -7227,6 +7259,12 @@ $("#presetImport").onchange = async (e) => {
   $("#presetHint").textContent = r.imported
     ? `Brought in ${r.imported.length}: ${r.imported.join(", ")}. Any spells they carried are theirs, and wake when they are used.`
     : r.error;
+  // What a SillyTavern preset's macros cannot do, said now rather than found later in the prompt viewer (requirement 4).
+  const flagged = (r.checks || []).filter((c) => (c.warnings || []).length || (c.limits || []).length);
+  const box = $("#presetCheck");
+  box.hidden = !flagged.length;
+  box.innerHTML = flagged.map((c) => `<p class="hint"><b>${esc(c.name)}</b>: SillyTavern compatibility</p>${compatWarnings(c)}`).join("") +
+    (flagged.length ? `<p class="hint">This stays in Generation, under SillyTavern compatibility, while the preset is in use.</p>` : "");
   await refreshPresets();
   await refreshRegex();
   refreshLore();

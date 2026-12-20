@@ -845,6 +845,7 @@
             switch.</p>
           <div id="presetList" class="list cardlist"></div>
           <p class="hint" id="presetHint"></p>
+          <div id="presetCheck" hidden></div>
           <input type="file" id="presetImport" accept=".json" multiple hidden>
         </div>
 
@@ -920,12 +921,33 @@
           <!-- Everything a SillyTavern file carried that Hearth does not act
                on. Listed so nobody wonders where their top-k went: it is still
                in the preset, and it goes back out on export. -->
+          <!-- A SillyTavern preset's compatibility (I-W28, requirements 1, 3, 4): what Hearth could not do with it,
+               what a Hearth copy lacks and how to add it back, how its variables roll back, and what it carried
+               that Hearth keeps but does not use. Shown only for a SillyTavern preset. -->
           <details class="fold" id="keptFold" hidden>
-            <summary><span>Kept for SillyTavern</span></summary>
+            <summary><span>SillyTavern compatibility</span></summary>
             <div class="foldbody">
-              <p class="hint">These came with the preset. Hearth does not use them, and keeps them so
-                an export to SillyTavern is the preset you imported.</p>
-              <dl id="keptList" class="keptlist"></dl>
+              <p class="hint" id="compatKind"></p>
+              <div id="compatWarn"></div>
+              <div id="compatCopy" hidden>
+                <p class="hint"><b>Kept in this copy:</b></p>
+                <ul class="hint" id="compatHave"></ul>
+                <p class="hint"><b>Only in the original file:</b></p>
+                <ul class="hint" id="compatNeed"></ul>
+                <label class="filebtn">Attach the original SillyTavern file
+                  <input type="file" id="compatFile" accept=".json,application/json" hidden>
+                </label>
+                <p class="hint">Your changes here are kept: the file only adds what is listed above.</p>
+              </div>
+              <p class="hint"><b>Variables.</b> The preset's chat variables belong to each reply: a swipe, a
+                regenerate, a continue, an edit, a deleted message or a branch goes back to the variables as that
+                point of the story left them, and "Continue in a new chat" carries them over. Global variables
+                (<span class="mono">$name</span>) belong to no chat and are never rolled back, as in SillyTavern.</p>
+              <div id="keptWrap" hidden>
+                <p class="hint">These came with the preset. Hearth does not use them, and keeps them so
+                  an export to SillyTavern is the preset you imported.</p>
+                <dl id="keptList" class="keptlist"></dl>
+              </div>
             </div>
           </details>
         </div>

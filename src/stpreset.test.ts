@@ -147,3 +147,231 @@ describe("the per-take store", () => {
     expect(baseVars([{ st_vars: "not json" }])).toEqual({});
   });
 });
+
+describe("Continue in a new chat (requirement 2, 20 Dec)", () => {
+  beforeEach(seed);
+
+  test("the new chat starts from the variables the story ended on, not from nothing", async () => {
+    await usePreset(PRESET);
+    expect(await send("reply", "Go on.")).toContain("Turn 1 for Arwyn.");
+    expect(await send("reply", "And again.")).toContain("Turn 2 for Arwyn.");
+    globalThis.fetch = (async () => Response.json({ choices: [{ message: { content: "They met; twice they spoke." } }] })) as any;
+    const res = await ask("/api/chats/t1/carry-on", { method: "POST" });
+    globalThis.fetch = realFetch;
+    expect(res.status).toBe(200);
+    const id = ((await res.json()) as any).id;
+    const carried = db.query("SELECT st_vars, swipe_index FROM messages WHERE chat_id = ?").get(id) as any;
+    expect(takeVars(carried)).toMatchObject({ n: 2, conflict: "off", status: "on" });
+    // Its first reply counts on from there, as the old chat's next one would have.
+    const next = (await (await ask(`/api/chats/${id}/inspect`, json({ mode: "reply", content: "" }))).json()) as any;
+    expect(next.system).toContain("Turn 3 for Arwyn.");
+  });
+
+  test("a story with no preset state carries none", async () => {
+    db.query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m1','t1','assistant','Hi.',11)").run();
+    globalThis.fetch = (async () => Response.json({ choices: [{ message: { content: "They met." } }] })) as any;
+    const res = await ask("/api/chats/t1/carry-on", { method: "POST" });
+    globalThis.fetch = realFetch;
+    const id = ((await res.json()) as any).id;
+    expect((db.query("SELECT st_vars FROM messages WHERE chat_id = ?").get(id) as any).st_vars).toBe("");
+  });
+});
+
+/*
+ * Card fields, the typed message and the greeting (requirement 5). Each expectation is what the pinned SillyTavern
+ * 1.20.1 did with the same text (scratchpad probes s_card, s_card2, s_card3 against the recorder, 20 Dec):
+ *   typed message first (at send), then system prompt, examples, description, personality, persona, scenario,
+ *   post-history, creator notes, then the preset's prompts; {{description}} inside a card field is empty, inside a
+ *   preset prompt it is the evaluated description; the greeting is evaluated and stored.
+ */
+describe("macros in the card, the typed message and the greeting (requirement 5)", () => {
+  beforeEach(seed);
+  const card = (f: Record<string, string>) => {
+    for (const [k, v] of Object.entries(f)) db.query(`UPDATE characters SET ${k} = ? WHERE id = 'c1'`).run(v);
+  };
+  const MAIN_ONLY = {
+    prompts: [
+      { identifier: "main", name: "Main Prompt", system_prompt: true, role: "system", content: "MAIN n={{.n}} d={{.d}} desc=[{{description}}] {{.flag = yes}}" },
+      { identifier: "charDescription", name: "Char Description", system_prompt: true, marker: true },
+      { identifier: "charPersonality", name: "Char Personality", system_prompt: true, marker: true },
+      { identifier: "scenario", name: "Scenario", system_prompt: true, marker: true },
+      { identifier: "dialogueExamples", name: "Chat Examples", system_prompt: true, marker: true },
+      { identifier: "chatHistory", name: "Chat History", system_prompt: true, marker: true },
+    ],
+    prompt_order: [{ character_id: 100001, order: ["main", "charDescription", "charPersonality", "scenario", "dialogueExamples", "chatHistory"]
+      .map((identifier) => ({ identifier, enabled: true })) }],
+  };
+
+  test("the card is evaluated before the preset, in upstream's order, and the preset reads what it set", async () => {
+    card({
+      description: "DESC n={{.n += 1}}{{.n}} d={{.d = fromDesc}} inner=[{{description}}]",
+      personality: "PERS n={{.n}}",
+      scenario: "SCEN {{if .flag}}flagged{{/if}}end",
+      mes_example: "<START>\n{{char}}: EX n={{.n}}",
+    });
+    await usePreset(MAIN_ONLY);
+    const r = await inspect();
+    expect(r.system).toContain("DESC n=1 d= inner=[]");     // its own field's macro is empty inside it
+    expect(r.system).toContain("PERS n=1");
+    expect(r.system).toContain("SCEN end");                  // the preset's switch comes after the scenario
+    expect(r.system).toContain("EX n=");                     // examples come before the description
+    expect(r.system).not.toContain("EX n=1");
+    expect(r.system).toContain("n=1 d=fromDesc desc=[DESC n=1 d= inner=[]]"); // the evaluated text, not evaluated again
+  });
+
+  test("a plain preset with a card that uses variables runs the engine for the card alone", async () => {
+    card({ description: "Mood {{.m = calm}}{{.m}}; {{char}} and {{user}}." });
+    const r = await inspect();
+    expect(r.system).toContain("Mood calm; Arwyn and Wren.");
+  });
+
+  test("the typed message is evaluated at send, stored as evaluated, and its state is where the reply starts", async () => {
+    await usePreset(PRESET);
+    expect(await send("reply", "I ask {{char}} {{.n = 10}}twice: {{.n}}.")).toContain("Turn 11 for Arwyn.");
+    const typed = db.query("SELECT content, st_vars, swipe_index FROM messages WHERE chat_id = 't1' AND role = 'user' ORDER BY created_at DESC LIMIT 1").get() as any;
+    expect(typed.content).toBe("I ask Arwyn twice: 10.");
+    expect(takeVars(typed)).toMatchObject({ n: "10" });
+    // A swipe of the reply starts from the typed message's state again: 11, not 12.
+    expect(await send("swipe")).toContain("Turn 11 for Arwyn.");
+  });
+
+  test("without the engine in use, a typed message is kept exactly as typed", async () => {
+    await send("reply", "Literally {{.x = 1}} braces.");
+    const typed = db.query("SELECT content, st_vars FROM messages WHERE chat_id = 't1' AND role = 'user' ORDER BY created_at DESC LIMIT 1").get() as any;
+    expect(typed.content).toBe("Literally {{.x = 1}} braces.");
+    expect(typed.st_vars).toBe("");
+  });
+
+  test("a new chat's greeting and alternates are evaluated, each swipe keeping its own state", async () => {
+    await usePreset(PRESET);
+    card({ first_message: "GREET {{user}} g={{.g = 1}}{{.g}}", alternate_greetings: JSON.stringify(["ALT g={{.g = 2}}{{.g}}"]) });
+    db.query("UPDATE characters SET default_persona_id = 'p1' WHERE id = 'c1'").run();
+    const id = ((await (await ask("/api/chats", json({ character_id: "c1" }))).json()) as any).id;
+    const m = db.query("SELECT content, swipes, st_vars, swipe_index FROM messages WHERE chat_id = ?").get(id) as any;
+    expect(m.content).toBe("GREET Wren g=1");
+    expect(JSON.parse(m.swipes)).toEqual(["GREET Wren g=1", "ALT g=2"]);
+    expect(takeVars(m)).toEqual({ g: "1" });
+    expect(takeVars({ ...m, swipe_index: 1 })).toEqual({ g: "2" });
+  });
+
+  test("a macro the card cannot do is listed under the card field it is in", async () => {
+    card({ personality: "{{nosuchmacro}}" });
+    await usePreset(PRESET);
+    expect((await inspect()).compat).toContainEqual(expect.objectContaining({ macro: "{{nosuchmacro}}", block: "Card: personality" }));
+  });
+});
+
+/*
+ * Requirements 1 and 4 (20 Dec): a Hearth copy of a SillyTavern preset is recognised as one without anything being
+ * rewritten or asked; the original file can be attached to add back only what the copy lacks; the compatibility check
+ * is given at import and in the preset's settings, not only in the prompt viewer.
+ */
+describe("recognising SillyTavern presets, and saying what they cannot do (requirements 1 and 4)", () => {
+  beforeEach(seed);
+  const hearthCopy = (blocks: any[], extra: Record<string, unknown> = {}) =>
+    ({ hearth_preset: 1, name: "DEUS copy", temperature: "0.9", blocks, ...extra });
+  const COPY_BLOCKS = [
+    { id: "a1b2", name: "Switches", role: "system", content: "{{.conflict = off}}{{trim}}", enabled: true },
+    { id: "c3d4", name: "Conflict", role: "system", content: "{{if .conflict}}Track it.{{/if}} Mine now.", enabled: true },
+    { id: "e5f6", name: "Odd", role: "system", content: "{{nosuchmacro}}", enabled: false },
+    { id: "charDescription", name: "Char Description", role: "system", content: "", enabled: true, marker: "charDescription" },
+    { id: "chatHistory", name: "Chat History", role: "system", content: "", enabled: true, marker: "chatHistory" },
+  ];
+  const ORIGINAL = {
+    temperature: 1.2, top_k: 40, new_chat_prompt: "[Begin]",
+    prompts: [
+      { identifier: "a1b2", name: "Switches", role: "system", content: "{{.conflict = on}}", injection_position: 0 },
+      { identifier: "c3d4", name: "Conflict", role: "system", content: "{{if .conflict}}Track it.{{/if}}", injection_position: 1, injection_depth: 2 },
+      { identifier: "e5f6", name: "Odd", role: "system", content: "{{nosuchmacro}}" },
+      { identifier: "zz99", name: "Only in the file", role: "system", content: "x" },
+      { identifier: "charDescription", name: "Char Description", system_prompt: true, marker: true },
+      { identifier: "chatHistory", name: "Chat History", system_prompt: true, marker: true },
+    ],
+    prompt_order: [{ character_id: 100001, order: ["a1b2", "c3d4", "e5f6", "zz99", "charDescription", "chatHistory"].map((identifier) => ({ identifier, enabled: true })) }],
+  };
+  const presets = async () => (await (await ask("/api/presets")).json()) as any[];
+  const importFile = async (json: unknown, name = "p.json") => {
+    const fd = new FormData();
+    fd.append("files", new File([JSON.stringify(json)], name));
+    return (await (await ask("/api/import/presets", { method: "POST", body: fd })).json()) as any;
+  };
+
+  test("a Hearth copy written in SillyTavern's macros is recognised; a plain Hearth preset is not; a file is original", async () => {
+    await importFile(hearthCopy(COPY_BLOCKS));
+    await importFile({ hearth_preset: 1, name: "Plain", blocks: [{ id: "x", name: "Mine", role: "system", content: "Be brief, {{char}}.", enabled: true }] });
+    await importFile(ORIGINAL, "orig.json");
+    const kinds = Object.fromEntries((await presets()).map((p) => [p.name, p.st_kind]));
+    expect(kinds).toEqual({ "DEUS copy": "recognised", Plain: "none", orig: "original" });
+  });
+
+  test("the import says what a SillyTavern preset cannot do, and what a copy lacks; a plain preset says nothing", async () => {
+    const r = await importFile(hearthCopy([...COPY_BLOCKS.slice(0, 2), { ...COPY_BLOCKS[2], enabled: true }, ...COPY_BLOCKS.slice(3)]));
+    expect(r.checks).toHaveLength(1);
+    expect(r.checks[0]).toMatchObject({ name: "DEUS copy", kind: "recognised" });
+    expect(r.checks[0].warnings).toEqual([expect.objectContaining({ kind: "unknown", macro: "{{nosuchmacro}}", block: "Odd" })]);
+    expect(r.checks[0].needsOriginal.join(" ")).toContain("injection position, depth and order");
+    expect(r.checks[0].recovered.join(" ")).toContain("order of the prompts");
+    expect((await importFile({ hearth_preset: 1, name: "Plain", blocks: [] })).checks).toEqual([]);
+  });
+
+  test("the preset's settings give the same check; an original file's in-chat prompts are named as a limit", async () => {
+    await importFile(ORIGINAL, "orig.json");
+    const id = (await presets()).find((p) => p.name === "orig").id;
+    const c = (await (await ask(`/api/presets/${id}/compat`)).json()) as any;
+    expect(c.kind).toBe("original");
+    expect(c.warnings.map((w: any) => w.macro)).toContain("{{nosuchmacro}}");
+    expect(c.limits.join(" ")).toContain("1 prompt is set to go inside the chat at a depth (Conflict)");
+    expect(c.needsOriginal).toEqual([]);
+  });
+
+  test("a recognised copy is treated as a SillyTavern preset: its tracker sheets are kept by the SillyTavern count", async () => {
+    await importFile(hearthCopy(COPY_BLOCKS));
+    const id = (await presets()).find((p) => p.name === "DEUS copy").id;
+    await ask(`/api/presets/${id}/activate`, { method: "POST" });
+    setSettings({ tracker_keep: "1", tracker_keep_st: "31" });
+    for (let i = 1; i <= 3; i++) db.query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES (?, 't1', 'assistant', ?, ?)").run(`s${i}`, `Reply ${i}.\n<status>sheet ${i}</status>`, 10 + i);
+    let body: any = null;
+    globalThis.fetch = (async (_u: any, init: any) => { body ??= JSON.parse(init.body); return Response.json({ choices: [{ message: { content: "ok" } }] }); }) as any;
+    await (await ask("/api/chats/t1/generate", json({ mode: "reply", content: "" }))).text();
+    globalThis.fetch = realFetch;
+    const sent = body.messages.map((m: any) => m.content).join("\n");
+    expect(sent).toContain("sheet 1"); // all kept, as SillyTavern sends them; Hearth's own count would have cut it
+  });
+
+  test("attaching the original keeps every change made in Hearth and adds only what the file has", async () => {
+    await importFile(hearthCopy(COPY_BLOCKS));
+    const id = (await presets()).find((p) => p.name === "DEUS copy").id;
+    const before = db.query("SELECT data FROM presets WHERE id = ?").get(id) as any;
+    const fd = new FormData();
+    fd.append("file", new File([JSON.stringify(ORIGINAL)], "DEUS.json"));
+    const r = (await (await ask(`/api/presets/${id}/original`, { method: "POST", body: fd })).json()) as any;
+    expect(r).toMatchObject({ ok: true, matched: 3, onlyHere: [], onlyThere: ["Only in the file"] });
+    const after = JSON.parse((db.query("SELECT data FROM presets WHERE id = ?").get(id) as any).data);
+    const was = JSON.parse(before.data);
+    expect(after.blocks).toEqual(was.blocks);          // the copy's own text, switches and order
+    expect(after.temperature).toBe("0.9");              // the copy's sampling, not the file's 1.2
+    expect(after.st.top_k).toBe(40);                     // what only the file had
+    expect(after.st.new_chat_prompt).toBe("[Begin]");
+    expect((await presets()).find((p) => p.id === id).st_kind).toBe("original");
+    // And the export to SillyTavern is the copy's prompts on the file's settings.
+    const out = (await (await ask(`/api/presets/${id}/export`)).json()) as any;
+    expect(out.top_k).toBe(40);
+    expect(out.prompts.find((p: any) => p.identifier === "c3d4")).toMatchObject({ content: "{{if .conflict}}Track it.{{/if}} Mine now.", injection_position: 1, injection_depth: 2 });
+  });
+
+  test("a file that is not the same preset, or a Hearth file, is refused and changes nothing", async () => {
+    await importFile(hearthCopy(COPY_BLOCKS));
+    const id = (await presets()).find((p) => p.name === "DEUS copy").id;
+    const before = (db.query("SELECT data FROM presets WHERE id = ?").get(id) as any).data;
+    const attach = async (json: unknown) => {
+      const fd = new FormData();
+      fd.append("file", new File([JSON.stringify(json)], "x.json"));
+      return ask(`/api/presets/${id}/original`, { method: "POST", body: fd });
+    };
+    const other = await attach({ prompts: [{ identifier: "q1", name: "Q", content: "q" }], prompt_order: [] });
+    expect(other.status).toBe(400);
+    expect(((await other.json()) as any).error).toContain("0 of this preset's 3 prompts");
+    expect((await attach(hearthCopy(COPY_BLOCKS))).status).toBe(400);
+    expect((db.query("SELECT data FROM presets WHERE id = ?").get(id) as any).data).toBe(before);
+  });
+});

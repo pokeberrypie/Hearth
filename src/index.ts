@@ -82,11 +82,11 @@ import { audioKind, playlistOf, rangeOf, titleOf } from "./music";
 import { A_PERSON, NOT_A_PERSON, CANDOUR_MARK, nonPeople } from "./persons";
 import { normaliseBook, normaliseEntry, activate, place, stampEntries, recencyOf, toCharacterBook, supersedeNotes, restoreNotes, type LoreEntry } from "./lore";
 import {
-  PRESET_FIELDS, DEFAULT_BLOCKS, HEARTH_MARKERS, fromHearth, fromSillyTavern, isHearthPreset, keptOnly, normaliseBlocks,
+  PRESET_FIELDS, DEFAULT_BLOCKS, HEARTH_MARKERS, fromHearth, fromSillyTavern, isHearthPreset, keptOnly, normaliseBlocks, stKind, stCheck,
   toSillyTavernPreset, type PresetData, type PromptBlock,
 } from "./presets";
-import { needsEngine, renderBlocks, baseVars, withTake, stValues } from "./stpreset";
-import type { Vars, Warning as StWarning } from "./stmacro";
+import { needsEngine, renderBlocks, renderCard, cardNeedsEngine, type CardFields, baseVars, withTake, stValues } from "./stpreset";
+import { evaluate as evaluateMacros, usesMacros, type Vars, type Warning as StWarning } from "./stmacro";
 import { TABLE_PRESET, tablePresetOn } from "./tablepreset";
 import { WRITE_SYSTEM, looksWritten, parseWritten, writePrompt } from "./campaignwrite";
 import { CAMPAIGNS, campaignById, campaignForPrompt, dreamCampaign, normaliseCampaign, openingBrief,
@@ -806,16 +806,15 @@ api.post("/chats", async (c) => {
     .run(id, character_id, char.name, t, t, owner?.default_persona_id ?? null);
 
   if (char.first_message.trim()) {
-    const persona = whoAmI(owner?.default_persona_id).name;
     // Alternate greetings ride along as swipes, so they are reachable.
     let alts: string[] = [];
     try { alts = JSON.parse((char as any).alternate_greetings ?? "[]"); } catch {}
-    const all = [char.first_message, ...alts.filter((a) => typeof a === "string" && a.trim())]
-      .map((g) => macros(g, char.name, persona));
+    const g = greetingMacros(char, owner?.default_persona_id ?? null, [char.first_message, ...alts.filter((a) => typeof a === "string" && a.trim())]);
+    const all = g.texts;
 
     db.query(
-      "INSERT INTO messages (id, chat_id, role, name, content, created_at, swipes, swipe_index) VALUES (?,?,?,?,?,?,?,?)",
-    ).run(uid(), id, "assistant", char.name, all[0], t, JSON.stringify(all), 0);
+      "INSERT INTO messages (id, chat_id, role, name, content, created_at, swipes, swipe_index, st_vars) VALUES (?,?,?,?,?,?,?,?,?)",
+    ).run(uid(), id, "assistant", char.name, all[0], t, JSON.stringify(all), 0, g.vars);
   }
   return c.json({ id });
 });
@@ -1784,11 +1783,12 @@ api.post("/chats/:id/generate", async (c) => {
     userMessageId = uid();
     // Signed with who said it, as it is said: the record keeps it, whatever the chat is played as later. Before,
     // turns were saved unsigned and drawn with whoever was "you" at the time of looking.
-    db.query("INSERT INTO messages (id, chat_id, role, name, content, created_at, tokens) VALUES (?,?,?,?,?,?,?)")
-      .run(userMessageId, chatId, "user", whoAmI(chat?.persona_id).name === "You" ? "" : whoAmI(chat?.persona_id).name, content.trim(), t, Math.round(content.trim().length / 4));
+    const typed = typedMacros(chat, content.trim());
+    db.query("INSERT INTO messages (id, chat_id, role, name, content, created_at, tokens, st_vars) VALUES (?,?,?,?,?,?,?,?)")
+      .run(userMessageId, chatId, "user", whoAmI(chat?.persona_id).name === "You" ? "" : whoAmI(chat?.persona_id).name, typed.text, t, Math.round(typed.text.length / 4), typed.vars ?? "");
     // "Three days later, I ride out…": the player's own time, read as the narrator's opening is, before the reply is
     // written — so the reply, and Story World with it, are on the day the player said, not two readings behind.
-    openingTime(chatId, userMessageId, content.trim());
+    openingTime(chatId, userMessageId, typed.text);
     hostSpoke(chatId);
   }
   db.query("UPDATE chats SET updated_at = ? WHERE id = ?").run(t, chatId);
@@ -3179,12 +3179,16 @@ api.post("/chats/:id/carry-on", async (c) => {
    * recap does not spend its budget repeating it.
    */
   const last = all[all.length - 1];
+  // It also carries the SillyTavern preset's chat variables as the story stands (the latest take that left any),
+  // so the new chat's first reply starts where this one ended rather than from nothing. Globals are not the chat's.
+  const carried = baseVars(all);
   db.query(
     `INSERT INTO messages (id, chat_id, role, name, content, created_at, swipes, swipe_index,
-                           reasoning, tokens, ms, character_id)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+                           reasoning, tokens, ms, character_id, st_vars)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
   ).run(uid(), newId, last.role, last.name ?? "", last.content, t,
-        "[]", 0, "", last.tokens ?? 0, last.ms ?? 0, last.character_id ?? null);
+        "[]", 0, "", last.tokens ?? 0, last.ms ?? 0, last.character_id ?? null,
+        Object.keys(carried).length ? withTake(null, 0, carried) : "");
 
   return c.json({ id: newId, summary, book_id: bookId, members: members.length });
 });
@@ -3673,6 +3677,57 @@ export type Assembled = {
  * A reply keeps the SillyTavern variables its take left, on that take (stpreset.ts), and the global ones go to the
  * settings. Called only once a reply is saved, so an inspection, an impersonation or a failed generation changes nothing.
  */
+/**
+ * A typed message's macros, as SillyTavern evaluates them at send (I-W28, requirement 5): on the variables the story
+ * stands at, before the card and the preset, and stored as evaluated, with the state it left kept on the message as a
+ * take's is. Only where the engine is in use for this chat (a SillyTavern preset, or a preset or card with macros) and
+ * the text has macros beyond {{char}}/{{user}}; otherwise the text is kept as typed, as before.
+ */
+/** Whether the macro engine is in use for this card and persona: a SillyTavern preset, or a preset or card with macros. */
+function engineOn(char: any, persona: string): boolean {
+  if (!tablePresetOn(getSettings()) && stKind(readActivePreset()) !== "none") return true;
+  if (needsEngine(allBlocks().filter((b) => b.enabled))) return true;
+  return cardNeedsEngine({ system_prompt: char?.system_prompt, mes_example: char?.mes_example, description: char?.description,
+    personality: char?.personality, persona, scenario: char?.scenario, post_history: char?.post_history });
+}
+
+/**
+ * A new chat's greeting and its alternates, as SillyTavern evaluates the first message when it is shown: each from an
+ * empty chat store, stored as evaluated, with the state each left kept on its swipe. Without the engine, as before.
+ */
+function greetingMacros(char: any, personaId: string | null, greetings: string[]): { texts: string[]; vars: string } {
+  const me = whoAmI(personaId);
+  if (!greetings.some((g) => usesMacros(g)) || !engineOn(char, me.description)) return { texts: greetings.map((g) => macros(g, char.name, me.name)), vars: "" };
+  let globals: Vars = {};
+  try { globals = JSON.parse(getSettings().st_globals || "{}") ?? {}; } catch {}
+  let vars = "";
+  const texts = greetings.map((g, i) => {
+    const locals: Vars = {};
+    const r = evaluateMacros(g, { locals, globals, values: stValues(char, me, [], withPreset(getSettings()), "reply"), pickKey: `${char.id}:greeting:${i}`, lastMessageAt: null });
+    vars = withTake(vars, i, locals);
+    return r.text;
+  });
+  setSettings({ st_globals: JSON.stringify(globals) });
+  return { texts, vars };
+}
+
+function typedMacros(chat: any, text: string): { text: string; vars?: string } {
+  if (!usesMacros(text)) return { text };
+  const char = (membersOf(chat).find((m: any) => m.id === chat.character_id) ?? membersOf(chat)[0]) as any;
+  const me = whoAmI(chat.persona_id);
+  if (!engineOn(char, me.description)) return { text };
+  const history = db.query("SELECT id, role, content, swipe_index, st_vars, created_at FROM messages WHERE chat_id = ? ORDER BY created_at, rowid")
+    .all(chat.id) as any[];
+  let globals: Vars = {};
+  try { globals = JSON.parse(getSettings().st_globals || "{}") ?? {}; } catch {}
+  const locals = baseVars(history);
+  const lastAt = history.at(-1)?.created_at;
+  const r = evaluateMacros(text, { locals, globals, values: stValues(char ?? { name: "" }, me, history, withPreset(getSettings()), "reply"),
+    pickKey: `${chat.id}:typed`, lastMessageAt: lastAt ? new Date(lastAt) : null });
+  setSettings({ st_globals: JSON.stringify(globals) });
+  return { text: r.text, vars: withTake("", 0, locals) };
+}
+
 function keepStVars(a: Assembled, messageId: string) {
   if (!a.st) return;
   const row = db.query("SELECT st_vars, swipe_index FROM messages WHERE id = ?").get(messageId) as { st_vars: string; swipe_index: number } | null;
@@ -3712,12 +3767,12 @@ function assembleWith(
   if (conversation) s = { ...s, context_tokens: String(conversation) };
   const cast = membersOf(chat);
   // Whose reply this is. Everyone else in the room is described, not written.
-  const char = (speaker ??
+  let char = (speaker ??
     cast.find((m) => m.id === chat.character_id) ??
     cast[0] ??
     db.query("SELECT * FROM characters WHERE id = ?").get(chat.character_id)) as Character & { id?: string };
   const others = cast.filter((m) => m.id !== (char as any).id);
-  const me = whoAmI(chat.persona_id);
+  let me = whoAmI(chat.persona_id);
   const sections: Assembled["sections"] = [];
   /** `from`: whose text a section is, where that can differ (the framing, the instructions after the history). */
   const note = (label: string, content: string, from?: FromWhere) => {
@@ -3742,18 +3797,45 @@ function assembleWith(
   // Old tracker sheets leave what is sent after the latest few messages: each was the state as it was then,
   // and a stack of them is tokens spent on telling the model something no longer true. The chat keeps them.
   // A SillyTavern preset has its own count, all of them by default, as SillyTavern sends them.
-  const fromSt = !tablePresetOn(getSettings()) && !!readActivePreset()?.st;
+  // A recognised Hearth copy of one counts as one (requirement 1): it is the same preset, less the file.
+  const fromSt = !tablePresetOn(getSettings()) && stKind(readActivePreset()) !== "none";
   const keepSheets = Number(fromSt ? s.tracker_keep_st ?? "31" : s.tracker_keep);
   if (Number.isFinite(keepSheets) && keepSheets > 0 && keepSheets <= 30) {
     const cut = history.length - keepSheets;
     history = history.map((h, i) => (i < cut ? { ...h, content: withoutSheets(h.content) } : h));
   }
 
+  // The card's and the persona's macros (I-W28, requirement 5): evaluated before the preset's prompts, in upstream's
+  // order, on the variables the take before this one left, whenever the preset or the card uses the engine. What they
+  // set is where the preset's prompts start from below; nothing is stored here.
+  let groupScenario: string = chat.is_group && chat.scenario?.trim() ? chat.scenario : "";
+  let cardSt: ReturnType<typeof renderCard> | null = null;
+  const lastAt = history.filter((h) => h.id).at(-1)?.created_at;
+  {
+    const fields: CardFields = {
+      system_prompt: char.system_prompt, mes_example: char.mes_example, description: char.description,
+      personality: char.personality, persona: me.description, scenario: groupScenario || char.scenario,
+      post_history: char.post_history, creator_notes: (char as any).creator_notes,
+    };
+    if (needsEngine(allBlocks().filter((b) => b.enabled)) || cardNeedsEngine(fields)) {
+      let globals: Vars = {};
+      try { globals = JSON.parse(getSettings().st_globals || "{}") ?? {}; } catch {}
+      cardSt = renderCard(fields, { locals: baseVars(history), globals }, stValues(char, me, history, s, mode),
+        chat.id, lastAt ? new Date(lastAt) : null);
+      const f = cardSt.fields;
+      char = { ...char, system_prompt: f.system_prompt ?? char.system_prompt, mes_example: f.mes_example ?? char.mes_example,
+        description: f.description ?? char.description, personality: f.personality ?? char.personality,
+        post_history: f.post_history ?? char.post_history, creator_notes: f.creator_notes ?? (char as any).creator_notes,
+        ...(groupScenario ? {} : { scenario: f.scenario ?? char.scenario }) } as typeof char;
+      if (groupScenario) groupScenario = f.scenario ?? groupScenario;
+      me = { ...me, description: f.persona ?? me.description };
+    }
+  }
   const parts = buildParts(char, me.name, me.description);
   // A group's shared premise belongs to the room, not to whichever character
   // is currently answering — it replaces each speaker's own scenario line.
-  if (chat.is_group && chat.scenario?.trim()) {
-    parts.scenario = `# Scene\n${macros(chat.scenario, char.name, me.name).trim()}`;
+  if (groupScenario) {
+    parts.scenario = `# Scene\n${macros(groupScenario, char.name, me.name).trim()}`;
   }
   // In a group the model still writes one character. The rest are scenery it is
   // allowed to move — without this it either ignores them or speaks for them.
@@ -3887,14 +3969,12 @@ function assembleWith(
   // A SillyTavern preset's macros, in its own order, on the variables the take before this one left (I-W28). What is
   // switched off by a condition is gone before anything below reads it, so an empty block is dropped as any is.
   let st: Assembled["st"];
-  if (needsEngine(on)) {
-    let globals: Vars = {};
-    try { globals = JSON.parse(getSettings().st_globals || "{}") ?? {}; } catch {}
-    const lastAt = history.filter((h) => h.id).at(-1)?.created_at;
-    const r = renderBlocks(on, { locals: baseVars(history), globals }, stValues(char, me, history, s, mode),
+  if (cardSt) {
+    // From where the card left the variables; {{description}} and the like read the card as evaluated.
+    const r = renderBlocks(on, { locals: cardSt.locals, globals: cardSt.globals }, stValues(char, me, history, s, mode),
       chat.id, lastAt ? new Date(lastAt) : null);
     on.splice(0, on.length, ...r.blocks);
-    st = { locals: r.locals, globals: r.globals, warnings: r.warnings };
+    st = { locals: r.locals, globals: r.globals, warnings: [...cardSt.warnings, ...r.warnings] };
   }
   // A hand-made list need not mention the transcript at all; there the role is
   // the seam instead, which is the simpler thing to reason about.
@@ -11534,8 +11614,54 @@ export function cardMayOverride(): { main: boolean; jailbreak: boolean } {
 }
 
 api.get("/presets", (c) =>
-  c.json(db.query("SELECT * FROM presets WHERE deleted_at IS NULL ORDER BY is_active DESC, name COLLATE NOCASE").all()),
+  c.json((db.query("SELECT * FROM presets WHERE deleted_at IS NULL ORDER BY is_active DESC, name COLLATE NOCASE").all() as any[])
+    .map((p) => { let d: PresetData | null = null; try { d = JSON.parse(p.data); } catch {} return { ...p, st_kind: stKind(d) }; })),
 );
+
+/** The SillyTavern compatibility check for one preset (requirement 4): shown in its settings and after import. */
+api.get("/presets/:id/compat", (c) => {
+  const row = db.query("SELECT data FROM presets WHERE id = ? AND deleted_at IS NULL").get(c.req.param("id")) as { data: string } | undefined;
+  if (!row) return c.json({ error: "Preset not found." }, 404);
+  let data: PresetData = {};
+  try { data = JSON.parse(row.data) ?? {}; } catch {}
+  return c.json(stCheck(data));
+});
+
+/**
+ * Attaches a preset's original SillyTavern file (requirement 1). Everything changed in Hearth stays as it is: the
+ * prompts' text, names, roles, switches and order, and the sampling. The file adds only what Hearth's copy could not
+ * keep, and is what goes back out on export. A file that is not the same preset is refused: most of the copy's own
+ * prompts must be found in it by their SillyTavern identifier.
+ */
+api.post("/presets/:id/original", async (c) => {
+  const id = c.req.param("id");
+  const row = db.query("SELECT data FROM presets WHERE id = ? AND deleted_at IS NULL").get(id) as { data: string } | undefined;
+  if (!row) return c.json({ error: "Preset not found." }, 404);
+  let data: PresetData = {};
+  try { data = JSON.parse(row.data) ?? {}; } catch {}
+  const file = (await c.req.formData().catch(() => null))?.get("file");
+  if (!(file instanceof File)) return c.json({ error: "Choose the preset's .json file from SillyTavern." }, 400);
+  let json: any;
+  try { json = JSON.parse(await file.text()); } catch { return c.json({ error: "That file is not a SillyTavern preset." }, 400); }
+  if (isHearthPreset(json) || !Array.isArray(json?.prompts)) return c.json({ error: "That is not a SillyTavern preset file. Choose the one SillyTavern saved." }, 400);
+  const original = fromSillyTavern(json).data;
+  const theirs = new Set((json.prompts as any[]).map((p) => String(p?.identifier ?? "")));
+  const own = (data.blocks ?? []).filter((b) => !b.marker);
+  const found = own.filter((b) => theirs.has(b.id));
+  if (own.length && found.length * 2 < own.length) {
+    return c.json({ error: `That file does not look like the same preset: ${found.length} of this preset's ${own.length} prompts are in it.` }, 400);
+  }
+  data.st = original.st;
+  db.query("UPDATE presets SET data = ? WHERE id = ?").run(JSON.stringify(data), id);
+  const mine = new Set((data.blocks ?? []).map((b) => b.id));
+  return c.json({
+    ok: true,
+    matched: found.length,
+    onlyHere: own.filter((b) => !theirs.has(b.id)).map((b) => b.name),
+    onlyThere: (json.prompts as any[]).filter((p) => !mine.has(String(p?.identifier)) && !p?.marker).map((p) => String(p?.name ?? p?.identifier)),
+    check: stCheck(data),
+  });
+});
 
 api.post("/presets", async (c) => {
   const b = await c.req.json();
@@ -11658,6 +11784,7 @@ api.post("/import/presets", async (c) => {
   const form = await c.req.formData();
   const files = form.getAll("files").filter((f): f is File => f instanceof File);
   const imported: string[] = [];
+  const checks: any[] = [];
   for (const f of files) {
     try {
       const json = JSON.parse(await f.text());
@@ -11668,10 +11795,12 @@ api.post("/import/presets", async (c) => {
         .run(pid, label, JSON.stringify(data), 0, now());
       importScriptsFrom(json, label, pid);
       imported.push(label);
+      const check = stCheck(data);
+      if (check.kind !== "none") checks.push({ name: label, id: pid, ...check });
     } catch {}
   }
   if (!imported.length) return c.json({ error: "No readable presets in those files." }, 400);
-  return c.json({ imported });
+  return c.json({ imported, checks });
 });
 
 // ---- full SillyTavern backup ---------------------------------------------

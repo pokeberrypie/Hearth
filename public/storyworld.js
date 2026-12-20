@@ -1163,7 +1163,9 @@ const WORLD_CHECKS = new Set(["story_world", "steward_on", "heraldry_contrast", 
 function keepWhich() {
   const a = $("#keepHearth"), b = $("#keepSt");
   if (!a || !b) return;
-  const st = typeof presetsCache !== "undefined" && !!presetData(presetsCache.find((p) => p.is_active)).st;
+  // A Hearth copy of a SillyTavern preset counts as one (requirement 1): the server says which a preset is.
+  const active = typeof presetsCache !== "undefined" ? presetsCache.find((p) => p.is_active) : null;
+  const st = !!active && (active.st_kind ? active.st_kind !== "none" : !!presetData(active).st);
   a.hidden = st;
   b.hidden = !st;
 }

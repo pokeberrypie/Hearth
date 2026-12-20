@@ -103,3 +103,50 @@ export function stValues(
     lastmessageid: String(Math.max(0, said.length - 1)), lastswipeid: "", currentswipeid: "",
   };
 }
+
+/** The card's fields that carry macros, in the order SillyTavern evaluates them before the preset (reference, 20 Dec). */
+export const CARD_FIELDS = ["system_prompt", "mes_example", "description", "personality", "persona", "scenario", "post_history", "creator_notes"] as const;
+export type CardFields = Partial<Record<(typeof CARD_FIELDS)[number], string>>;
+
+/** The context macros that stand for a card field. Inside a card field they are empty, as upstream gives them there. */
+const CARD_MACROS = ["description", "personality", "scenario", "persona", "mesexamples", "mesexamplesraw", "charprompt",
+  "charinstruction", "version", "chardepthprompt", "creatornotes", "charfirstmessage"];
+
+/** Whether the card or the persona has anything for the engine beyond {{char}}/{{user}}. */
+export function cardNeedsEngine(f: CardFields): boolean {
+  return CARD_FIELDS.some((k) => !!f[k] && usesMacros(f[k]!));
+}
+
+/**
+ * Evaluates the card's fields in upstream's order on copies of the stores, before the preset's prompts, so a variable a
+ * description sets is read by the preset and a switch the preset sets is not yet seen by the card. Each field is
+ * evaluated once per take: upstream evaluates scenario and personality again for its format strings, evaluates a field
+ * again wherever a prompt names it (`{{description}}`), and its prompt manager runs the whole prompt again after each
+ * generation to count tokens, so a counter in a card field advances more than once a turn there (approved deviation,
+ * the same as the per-take store's).
+ */
+export function renderCard(
+  fields: CardFields,
+  start: { locals: Vars; globals: Vars },
+  values: Record<string, string | (() => string)>,
+  pickKey: string,
+  lastMessageAt: Date | null,
+): { fields: CardFields; locals: Vars; globals: Vars; warnings: (Warning & { block: string })[] } {
+  const locals: Vars = JSON.parse(JSON.stringify(start.locals ?? {}));
+  const globals: Vars = JSON.parse(JSON.stringify(start.globals ?? {}));
+  const inner = { ...values };
+  for (const k of CARD_MACROS) inner[k] = "";
+  const warnings: (Warning & { block: string })[] = [];
+  const out: CardFields = { ...fields };
+  for (const k of CARD_FIELDS) {
+    const text = fields[k];
+    if (!text) continue;
+    // The card's own system prompt and instructions keep {{original}} for the pass that puts the preset's text in it,
+    // as upstream defers it there (deferOriginal); elsewhere it is nothing.
+    const vals = k === "system_prompt" || k === "post_history" ? { ...inner, original: "{{original}}" } : inner;
+    const r = evaluate(text, { locals, globals, values: vals, pickKey: `${pickKey}:card:${k}`, lastMessageAt });
+    for (const w of r.warnings) warnings.push({ ...w, block: `Card: ${k.replace("_", " ")}` });
+    out[k] = r.text;
+  }
+  return { fields: out, locals, globals, warnings };
+}

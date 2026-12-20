@@ -156,6 +156,14 @@ sequenceDiagram
 - **Regex**: each ST script has two switches, `promptOnly` (what the model is sent) and `markdownOnly` (what you see). Model-facing scripts apply to **narrator history only**. Background systems (Steward, Offstage, auto-lore) receive **raw text**, and no regex reaches them. Ruling 10 approves per-system configuration; Phase 4.
 - `storyOnly()` (used for voice and display) keeps the text *inside* stripped tags (I-D12).
 - **SillyTavern macros** (D-0049): `src/stmacro.ts` (the language), `src/stpreset.ts` (assembly's use of it). In `assembleWith`, once the enabled list `on` is settled, `renderBlocks` evaluates every block's text in list order on copies of the variables the previous take left (`baseVars` over the history, which for swipe and continue already excludes the replaced take) plus `st_globals`; the rendered blocks replace `on`, so the main and post-history prompts are rendered too. `Assembled.st` carries the resulting state and warnings; generate's `keepStVars` stores the state on the saved take (`messages.st_vars`, per swipe) and the globals in settings. Inspect returns the warnings as `compat`. Branching copies `st_vars`. Swipe/edit/branch: no rollback needed; each take carries its own state.
+- **Card, persona, typed message and greeting** (D-0051):
+  - `renderCard` evaluates the card's fields first, in upstream's order, whenever the preset or the card uses the engine. `char` and `me` are replaced by their evaluated copies before `buildParts`, and `renderBlocks` continues from the card's state. `{{original}}` is kept in the card's system prompt and post-history for `mainOf` and `postHistoryOf`.
+  - Generate's `typedMacros` evaluates a typed message at send, stores the result and the state on the user row, but only when `engineOn` is true: the active preset's `stKind` is not "none", or a preset or card uses macros.
+  - `greetingMacros` evaluates a new solo chat's greetings, with each swipe keeping its own state.
+  - Carry-on copies `baseVars(all)` onto the carried message.
+- **Recognition** (`stKind`, `presets.ts`): *original* means `data.st` exists; *recognised* means there is no `st` but the blocks need the engine; otherwise *none*. It is derived and never stored. Consumers: the tracker count (`fromSt`), `engineOn`, `GET /presets` (`st_kind`), and the Story World slider (`keepWhich`).
+- **`stCheck`** runs the enabled blocks once on an empty store and adds the file's unhonoured settings. Its consumers are the import result (`checks`), `GET /presets/:id/compat`, and Generation › SillyTavern compatibility (`paintKept`).
+- **`POST /presets/:id/original`** sets `data.st` from a matching file and leaves the blocks and sampling alone.
 
 **Tests:** `presetmarkers`, `promptorder`, `planblocks`, `regex`, `sliders`, `stmacro` (differential), `stpreset`.
 

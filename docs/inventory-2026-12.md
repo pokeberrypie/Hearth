@@ -797,7 +797,7 @@ Includes controls in dialogs and hidden sections the crawl could not open: the c
   - `button` #presetSelect Select several presets
   - `button` #presetAll Select all presets
   - `button` #presetDelete Delete selected presets
-  - `input:file` #presetImport 
+  - `input:file` #presetImport (after import, #presetCheck lists each SillyTavern preset compatibility warnings under the hint; D-0051)
 - **Generation**
 - **Length**
   - `input:range` #max_tokens Reply length
@@ -815,7 +815,7 @@ Includes controls in dialogs and hidden sections the crawl could not open: the c
   - `select` #reasoning_effort Thinking Let the model decide No thinking Minimal Low Medium High — options: Let the model decide, No thinking, Minimal, Low, Medium, High
   - `button` #saveSampling Save settings
   - `button` #savePresetBtn Save these values as a new preset
-  - `summary`  Kept for SillyTavern
+  - `summary`  SillyTavern compatibility (shown for a SillyTavern preset, original or recognised; D-0051): status line, macro warnings and limits, "Kept in this copy" / "Only in the original file" lists, `input:file` #compatFile Attach the original SillyTavern file (recognised copies only), the variables-and-rollback note, and the kept-but-unused list (originals only)
 - **Prompt Blocks**
   - `select` #blocksPick Preset
   - `button` #addBlockBtn Add a block. Opens a menu: "Your own text" and "Place for Story World / Who is playing / The planned scene" (each shown while that marker is missing).
@@ -1443,7 +1443,7 @@ Keys the server reads that are not in DEFAULTS (2): `host_key`, `scene_takes`
 - **bin** (2): `GET /api/bin`, `POST /api/bin/purge`
 - **wipe** (1): `POST /api/wipe`
 - **backup** (1): `GET /api/backup/export`
-- **presets** (12): `GET /api/presets/:id/export`, `GET /api/presets`, `POST /api/presets`, `PUT /api/presets/:id`, `POST /api/presets/:id/rename`, `POST /api/presets/:id/duplicate`, `GET /api/presets/:id/kept`, `POST /api/presets/:id/sampling`, `POST /api/presets/:id/activate`, `POST /api/presets/none`, `DELETE /api/presets/:id`, `POST /api/presets/delete`
+- **presets** (14): `GET /api/presets/:id/export`, `GET /api/presets` (each with `st_kind`), `GET /api/presets/:id/compat`, `POST /api/presets/:id/original`, `POST /api/presets`, `PUT /api/presets/:id`, `POST /api/presets/:id/rename`, `POST /api/presets/:id/duplicate`, `GET /api/presets/:id/kept`, `POST /api/presets/:id/sampling`, `POST /api/presets/:id/activate`, `POST /api/presets/none`, `DELETE /api/presets/:id`, `POST /api/presets/delete`
 - **lorebooks** (9): `GET /api/lorebooks/:id/export`, `GET /api/lorebooks`, `POST /api/lorebooks`, `GET /api/lorebooks/elsewhere`, `PUT /api/lorebooks/:id/world`, `PUT /api/lorebooks/:id`, `DELETE /api/lorebooks/:id`, `POST /api/lorebooks/delete`, `POST /api/lorebooks/:id/link`
 - **apocrypha** (7): `GET /api/apocrypha`, `POST /api/apocrypha`, `PUT /api/apocrypha/:id`, `DELETE /api/apocrypha/:id`, `POST /api/apocrypha/import`, `GET /api/apocrypha/:id/export`, `POST /api/apocrypha/write`
 - **download** (2): `POST /api/download`, `GET /api/download/:token`

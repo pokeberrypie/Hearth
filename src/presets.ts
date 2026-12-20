@@ -1,3 +1,5 @@
+import { needsEngine, renderBlocks, stValues } from "./stpreset";
+
 /** Fields a preset owns. Everything else in settings stays global. */
 export const PRESET_FIELDS = [
   "temperature", "max_tokens", "context_tokens",
@@ -316,4 +318,77 @@ export function toSillyTavernPreset(
 /** The SillyTavern keys this preset carries that Hearth keeps but does not act on. */
 export function keptOnly(data: PresetData): string[] {
   return Object.keys(data.st ?? {}).filter((k) => !ST_MAPPED.has(k)).sort();
+}
+
+/**
+ * Whether a preset is a SillyTavern one, derived and never stored (I-W28, requirement 1, 20 Dec):
+ * - "original": imported from SillyTavern's own file, which Hearth keeps (`st`);
+ * - "recognised": no such file, but its prompts are written in SillyTavern's macro language. A Hearth export of a
+ *   SillyTavern preset (the author's DEUS EX MACHINA) is this: its prompts, order and switches are all there, and it is
+ *   treated as a SillyTavern preset without anything being rewritten or asked of anyone;
+ * - "none": a Hearth preset.
+ * What a recognised preset cannot have is listed, with the one remedy: attaching the original file, which keeps every
+ * change made in Hearth and adds what only the file has.
+ */
+export type StKind = "original" | "recognised" | "none";
+export function stKind(data: PresetData | null | undefined): StKind {
+  if (!data) return "none";
+  if (data.st && typeof data.st === "object") return "original";
+  return needsEngine(data.blocks ?? []) ? "recognised" : "none";
+}
+
+/** What a Hearth copy of a SillyTavern preset keeps, and what only the original file has. Plain words, for the page. */
+export const ST_RECOVERED = [
+  "Each prompt's text, name, role and whether it is on",
+  "The order of the prompts",
+  "Temperature, top P, min P, the penalties, response length, context size, streaming and reasoning effort",
+];
+export const ST_NEEDS_ORIGINAL = [
+  "Each prompt's injection position, depth and order (prompts placed inside the chat)",
+  "Which prompts a character card may not override",
+  "The preset's own prompts and formats: new chat, new example chat, group nudge, continue nudge, impersonation, example separator, scenario and personality formats",
+  "How names are sent, and squashing system messages",
+  "Other sampling: top K, top A, seed, logit bias and the rest",
+];
+
+export type StCheck = {
+  kind: StKind;
+  /** Macros the engine could not do, by prompt. */
+  warnings: { kind: string; macro: string; block: string; detail?: string }[];
+  /** What Hearth does not yet do with this preset, in plain words. */
+  limits: string[];
+  recovered: string[];
+  needsOriginal: string[];
+};
+
+/**
+ * The compatibility check shown at import and in the preset's settings (requirement 4): the enabled prompts run once on
+ * an empty store with stand-in names, which finds every macro the engine cannot do without needing a chat, and the
+ * file's settings Hearth does not yet honour.
+ */
+export function stCheck(data: PresetData): StCheck {
+  const kind = stKind(data);
+  const out: StCheck = { kind, warnings: [], limits: [], recovered: [], needsOriginal: [] };
+  if (kind === "none") return out;
+  const on = (data.blocks ?? []).filter((b) => b.enabled);
+  const r = renderBlocks(on, { locals: {}, globals: {} }, stValues({ name: "Char" }, { name: "User" }, [], {}, "reply"), "check", null);
+  const seen = new Set<string>();
+  for (const w of r.warnings) {
+    const k = `${w.kind}|${w.macro}|${w.block}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.warnings.push({ kind: w.kind, macro: w.macro, block: w.block, ...(w.detail ? { detail: w.detail } : {}) });
+  }
+  if (kind === "recognised") {
+    out.recovered = ST_RECOVERED;
+    out.needsOriginal = ST_NEEDS_ORIGINAL;
+    out.limits.push("This is a Hearth copy of a SillyTavern preset. What is listed under \u201conly in the original file\u201d is not in it; attach the original file to add it.");
+  }
+  const st = (data.st ?? {}) as Record<string, any>;
+  const prompts: any[] = Array.isArray(st.prompts) ? st.prompts : [];
+  const inChat = prompts.filter((p) => Number(p?.injection_position) === 1 && on.some((b) => b.id === String(p.identifier)));
+  if (inChat.length) {
+    out.limits.push(`${inChat.length} prompt${inChat.length === 1 ? " is" : "s are"} set to go inside the chat at a depth (${inChat.slice(0, 4).map((p) => p.name || p.identifier).join(", ")}${inChat.length > 4 ? ", \u2026" : ""}); Hearth sends ${inChat.length === 1 ? "it" : "them"} in list order instead.`);
+  }
+  return out;
 }
