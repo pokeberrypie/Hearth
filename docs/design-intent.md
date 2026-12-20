@@ -273,3 +273,13 @@ Only those R1–R12 leave open. Do not re-ask settled ones.
 | Bin | characters, chats, personas, presets | kits, lorebooks, regex (Phase 1) |
 | Backups | Include all secrets | Credential-free default (Phase 1) |
 | Models | One primary connection for everything | Per-system with an overview (Phase 4) |
+
+### A17 · Who is present at reply time (author, 20 December 2026; I-W20)
+
+- **Presence comes from the last established scene and what has changed since.** If the story placed Arys in the taproom with Yvenna, he stays present while that scene continues, even silent, and stays eligible for "quietest replies next".
+- **A Steward reading from the previous message can still be accurate.** "I take the key" changes nothing. "I leave Arys downstairs" changes who is present immediately.
+- **When the party moves, companions carry forward if the story establishes they went together.** If Yvenna arrives alone, or someone's whereabouts were never established, leave them out.
+- **Group membership by itself establishes neither presence nor absence.**
+- **One rule for both lists:** the prompt's "Also in the scene" and the automatic turn order.
+- **Being in the room makes someone eligible to react,** but they still need a plausible way to hear or see what happened.
+- **Turn order:** a follow-up that clearly continues an exchange can stay with the last speaker. A genuinely open question ("Does anyone know the road?") uses the selected turn order among people present.
