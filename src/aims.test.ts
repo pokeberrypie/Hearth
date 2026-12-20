@@ -367,6 +367,16 @@ describe("the shared standard itself", () => {
     expect(g.goal).toMatchObject({ goal: "win Dornish friends", horizon: "goal", why: "they hate the Lannisters too" });
     const old = readDecision("CHOOSE | it | x\nACT | writes | easy | none\nGOAL | win Dornish friends | they hate the Lannisters too");
     expect(old.goal).toMatchObject({ horizon: "goal", why: "they hate the Lannisters too" });
+    // Seen live (20 Dec): the horizon written first. Never an aim called "goal".
+    const first = readDecision("CHOOSE | it | x\nACT | writes | easy | none\nGOAL | goal | to steady the household's affairs from the solar | because someone else will take the reins");
+    expect(first.goal).toMatchObject({ goal: "to steady the household's affairs from the solar", horizon: "goal", why: "because someone else will take the reins" });
+    const { stirGoals } = await import("./index");
+    expect(stirGoals(`GOAL | ${B} | lifelong | win back her father's regard | he never forgave Renly`, { player: "Yvenna Hightower", dead: new Set(), active: [] }))
+      .toEqual([{ who: B, goal: "win back her father's regard", why: "he never forgave Renly", horizon: "lifelong" }]);
+    const { parseAnswer } = await import("./steward");
+    expect(parseAnswer(`AIM | new | 2 | lifelong | guard Yvenna all his life | his oath | "I will spend my life guarding Yvenna"`).aims[0])
+      .toMatchObject({ goal: "guard Yvenna all his life", horizon: "lifelong", why: "his oath" });
+    expect(parseAnswer(`AIM | dropped | 1 | he renounces it before the Seven | "I renounce my oath"`).aims[0]).toMatchObject({ goal: "he renounces it before the Seven" });
   });
 });
 const OATHX = "see House Lannister answer for Elia";

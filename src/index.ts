@@ -1,5 +1,5 @@
 import { reconcileBrief } from "./reconcile";
-import { HORIZON_PICK, HORIZON_RULE, HORIZON_WORDS, LIFELONG_RULE, aimKind, horizonOf, mayEnd } from "./horizon";
+import { HORIZON_PICK, HORIZON_RULE, HORIZON_WORDS, LIFELONG_RULE, aimFields, aimKind, horizonOf, mayEnd } from "./horizon";
 import { decide as decideIdentity, type Story } from "./identity";
 import { CENSUS_SYSTEM, censusPrompt, changed as censusChanged, fingerprint, readCensus, unknownNamesIn, type Source as CensusSource } from "./census";
 import { Hono } from "hono";
@@ -6490,10 +6490,10 @@ export function stirGoals(text: string, o: { player: string; dead: Set<string>; 
   for (const line of fielded(text).split(/\r?\n/)) {
     const m = /^\W*GOAL\W*\|\s*([^|]+)\|\s*([^|]+)(?:\|\s*(.+))?$/i.exec(line.trim());
     if (!m) continue;
-    // "GOAL | who | what | horizon | why" (D-0042), or the older "GOAL | who | what | why".
-    const rest = (m[3] ?? "").split("|").map((x) => x.trim());
-    const horizon = rest.length > 1 ? horizonOf(rest[0]) : null;
-    const who = m[1].replace(/[*_"]/g, "").trim().slice(0, 60), goal = m[2].trim().slice(0, 200), why = (horizon ? rest.slice(1) : rest).join(" | ").trim().slice(0, 300);
+    // "GOAL | who | what | horizon | why" (D-0042), the horizon first, or the older "GOAL | who | what | why".
+    const a = aimFields([m[2], ...(m[3] ? m[3].split("|") : [])]);
+    const horizon = a.horizon;
+    const who = m[1].replace(/[*_"]/g, "").trim().slice(0, 60), goal = a.goal.trim().slice(0, 200), why = a.why.trim().slice(0, 300);
     if (!who || !goal || saysNothing(goal) || saysNothing(who)) continue;
     const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
     if (same(who, o.player) || [...o.dead].some((d) => same(d, who)) || out.some((g) => same(g.who, who))) continue;

@@ -31,7 +31,7 @@
  * Pure: calling the model and storing what survives is index.ts's business.
  */
 
-import { HORIZON_PICK, HORIZON_RULE, LIFELONG_RULE, horizonOf, mayEnd } from "./horizon";
+import { HORIZON_PICK, HORIZON_RULE, LIFELONG_RULE, aimFields, mayEnd } from "./horizon";
 import { fielded } from "./fields";
 import { later, readSpan, type Calendar, type Moment } from "./calendar";
 import { BOND_STEP, STATUS_FIELDS, type StatusField } from "./chronicle";
@@ -385,10 +385,10 @@ export function parseAnswer(raw: string): Parsed {
       // "AIM | achieved | 2 | why | quote" or "AIM | new | 3 | what | horizon | why | quote" — the older forms, with no
       // why on an end or no horizon on a new aim, are still read (D-0042).
       if (parts.length < 4) { out.dropped.push({ line: original.trim(), why: "an AIM line needs a change, a number, and a quote" }); continue; }
-      const rest = parts.slice(4, -1).map(unquote);
-      const horizon = rest.length ? horizonOf(rest[0]) : null;
-      out.aims.push({ change: first.toLowerCase(), ref: unquote(parts[2]), goal: parts.length > 4 ? unquote(parts[3]) : "",
-        why: (horizon ? rest.slice(1) : rest).join(" "), evidence, ...(horizon ? { horizon } : {}) });
+      const f = aimFields(parts.slice(3, -1).map(unquote));
+      const horizon = f.horizon;
+      out.aims.push({ change: first.toLowerCase(), ref: unquote(parts[2]), goal: parts.length > 4 ? f.goal : "",
+        why: f.why.replace(/ \| /g, " "), evidence, ...(horizon ? { horizon } : {}) });
     } else if (kind === "who") {
       if (parts.length < 4) { out.dropped.push({ line: original.trim(), why: "a WHO line needs a person, here or away, and a quote" }); continue; }
       out.who.push({ who: first, state: unquote(parts[2]).trim().toLowerCase(), evidence });

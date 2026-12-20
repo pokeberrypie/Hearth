@@ -51,3 +51,16 @@ const words3 = (s: string) => s.split(/\s+/).filter((w) => w.length > 2).length;
 export function aimKind(horizon: string | undefined): string {
   return horizon === "lifelong" ? "lifelong aim" : horizon === "promise" ? "promise" : horizon === "soon" ? "aim for now" : "aim";
 }
+
+/**
+ * An aim's fields as a model wrote them, in either order: "what | horizon | why" as asked, or "horizon | what | why",
+ * which models also write (seen live, 20 Dec: "GOAL | goal | to steady the household's affairs | …" stored an aim
+ * called "goal"). A field that is only a horizon word is never the aim itself.
+ */
+export function aimFields(fields: string[]): { goal: string; horizon: Horizon | null; why: string } {
+  const f = fields.map((x) => String(x ?? "").trim());
+  const bare = (s: string) => !!horizonOf(s) && s.split(/\s+/).length <= 2;
+  if (f.length > 1 && bare(f[0]) && !bare(f[1])) return { goal: f[1], horizon: horizonOf(f[0]), why: f.slice(2).join(" | ") };
+  if (f.length > 2 && bare(f[1])) return { goal: f[0], horizon: horizonOf(f[1]), why: f.slice(2).join(" | ") };
+  return { goal: f[0] ?? "", horizon: null, why: f.slice(1).join(" | ") };
+}

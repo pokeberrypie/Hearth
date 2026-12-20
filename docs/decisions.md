@@ -391,7 +391,7 @@ Carefulness already existed under the name `discretion` (how cautiously someone 
 - **Scene takes** already gave a horizon; unchanged.
 - **The storyteller:** "X's lifelong aim", "X's promise", "X's aim for now", "X's aim".
 
-Rollback and reconciliation are unchanged: every entry is still tied to its message (`forgetSteward`).
+Rollback and reconciliation are unchanged: every entry is still tied to its message (`forgetSteward`). **Either order (found in the live acceptance run, 20 Dec):** models also write the horizon before the aim (`GOAL | goal | to steady the household's affairs | …` stored an aim called "goal"); `aimFields` reads both orders in all three parsers, and a bare horizon word is never the aim.
 
 **Why not the alternatives.** A model-judged "is this lasting?" would add a call. A second ledger for ambitions would compete with the first. Requiring a quote alone (D-0038) let a line of frustration end a lifelong aim. The for-now words err toward keeping an aim, which is A15's direction (insufficient evidence keeps the aim).
 

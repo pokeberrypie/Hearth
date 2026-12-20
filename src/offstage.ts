@@ -25,7 +25,7 @@
  */
 import { fielded, hasName, nameWords } from "./fields";
 import { clip } from "./chronicle";
-import { HORIZON_PICK, LIFELONG_RULE, horizonOf, mayEnd } from "./horizon";
+import { HORIZON_PICK, LIFELONG_RULE, aimFields, mayEnd } from "./horizon";
 
 export const LEVELS = ["off", "balanced", "dynamic"] as const;
 export type Level = (typeof LEVELS)[number];
@@ -246,9 +246,9 @@ export function readDecision(raw: string): Decision {
       const relation = /^conflict|imposs|prevent/.test(rel) ? "conflicts" : /^complicat|hinder|obstacle/.test(rel) ? "complicates" : /^support|help|enable/.test(rel) ? "supports" : null;
       if (n > 0 && relation) d.plan.push({ n, relation, how: parts.slice(3).join(" | ") });
     } else if (key === "GOAL" && parts[1] && !saysNothing(parts[1])) {
-      // "GOAL | what | horizon | why" (D-0042), or the older "GOAL | what | why".
-      const horizon = parts.length > 3 ? horizonOf(parts[2]) : null;
-      d.goal = { goal: parts[1], why: parts.slice(horizon ? 3 : 2).join(" | "), horizon: horizon ?? "goal" };
+      // "GOAL | what | horizon | why" (D-0042), the horizon first, or the older "GOAL | what | why".
+      const a = aimFields(parts.slice(1));
+      if (a.goal && !saysNothing(a.goal)) d.goal = { goal: a.goal, why: a.why, horizon: a.horizon ?? "goal" };
     }
     else if ((key === "DONE" || key === "ACHIEVED" || key === "ACCOMPLISHED") && parts[1] && !saysNothing(parts[1])) d.done = { goal: parts[1], how: parts.slice(2).join(" | ") };
     else if (key === "REACHES" || key === "NEWS" || key === "WORD") {
