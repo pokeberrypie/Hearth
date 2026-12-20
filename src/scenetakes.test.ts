@@ -167,6 +167,21 @@ describe("what was seen, by whom, and planted talk (D-0044, D-0045)", () => {
     expect(k.find((x) => x.subject === "a maid")!.d).toMatchObject({ source: "saw", at: "the Wicker Inn", by: ["Locke"] });
   });
 
+  test("a hearer of a telling keeps the words they heard, at where the scene is now; the teller keeps the deed (D-0045)", () => {
+    seed();
+    db.query("UPDATE chats SET location = 'the kitchen yard' WHERE id = 'ch'").run();
+    const chat = { ...(db.query("SELECT * FROM chats WHERE id = 'ch'").get() as any), location: "the gate" }; // read before the PLACE moved it
+    db.query(`INSERT INTO chronicle (id, chat_id, message_id, kind, title, body, data, evidence, source, visibility, created_at)
+      VALUES ('et', 'ch', 'm1', 'event', 'Locke plants a rumour with a maid', 'With Locke, a maid.', ?, 'Lord Mace wears a corset under his doublet', 'steward', 'table', 6)`)
+      .run(JSON.stringify({ by: ["Locke"], saw: ["a maid"] }));
+    const e = { ...(db.query("SELECT * FROM chronicle WHERE id = 'et'").get() as any), proposed: false };
+    witnessScene(chat, [e], { ...getSettings(), gossip_level: "chaotic" });
+    const maid = knows().find((x) => x.subject === "a maid")!;
+    expect(maid.title).toBe("Locke plants a rumour with a maid: “Lord Mace wears a corset under his doublet”");
+    expect(maid.d.at).toBe("the kitchen yard");
+    expect(knows().find((x) => x.subject === "Locke")!.title).toBe("Locke plants a rumour with a maid");
+  });
+
   test("a rumour planted in the ledger is hearsay held by whom it was told to: origin and claimed source apart, never an event", async () => {
     seed();
     setSettings({ gossip_level: "chaotic" });

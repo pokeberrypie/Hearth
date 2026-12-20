@@ -7022,6 +7022,9 @@ export function witnessScene(chat: any, written: ChronicleEntry[], s: Record<str
   const closeness = (f: string, t: string) => bonds.get(`${f}\u0000${t}`) ?? 50;
   const add: ChronicleEntry[] = [];
   let t = now();
+  // What a watcher or hearer takes away: the deed, and the very words they heard — "Yvenna plants a rumour with a
+  // maid" carries nothing to repeat; the words she said do (D-0045). Only when the record has them.
+  const heard = (e: ChronicleEntry) => (e.evidence && Array.isArray(dataOf(e).saw) ? clip(`${e.title}: “${String(e.evidence).replace(/^["“]|["”]$/g, "")}”`, 400) : e.title);
   for (const e of events) {
     const listed = (/^With (.+)\.$/.exec(e.body ?? "")?.[1] ?? "").split(/,\s*/).filter(Boolean);
     const named = listed.map((n) => cast.find((c) => c.toLowerCase() === n.trim().toLowerCase() || meansPerson(n, c))).filter(Boolean) as string[];
@@ -7032,14 +7035,15 @@ export function witnessScene(chat: any, written: ChronicleEntry[], s: Record<str
     // Who saw it: those the event itself names, and whoever did it (R8). Being in the room is not having seen
     // everything: someone present but not named is unknown, and unknown stays unknown, so they are given nothing.
     // The place's own people who saw or heard it (D-0045): "a maid" told at the inn is the inn's maid.
-    const place = String(chat.location ?? "").trim();
+    // Where the scene is now: a PLACE in this same reading has already moved it (the chat row passed in may predate it).
+    const place = String((db.query("SELECT location FROM chats WHERE id = ?").get(chat.id) as any)?.location ?? chat.location ?? "").trim();
     for (const w of (Array.isArray(d.saw) ? d.saw as string[] : []).filter((p) => isRole(p) && !!place)) {
-      add.push(knowingEntry({ holder: w, version: e.title, of: e.id, source: "saw", from: "", distortion: 0, blames: "",
+      add.push(knowingEntry({ holder: w, version: heard(e), of: e.id, source: "saw", from: "", distortion: 0, blames: "",
         spreads: willSpread(w, by, g, { rng: Math.random, closeness }), day: e.day ?? 0, by, scene: true, at: place },
         { message_id: e.message_id, day: e.day, minute: e.minute, source: "steward", visibility: "private" }, t++));
     }
     for (const w of new Set([...named, ...by].filter((p) => p !== player && (present.includes(p) || named.includes(p))))) {
-      add.push(knowingEntry({ holder: w, version: e.title, of: e.id, source: "saw", from: "", distortion: 0, blames: "",
+      add.push(knowingEntry({ holder: w, version: by.includes(w) ? e.title : heard(e), of: e.id, source: "saw", from: "", distortion: 0, blames: "",
         spreads: willSpread(w, by, g, { rng: Math.random, closeness }), day: e.day ?? 0, by, scene: true },
         { message_id: e.message_id, day: e.day, minute: e.minute, source: "steward", visibility: "private" }, t++));
     }
