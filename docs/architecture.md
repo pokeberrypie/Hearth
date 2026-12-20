@@ -231,7 +231,7 @@ flowchart TB
 | **Running cast** (met / known of, beyond the speakers) | `npcs` (per chat: `name`, `brief`, `avatar`, `seen`, `source`, `message_id`, `character_id`, `swipe`, `parked`, `deleted_at`) | Added by `[[npc:]]` in `applyVerbs` (tabletop) and by the Steward's `PERSON` lines (both modes). Linked to a card automatically from story evidence (`resolveIdentity`, `src/identity.ts`, D-0019). The user edits and hides them (`PUT`/`DELETE /npcs/:id`) and can link or unlink from the character editor (`GET /characters/:id/people`). Read by `GET /chats/:id/npcs` |
 | Founder | `chats.character_id` | |
 | Player | `chats.persona_id` | |
-| Presence | `inSceneByRecord` / `inScene` (derived from the chronicle and location) | |
+| Presence | `presenceOf` (here / away / unknown, read forward from messages, the Steward's location and `presence` entries, and the Offstage reading; D-0037). `inScene` = here | The story; the Steward; the Offstage |
 | Who is a person | `persons.ts` (filters statuses that are not people) | |
 
 - **Readers:** `peopleOf(chat)` returns members + npcs + the player. `peopleOfChat` adds people named in statuses and bonds, minus outsiders and non-people. It is used by the Offstage.
@@ -413,9 +413,9 @@ They are all listed in the inventory with their handlers.
 
 **Reply length (I-W19).** `generate` yields `{ kind: "stop" }` from streams too (OpenAI-style `finish_reason`, Anthropic `message_delta`, Responses `response.incomplete`); the reply route keeps `stopReason` and sends `warning` on `length`/`max_tokens`/`max_output_tokens`, shown by the page as the cut-off toast.
 
-## Presence at reply time (A17, D-0036)
+## Presence (A17, D-0036, D-0037)
 
-`presentAtReply` (`src/index.ts`) walks the chat's messages forward (the latest 400, cut at the message a swipe replaces) and keeps who is in the scene: card replies add their speaker; Steward `status/location` entries apply at their `message_id` (entries with none, first); the Offstage's `presence` reading applies at its message; player messages apply `sceneChange` (departures, joins, her move with or without company). Consumers: `assemble`'s "Also in the scene" and `nextSpeaker`'s in-scene filter and named-order reachable list. Producers are unchanged. Swipe: the replaced message and its entries are left out (`asIfUnsaid`). Edit: the walk rereads the text. Branch: reads the branch's own messages.
+`presenceOf` (`src/index.ts`) walks the chat's messages forward (the latest 400, cut at the message a swipe replaces) and answers here / away / unknown per member: muted = away; card replies add their speaker (by `character_id`; at the table the founding card is narrator and adds nobody); player messages apply `sceneChange`; the Offstage's reading applies at its message; Steward `status/location` entries (`sameSpot`) and `presence` entries (from `WHO` lines: here, away, unsure) apply at their `message_id` and are not overridden by the Offstage reading. Consumers: `presentAtReply` ("Also in the scene", `nextSpeaker`), `inScene` (recall, status block, candour, gossip, drives, `witnessScene`, knowledge spread), `presentOnEvidence` (scene takes, + D-0031 evidence), the Offstage cast (moves only "away"), Offstage goals (`lineFor`), the Steward's roster ("whereabouts not established"). Swipe: the replaced message and its entries are left out (`asIfUnsaid`). Edit: the walk rereads the text. Branch: reads the branch's own messages.
 
 ## Model choice (Phase 4, D-0028)
 

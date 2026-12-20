@@ -44,6 +44,8 @@ export type Person = {
   present?: boolean;
   /** Tracked somewhere else when last seen: still tracked, but told so, so the scene is not laid at their door. */
   elsewhere?: string;
+  /** Tracked, and where they are is not established (A17): neither here nor away. */
+  unplaced?: boolean;
   /** What the tracker already says about them, so only changes are reported. */
   known?: Partial<Record<StatusField, string>>;
 };
@@ -64,7 +66,9 @@ export type Claim =
   /** The party rose or fell in a known faction's eyes: one step (Story mode; at the table the narrator marks it). */
   | { kind: "standing"; faction: string; step: 1 | -1; evidence: string; message_id: string }
   /** Where the scene now is (Story mode; at the table the narrator marks it). */
-  | { kind: "place"; where: string; evidence: string; message_id: string };
+  | { kind: "place"; where: string; evidence: string; message_id: string }
+  /** Where one of the chat's own characters is, physically (A17): here or away on the story's words, or unsure. */
+  | { kind: "who"; subject: string; state: "here" | "away" | "unsure"; evidence: string; message_id: string };
 
 export type Dropped = { line: string; why: string };
 
@@ -94,6 +98,11 @@ export type Options = {
    * where the scene is, and the party's standing with the factions already known.
    */
   world?: boolean;
+  /**
+   * The chat's own characters, whose physical whereabouts the Steward assesses in the same reading (A17): WHO lines,
+   * here or away with a quote, or unsure. In both modes; at the table not the narrator.
+   */
+  presence?: string[];
 };
 
 /**
@@ -153,6 +162,7 @@ export function stewardSystem(o: Options = { tracking: true }): string {
     'FACTION | its name | what it is, in a few words | one word for its emblem, if the story gives one | "the exact words from the story that show it"',
     'THREAD | open or settled | a short name for it | "the exact words from the story that show it"',
     ...(o.world ? ['PLACE | where the scene is now, in a few words | "the exact words from the story that show it"'] : []),
+    ...(o.presence?.length ? ['WHO | person number | here or away | "the exact words from the story that show it"', "WHO | person number | unsure"] : []),
     ...(o.world && o.factions?.length ? ['STANDING | a faction already known | + or - | "the exact words from the story that show it"'] : []),
     ...(o.scene ? ['SCENE | done | "the exact words from the story that show the planned scene has reached its end"'] : []),
     ...(o.scene?.ahead?.length ? ['SCENE | number of a scene planned later | "the exact words from the story that show the story is now in that scene"'] : []),
@@ -171,6 +181,7 @@ export function stewardSystem(o: Options = { tracking: true }): string {
     "- FACTION only for a group the story names — a house, guild, order, company — that is not already listed. Leave the emblem empty if the story gives none.",
     "- THREAD open for something the story leaves hanging that should come back: a promise, a secret, a debt, a question, a letter not yet answered. THREAD settled when one of the open threads listed is resolved here — use its name exactly as listed.",
     ...(o.world ? ["- PLACE only when the scene moves somewhere new, or first shows where it is: the place the player is now, not somewhere only spoken of. One line at most."] : []),
+    ...(o.presence?.length ? [`- WHO for each of these, once, by their number: ${o.presence.join(", ")}. here only if this part of the story shows them physically in the scene with the player at its end — seen, speaking or acting there; away if it shows them somewhere else, or leaving; unsure, with no quote, if it does not show where they are. Being spoken to, written to, called for, looked for or remembered is not being here.`] : []),
     ...(o.world && o.factions?.length ? ["- STANDING when the player's own deeds or words clearly raise (+) or lower (-) how a listed faction regards them: a favour done, an insult given, a promise to it kept or broken. Not other people's standing, not mere feelings of one member."] : []),
     ...(o.scene ? ["- SCENE done only when this part of the story actually reaches the end of the planned scene given below. Not when it is merely heading there. If reaching it also settles one of the open threads, write that THREAD settled line too, with its own quote."] : []),
     ...(o.scene?.ahead?.length ? ["- SCENE with a number only when the story has clearly already moved into one of the scenes planned later — its people, its place and what it is about are happening now."] : []),
@@ -195,7 +206,7 @@ export const REPORT_NOW = "That is the story to read. Now report on it, and only
 export function stewardPrompt(people: Person[], nowText: string, passages: Passage[], o: Options = { tracking: true }): string {
   const roster = people.length
     ? people.map((p, i) => {
-        const notes = [p.note, o.tracking && p.present ? (p.elsewhere ? `last known elsewhere: ${p.elsewhere}` : "here") : ""].filter(Boolean).join(", ");
+        const notes = [p.note, o.tracking && p.present ? (p.elsewhere ? `last known elsewhere: ${p.elsewhere}` : p.unplaced ? "whereabouts not established" : "here") : ""].filter(Boolean).join(", ");
         return `${i + 1}. ${p.name}${notes ? ` (${notes})` : ""}`;
       }).join("\n")
     : "(nobody named yet)";
@@ -240,9 +251,10 @@ export function stewardRequest(model: string, people: Person[], nowText: string,
 
 // ---- reading the answer ---------------------------------------------------
 
-const KIND_WORDS: Record<string, "time" | "event" | "status" | "bond" | "faction" | "thread" | "scene" | "death" | "person" | "standing" | "place" | "none"> = {
+const KIND_WORDS: Record<string, "time" | "event" | "status" | "bond" | "faction" | "thread" | "scene" | "death" | "person" | "standing" | "place" | "who" | "none"> = {
   STANDING: "standing", REPUTATION: "standing",
   PLACE: "place", LOCATION: "place", SETTING: "place",
+  WHO: "who", PRESENCE: "who", PRESENT: "who",
   PERSON: "person", NEWPERSON: "person", CHARACTER: "person", NPC: "person", NEWCHARACTER: "person",
   DEATH: "death", DIED: "death", DEAD: "death", DIES: "death", KILLED: "death", SLAIN: "death",
   SCENE: "scene", SCENEDONE: "scene",
@@ -297,6 +309,7 @@ export type Parsed = {
   people: { name: string; who: string; here: boolean; evidence: string }[];
   standing: { faction: string; way: string; evidence: string }[];
   place: { where: string; evidence: string }[];
+  who: { who: string; state: string; evidence: string }[];
   none: boolean;
   dropped: Dropped[];
   /** Lines that were not findings at all — chatter, headings — counted, not judged. */
@@ -305,7 +318,7 @@ export type Parsed = {
 
 /** The answer as lines, before anything is checked against the story. */
 export function parseAnswer(raw: string): Parsed {
-  const out: Parsed = { time: [], events: [], status: [], bonds: [], factions: [], threads: [], scene: [], deaths: [], people: [], standing: [], place: [], none: false, dropped: [], noise: 0 };
+  const out: Parsed = { time: [], events: [], status: [], bonds: [], factions: [], threads: [], scene: [], deaths: [], people: [], standing: [], place: [], who: [], none: false, dropped: [], noise: 0 };
   const text = fielded(withoutThinking(raw).replace(/```[a-z]*\n?/gi, ""));
   for (const original of text.split(/\r?\n/)) {
     const line = tidyLine(original);
@@ -318,6 +331,10 @@ export function parseAnswer(raw: string): Parsed {
       continue;
     }
     if (kind === "none") { out.none = true; continue; }
+    // "WHO | 2 | unsure" has nothing to quote: it says the story does not show where they are.
+    if (kind === "who" && parts.length >= 3 && /^(unsure|unknown|unclear|not shown)$/i.test(unquote(parts[2]).trim())) {
+      out.who.push({ who: unquote(parts[1]), state: "unsure", evidence: "" }); continue;
+    }
     if (parts.length < 3) { out.dropped.push({ line: original.trim(), why: "no quote from the story" }); continue; }
     const evidence = unquote(parts[parts.length - 1]);
     const first = unquote(parts[1]);
@@ -336,6 +353,9 @@ export function parseAnswer(raw: string): Parsed {
       const middle = parts.slice(2, -1).map(unquote);
       const place = middle.length && /^(here|present|in the scene|away|elsewhere|absent|offstage)$/i.test(middle[middle.length - 1].trim()) ? middle.pop()!.trim() : "";
       out.people.push({ name: first, who: middle.join(" "), here: /^(here|present|in the scene)$/i.test(place), evidence });
+    } else if (kind === "who") {
+      if (parts.length < 4) { out.dropped.push({ line: original.trim(), why: "a WHO line needs a person, here or away, and a quote" }); continue; }
+      out.who.push({ who: first, state: unquote(parts[2]).trim().toLowerCase(), evidence });
     } else if (kind === "thread") {
       if (parts.length < 4) { out.dropped.push({ line: original.trim(), why: "a THREAD line needs open or settled, a name, and a quote" }); continue; }
       out.threads.push({ state: first, name: unquote(parts.slice(2, -1).join(" ")), evidence });
@@ -671,6 +691,23 @@ export function checkAnswer(
     if (!at) { dropped.push({ line, why: "the quote is not in the story" }); continue; }
     met.add(own.join(" "));
     claims.push({ kind: "person", name, who: n.who.replace(/\s+/g, " ").trim().slice(0, 120), here: n.here, evidence: n.evidence, message_id: at });
+  }
+
+  // Where the chat's own characters are (A17): only those asked about, once each; here or away on a quote, the
+  // latest the story shows; unsure with none. Whoever it leaves out is not news.
+  const assessed = new Set<string>();
+  for (const w of p.who) {
+    const line = `WHO | ${w.who} | ${w.state}${w.evidence ? ` | "${w.evidence}"` : ""}`;
+    if (!o.presence?.length) { dropped.push({ line, why: "not asked for" }); continue; }
+    const person = whoIs(w.who, people);
+    if (!person || !o.presence.includes(person.name)) { dropped.push({ line, why: "not one of those asked about" }); continue; }
+    if (assessed.has(person.name)) { dropped.push({ line, why: "the same person twice" }); continue; }
+    const state = /^(here|present|in the scene)$/.test(w.state) ? "here" : /^(away|elsewhere|absent|gone|left|offstage)$/.test(w.state) ? "away" : w.state === "unsure" ? "unsure" : null;
+    if (!state) { dropped.push({ line, why: "not here, away or unsure" }); continue; }
+    const at = state === "unsure" ? passages[passages.length - 1]?.id : findEvidence(w.evidence, passages);
+    if (!at) { dropped.push({ line, why: "the quote is not in the story" }); continue; }
+    assessed.add(person.name);
+    claims.push({ kind: "who", subject: person.name, state, evidence: w.evidence, message_id: at });
   }
 
   return { claims, dropped, none: p.none && !claims.length, noise: p.noise };

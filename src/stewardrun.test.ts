@@ -151,8 +151,10 @@ describe("whom it asks, and how", () => {
     answers = [GOOD];
     await stewardTurn("ch");
     const prompt = JSON.stringify(sent[0].messages);
-    expect(prompt).toContain("1. Loras Tyrell (here)");
-    expect(prompt).toContain("2. Jaime Lannister (here)");
+    // Before what it reads, nothing has placed them (A17): neither here nor away, and asked about.
+    expect(prompt).toContain("1. Loras Tyrell (whereabouts not established)");
+    expect(prompt).toContain("2. Jaime Lannister (whereabouts not established)");
+    expect(prompt).toContain("WHO for each of these, once, by their number: Loras Tyrell, Jaime Lannister.");
     expect(prompt).toContain("3. Yvenna Hightower (the player, here)");
     expect(prompt).not.toContain("stables");
   });

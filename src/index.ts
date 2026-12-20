@@ -1168,9 +1168,20 @@ export function nextSpeaker(chat: any, wanted?: string, roll: () => number = Mat
    * went over Melda's words, and the storyteller was told to write Jaime only. A question that names nobody is put
    * to whoever answered last. Only an exchange left open is the turn order's.
    */
-  if (getSettings().mode !== "tabletop" && latest[0]?.role === "user") {
+  /*
+   * In both modes (A17). At the table the founding card is the narrator: whoever has no card of their own is its to
+   * answer, as the storyteller answers them in a story, and its replies are the narrator's turns. A card spoken to
+   * keeps its turn at the table as in a story; fights keep their own order, which is not decided here.
+   */
+  const atTable = getSettings().mode === "tabletop";
+  const narrator = atTable ? cast.find((m) => m.id === chat.character_id) : undefined;
+  const narratorTurn = (m: any) => (atTable ? !!narrator && m?.role === "assistant" && m.character_id === narrator.id : isTellerTurn(m));
+  const tellerHere = () => (atTable ? narrator : TELLER);
+  if (latest[0]?.role === "user") {
     const mine = latest[0], reply = latest[1];
-    const called = whoIsCalled(mine.content, cast, storyOnlyPeople(chat, members), members);
+    const people = narrator ? cast.filter((m) => m.id !== narrator.id) : cast;
+    const calledRaw = whoIsCalled(mine.content, people, storyOnlyPeople(chat, members), members);
+    const called = calledRaw?.teller ? tellerHere() : calledRaw;
     if (called) return called;
     // A question that continues the exchange stays with whoever answered: asked aloud, or — a bare line, with no
     // marks to tell speech from narration — when the player's message before it was put to them ("Where do we sleep
@@ -1178,10 +1189,10 @@ export function nextSpeaker(chat: any, wanted?: string, roll: () => number = Mat
     // it is open, whatever its words, and the turn order has it among those present.
     if (order !== "named" && reply?.role === "assistant" && !toTheRoom(mine.content)) {
       const before = latest[2]?.role === "user" ? latest[2] : null;
-      const was = before ? whoIsCalled(before.content, cast, storyOnlyPeople(chat, members), members) : null;
-      const ongoing = !!was && (isTellerTurn(reply) ? !!(was as any).teller : was.id === reply.character_id);
+      const was = before ? whoIsCalled(before.content, people, storyOnlyPeople(chat, members), members) : null;
+      const ongoing = !!was && (narratorTurn(reply) ? !!(was as any).teller : was.id === reply.character_id);
       if (putToWhoeverSpoke(mine.content, members) || (ongoing && barelyAsks(mine.content, members))) {
-        if (isTellerTurn(reply)) return TELLER;
+        if (narratorTurn(reply)) return tellerHere();
         const one = cast.find((m) => m.id === reply.character_id);
         if (one) return one;
       }
@@ -1195,8 +1206,10 @@ export function nextSpeaker(chat: any, wanted?: string, roll: () => number = Mat
     // Who can answer: whoever the record has in the scene, and anyone who has spoken in the last few messages — the
     // record is often a reply behind, and someone who just spoke is plainly there. Not someone only written to:
     // "I write to my brother Emeric at the Eyrie" named him, and he answered from the Eyrie.
+    // Who can answer to being named: anyone not confirmed elsewhere (A17). Named is not present — nobody is put in
+    // the room by it — but someone whose whereabouts are unknown may be within call; someone placed far off is not.
     const reachable = getSettings().story_world === "0" ? cast
-      : (() => { const h = presentAtReply(chat, chronicleOf(chat.id)).here; return cast.filter((m) => h(m.name)); })();
+      : (() => { const w = presenceOf(chat, chronicleOf(chat.id)); return cast.filter((m) => w(m.name) !== "away" || m === narrator); })();
     const mine = latest[0]?.role === "user" ? latest[0] : null;
     if (mine) {
       // The first of them the latest message names answers. Spoken to by name, they answer wherever the record last
@@ -1218,7 +1231,7 @@ export function nextSpeaker(chat: any, wanted?: string, roll: () => number = Mat
         const asked = addressed(reply.content, cast.filter((m) => m.id !== reply.character_id));
         if (asked) return asked;
         // Answering the narrator's turn — Melda's, say — is answering her: the narrator's again.
-        if (getSettings().mode !== "tabletop" && isTellerTurn(reply)) return TELLER;
+        if (!atTable && isTellerTurn(reply)) return TELLER;
         const lastOne = cast.find((m) => m.id === reply.character_id);
         if (lastOne) return lastOne;
       } else {
@@ -1234,10 +1247,14 @@ export function nextSpeaker(chat: any, wanted?: string, roll: () => number = Mat
   if (getSettings().story_world !== "0") {
     // Present as A17 has it: the established scene and what has changed since; never membership alone. When the
     // story has left every card out — Yvenna stepping into the taproom alone — the turn is the narrator's.
-    const { here: isHere, known } = presentAtReply(chat, chronicleOf(chat.id));
-    const here = cast.filter((m) => isHere(m.name));
-    if (!here.length && known && getSettings().mode !== "tabletop" && latest[0]?.role === "user") return TELLER;
-    if (here.length && here.length < cast.length) cast.splice(0, cast.length, ...here);
+    // Unknown is not here; no card is chosen for want of one present. With nobody here the turn is the narrator's:
+    // the storyteller in a story, the founding card at the table — the narrator, not that character in the room.
+    // At the table the narrator stays in the turn order: telling the scene is its part (its presence is not).
+    // Only a chat with nothing said yet is open to the whole cast, for its opening.
+    const isHere = presentAtReply(chat, chronicleOf(chat.id)).here;
+    const here = cast.filter((m) => isHere(m.name) || m === narrator);
+    if (!here.length && latest.length) return tellerHere() ?? undefined;
+    if (here.length) cast.splice(0, cast.length, ...here);
     if (cast.length === 1) return cast[0];
   }
   if (order === "list" || order === "named") {
@@ -4982,56 +4999,10 @@ function worldBrief(chat: any, s: Record<string, string>, history?: { id: string
  * How much of the request Story World may take: a quarter of what the context leaves once the reply has its room —
  * the whole Context size, not the conversation's share of it, so it is the same in both of assemble's builds.
  */
-/**
- * Whether someone of the cast is in the scene with the player now: by the latest reading of who is here, when it is
- * a reading of the story as it stands; otherwise by where each is tracked — somewhere that shares nothing with where
- * the player's character is, is elsewhere. Unknown is here: nobody is sent away on no word at all.
- */
-/** Whether the record itself places this person with the player — by where each is, not by having no word at all. */
-function placedWithAll(chat: any, entries: ChronicleEntry[], byRecord = inSceneByRecord(chat, entries)): (name: string) => boolean {
-  const status = statusOf(entries);
-  const player = whoAmI(chat.persona_id)?.name ?? "";
-  const mine = !!(status[player] as any)?.location?.title;
-  return (name: string) => mine && !!(status[name] as any)?.location?.title && byRecord(name);
-}
-
+/** In the scene with the player now, by the one reading of presence (A17, `presenceOf`): confirmed here only. */
 function inScene(chat: any, entries: ChronicleEntry[]): (name: string) => boolean {
-  const player = whoAmI(chat.persona_id)?.name ?? "";
-  const status = statusOf(entries);
-  const last = (db.query("SELECT id FROM messages WHERE chat_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1").get(chat.id) as any)?.id ?? "";
-  const read = presence.get(chat.id);
-  const fresh = read && read.at === `${last}:${changedAt.get(last) ?? 0}` ? new Set(read.here) : null;
-  const byRecord = inSceneByRecord(chat, entries);
-  const placed = placedWithAll(chat, entries, byRecord);
-  return (name: string) => (name === player ? true : fresh ? fresh.has(name) || placed(name) : byRecord(name));
-}
-
-/** Who is with the player by the record alone: where each is tracked, joined through whoever they are with. */
-function inSceneByRecord(chat: any, entries: ChronicleEntry[]): (name: string) => boolean {
-  const player = whoAmI(chat.persona_id)?.name ?? "";
-  const status = statusOf(entries);
-  const mine = (status[player] as any)?.location?.title ?? "";
-  const where = (n: string) => (status[n] as any)?.location?.title ?? "";
-  // Here: the player; anyone with no place on record (nobody is sent away on no word at all); and then, until nobody
-  // more joins, anyone whose place shares something with the place of someone here, or who is "with" someone here —
-  // a feast is one hall told a dozen ways: "at the corner table", "with Davren", "beside her on the bench".
-  const here = new Set<string>([player]);
-  const everyone = Object.keys(status);
-  if (!mine) for (const n of everyone) here.add(n);
-  for (const n of everyone) if (!where(n)) here.add(n);
-  for (let grew = true; grew;) {
-    grew = false;
-    for (const n of everyone) {
-      if (here.has(n)) continue;
-      const theirs = where(n);
-      const near = [...here].some((h) => (where(h) && samePlace(theirs, where(h))) || (h && meansPerson(theirs, h)));
-      if (near) { here.add(n); grew = true; }
-    }
-  }
-  // Someone only known of — spoken about, written to — is not in the room on no word at all: being talked about is
-  // not being here. Once the record places them, where it places them decides, as for anyone.
-  const unmet = new Set((db.query("SELECT name FROM npcs WHERE chat_id = ? AND deleted_at IS NULL AND parked = 0 AND seen = 0").all(chat.id) as any[]).map((r) => r.name));
-  return (name: string) => name === player || (where(name) ? here.has(name) : !unmet.has(name));
+  const where = presenceOf(chat, entries);
+  return (name: string) => where(name) === "here";
 }
 
 function worldRoom() {
@@ -5990,7 +5961,7 @@ export async function castWantsOf(chatId: string): Promise<{ goals: number; ende
   const player = whoAmI(chat.persona_id)?.name ?? "";
   const dead = deadIn(entries);
   const status = statusOf(entries);
-  const isHere = inScene(chat, entries);
+  const whereNow = presenceOf(chat, entries);
   const outside = outsideTheWorld(chat, s);
   const members = (membersOf(chat) as any[]).filter((m) => m.name && m.name !== player && !dead.has(m.name) && !outside.has(m.name));
   if (!members.length) return { goals: 0, ended: 0 };
@@ -6009,7 +5980,8 @@ export async function castWantsOf(chatId: string): Promise<{ goals: number; ende
     const card = String(m.description ?? "").replace(/\s+/g, " ").slice(0, 240);
     // In the scene as Story World tells it (see inScene): "in the scene with her" for Emeric at the Eyrie shaped
     // what he was given to want around a room he was not in.
-    return `- ${m.name} — ${m.muted || !isHere(m.name) ? "away from the scene" : `in the scene with ${player || "the player"}`}${where ? `, at ${where}` : ""}${card ? `. ${card}` : ""}\n  Wants now: ${theirs.length ? theirs.map((g) => `${g.goal} (${g.horizon})`).join("; ") : "nothing yet"}`;
+    const w = whereNow(m.name);
+    return `- ${m.name} — ${w === "here" ? `in the scene with ${player || "the player"}` : w === "away" ? "away from the scene" : "whereabouts not established"}${where ? `, at ${where}` : ""}${card ? `. ${card}` : ""}\n  Wants now: ${theirs.length ? theirs.map((g) => `${g.goal} (${g.horizon})`).join("; ") : "nothing yet"}`;
   };
   const system = "You read a story and say what each of its people wants: the aims they are working toward over days, from who they are and where they stand. You never continue the story and never explain yourself.";
   const prompt = [
@@ -6527,32 +6499,15 @@ async function offstageTurnOf(chatId: string, o: { manual?: boolean; midday?: bo
   // the road whatever the cast bar says, and Davren is at the table whether or not he has spoken lately.
   // If that reading cannot be had, a rule stands in: named or speaking lately, or one of the party who is
   // not muted and not tracked somewhere else.
-  const read = cast.length ? await whoIsHere(chatId, conn, fold, cast, player, recentRows, lore) : null;
-  // Only the reading says who is here. Who has spoken lately is not where they are: in a story told from several
-  // places, the people writing scenes at court are exactly the ones away from the player.
-  const onstage = new Set<string>();
-  if (read) {
-    for (const n of read) onstage.add(n);
-    // A reading that sends away someone the record has with the player — at the same table, beside her — is not
-    // taken over the record: a small model's "AWAY | Jaime" had the man beside her deciding his day offstage, in a
-    // scene he was sitting in. Only where the record has them placed with her; where it has nothing, it stands.
-    const placed = placedWithAll(chat, entries);
-    for (const n of cast) if (!onstage.has(n) && placed(n)) onstage.add(n);
-  } else {
-    for (const n of recentRows.map((r) => r.name).filter(Boolean)) onstage.add(n);
-    const whereIs = (who: string) => (status[who] as any)?.location?.title ?? "";
-    const here = whereIs(player) || String(chat.location ?? "");
-    // Named is not present: "Has anyone heard from Jaime?" at the inn does not bring a Jaime the record has in
-    // Oldtown into the room, or take his day there from him (I-W13). A mention counts only where nothing places
-    // them apart.
-    for (const n of namedIn(recentRows.map((r) => r.content).join("\n"), cast)) if (!apart(whereIs(n), here)) onstage.add(n);
-    for (const m of membersOf(chat) as any[]) {
-      if (!m.name || m.name === player || m.muted) continue;
-      const there = whereIs(m.name);
-      if (!there || !here || samePlace(there, here)) onstage.add(m.name);
-    }
-  }
-  const offstage = cast.filter((p) => !onstage.has(p));
+  if (cast.length) await whoIsHere(chatId, conn, fold, cast, player, recentRows, lore);
+  // Who is in the scene: the one reading (A17), which that reading has just joined. Then who may act offstage — an
+  // eligibility, not a whereabouts: not those here, and not a member of the chat whose whereabouts are unknown, who
+  // may be in the room. Someone confirmed elsewhere, or not of the chat, may act.
+  const where = presenceOf(chat, chronicleOf(chatId));
+  const onstage = new Set<string>(cast.filter((n) => where(n) === "here"));
+  const memberNames = new Set((membersOf(chat) as any[]).map((m) => m.name));
+  const unplaced = new Set<string>(cast.filter((n) => memberNames.has(n) && where(n) === "unknown"));
+  const offstage = cast.filter((p) => !onstage.has(p) && !unplaced.has(p));
   if (!offstage.length) return { acted: 0, quiet: 0, threats: 0, note: cast.length ? "Everyone is in the scene with you right now: there is nobody offstage to act." : "There is nobody in this story yet but you." };
   // Who goes: those with a goal before those without, longest idle first, and able to act at all.
   const hasGoal = new Set(goals.map((g) => g.who));
@@ -7034,12 +6989,9 @@ export function placeFinder(chat: any, entries: ChronicleEntry[]): (who: string)
   // Present on evidence only. Membership is not presence, having no place on record is not presence, and being
   // spoken of is not presence: "Has anyone heard from Jaime?" asked at the inn does not put Jaime at the inn. The
   // Steward's reading of who is here, when it is for the latest message; otherwise someone speaking in the scene.
-  const last = db.query("SELECT id, name FROM messages WHERE chat_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 3").all(chat.id) as any[];
-  const read = presence.get(chat.id);
-  const fresh = read && last[0] && read.at === `${last[0].id}:${changedAt.get(last[0].id) ?? 0}` ? new Set(read.here) : null;
-  const speaking = new Set(last.map((m) => String(m.name ?? "")).filter(Boolean));
-  const present = (who: string) => who === player || (fresh ? fresh.has(who) : speaking.has(who));
-  return (who: string) => own(who) || (present(who) ? scene : "");
+  // Present by the one reading (A17): confirmed here is at the scene; elsewhere or unknown has only its own place.
+  const where = presenceOf(chat, entries);
+  return (who: string) => (who === player || where(who) === "here" ? scene || own(who) : own(who));
 }
 
 /**
@@ -7047,142 +6999,210 @@ export function placeFinder(chat: any, entries: ChronicleEntry[]): (who: string)
  * or speaking in the scene — never membership or having no place. With no place for the scene, as inScene has it.
  */
 export function presentOnEvidence(chat: any, entries: ChronicleEntry[]): (who: string) => boolean {
+  // Present by the one reading, and then D-0031's further requirement for a private take: fresh evidence of being
+  // there to see or hear it — their own place at the scene, the latest reading of who is here, or speaking in it.
+  const where = presenceOf(chat, entries);
   const scene = String(chat?.location ?? "").trim();
-  if (!scene) return inScene(chat, entries);
-  const where = placeFinder(chat, entries);
-  return (who: string) => { const w = where(who); return !!w && samePlace(w, scene); };
+  const status = statusOf(entries);
+  const last = db.query("SELECT id, name FROM messages WHERE chat_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 3").all(chat.id) as any[];
+  const read = presence.get(chat.id);
+  const fresh = read && last[0] && read.at === `${last[0].id}:${changedAt.get(last[0].id) ?? 0}` ? new Set(read.said ?? read.here) : null;
+  const speaking = new Set(last.map((m) => String(m.name ?? "")).filter(Boolean));
+  const own = (who: string) => String((status[who] as any)?.location?.title ?? "");
+  return (who: string) => where(who) === "here"
+    && ((!!scene && !!own(who) && samePlace(own(who), scene)) || !!fresh?.has(who) || speaking.has(who));
 }
 
 /*
- * Who is present when a reply is built (A17, I-W20): the last established scene, and what has changed since. Read
- * forward through the story, from evidence only — membership establishes neither presence nor absence, and having no
- * place on record is not being here.
- *  - Speaking as oneself in the scene puts someone there; they stay, silent or not, until something changes.
- *  - Where the record (the Steward) places them, read at the message it was read from, against where the player is.
- *  - The latest reading of who is here (the Offstage's), at the message it was read at — even one message behind:
- *    "I take the key" changes nothing it said.
- *  - The player's own messages change it at once: "I leave Arys downstairs" sends him out of the scene; moving on
- *    "we" or "with Arys" carries the companions; "Yvenna steps into the taproom" alone carries nobody.
- * One reading for both of the reply's lists: the prompt's "Also in the scene" and the turn order's who-is-here.
+ * Physical presence (A17, D-0036): one reading for all of Hearth, in both modes. For each person: here (confirmed
+ * present), away (confirmed elsewhere), or unknown — and unknown is neither: never counted present, never taken
+ * for absent. Every system reads this; a system may ask more of someone (D-0031's private takes, the Offstage's
+ * who-may-act), never redefine where they are.
+ *
+ * Read forward through the story, from evidence only. Membership establishes nothing; being spoken to, written to,
+ * called for or looked at establishes nothing — people are addressed across rooms.
+ *  - A card's own reply puts them in the scene; they stay, silent or not, until something changes. At the table the
+ *    founding card is the narrator: its replies tell the scene, they do not put the character in it.
+ *  - The Steward: a location it records (a partial update — only that person), and its WHO lines (an assessment:
+ *    here, away, or unsure, which returns someone to unknown). Whoever an update leaves out keeps their state.
+ *  - The Offstage's reading of who is here, at the message it was read at.
+ *  - The player's own messages, read for precision rather than coverage (`sceneChange`): an explicit departure,
+ *    someone explicitly joining or coming in, and the player's own move — carrying only companions already present,
+ *    and only when it says they go together. Anything less certain waits for the Steward or the story.
+ * At one message, the Offstage's reading first, then the Steward's: the Steward's lines carry the story's own words.
  */
-const LEAVING = String.raw`(?:leaves?|left|leaving|goes|went|rides?\s+(?:off|on|ahead|away|out)|rode\s+(?:off|on|ahead|away|out)|walks?\s+(?:off|away|out)|heads?\s+(?:off|out|away|back)|departs?|departed|withdraws?|withdrew|excuses\s+(?:him|her|them)self|stays?\s+(?:behind|below|downstairs|outside|back)|remains?\s+(?:behind|below|downstairs|outside)|waits?\s+(?:behind|below|downstairs|outside))`;
-const MOVING = /\b(?:steps?|stepped|walks?|walked|comes?|came|goes|go|went|heads?|headed|rides?|rode|riding|climbs?|climbed|slips?|slipped|hurries|hurried|returns?|returned|make[s]?\s+(?:her|his|their|our|my)\s+way)\s+(?:back\s+)?(?:in(?:to)?|inside|up(?:stairs)?|down(?:stairs)?|out(?:side)?|to|toward|towards|through|across|onto|on\s+to)\b|\b(?:enters?|entered|entering|arrives?|arrived|arriving|reach(?:es|ed)?|camps?|camped|makes?\s+camp|made\s+camp|set(?:s|ting)?\s+(?:out|off))\b/gi;
-const TOGETHER = /\b(?:we|us|our|together|the party|the column|the company|the others|both knights|both of them|her companions|his companions|their companions|they)\b/i;
+export type Whereabouts = "here" | "away" | "unknown";
 
 function negated(text: string, at: number): boolean {
-  return /(?:\bnot|n't|\bnever|\bwithout|\bnor)\s+(?:yet\s+)?$/i.test(text.slice(Math.max(0, at - 14), at));
+  return /(?:\bnot|n't|\bnever|\bnor)\s+(?:yet\s+)?$/i.test(text.slice(Math.max(0, at - 14), at));
 }
 
-/** What the player's message changes about who is in the scene: who leaves, who comes along, and whether she moves. */
+const MOVING = /\b(?:step(?:s|ped)?|walk(?:s|ed)?|come|comes|came|go|goes|went|head(?:s|ed)?|ride|rides|rode|climb(?:s|ed)?|slip(?:s|ped)?|hurr(?:y|ies|ied)|return(?:s|ed)?)\s+(?:back\s+)?(?:in(?:to)?|inside|up(?:stairs)?|down(?:stairs)?|out(?:side)?|to|toward|towards|through|across|onto)\b|\b(?:ride|rides|rode|walk|walks|walked|press(?:es|ed)?)\s+on\b|\b(?:enter(?:s|ed)?|arrive(?:s|d)?|reach(?:es|ed)?|camp(?:s|ed)?|make\s+camp|makes\s+camp|made\s+camp|set(?:s)?\s+(?:out|off))\b/gi;
+const TOGETHER = /\b(?:we|us|together|the party|the column|the company|both knights|both of them|all of them|her companions|his companions|their companions|my companions)\b/i;
+
+/**
+ * What the player's message changes, read for precision, not coverage: only what it says outright. Unsure is
+ * nothing — "leaves Arys a coin", "without Jaime noticing", "she heads out" with no one named stay as they were.
+ */
 export function sceneChange(text: string, cast: string[], player: string): { leave: string[]; join: string[]; moved: boolean; together: boolean } {
   const plain = String(text ?? "").replace(/"[^"]*"|“[^”]*”/g, " ");
   const word = (n: string) => ownWordOf(n).replace(/[^A-Za-z']/g, "");
   const leave = new Set<string>(), join = new Set<string>();
+  const sentences = plain.split(/(?<=[.!?;*])/);
+  // Her own move: said of herself outright — "I", "we", her name — never a pronoun's guess.
+  const mineWord = word(player).toLowerCase();
+  const others = cast.filter((n) => n !== player && word(n)).map((n) => word(n).toLowerCase());
+  let moved = false, together = false;
+  for (const s of sentences) {
+    for (const m of s.matchAll(MOVING)) {
+      if (negated(s, m.index!)) continue;
+      const before = s.slice(0, m.index!).toLowerCase();
+      const subject = [...before.matchAll(/[a-z']+/g)].map((w) => w[0]).reverse()
+        .find((w) => w === "i" || w === "we" || w === "he" || w === "she" || w === "they" || w === mineWord || others.includes(w));
+      // "I leave Arys downstairs and go up": an unconjugated verb in a sentence told by "I" is hers.
+      const plainVerb = /^(?:step|walk|come|go|head|ride|climb|slip|hurry|return|enter|arrive|reach|camp|make|set)\b/i.test(m[0]);
+      const mineToo = plainVerb && /\bI\b/.test(s.slice(0, m.index!));
+      if (subject !== "i" && subject !== "we" && subject !== mineWord && !mineToo) continue;
+      moved = true;
+      if (subject === "we" || TOGETHER.test(s)) together = true;
+      break;
+    }
+    if (moved) break;
+  }
   for (const n of cast) {
     if (n === player) continue;
     const w = word(n);
     if (!w) continue;
-    const who = String.raw`(?:ser\s+)?${w}\b`;
+    const who = String.raw`(?:ser\s+)?${w}(?!'s|’s)\b`;
     const out = [
-      new RegExp(String.raw`\b(?:leaves?|left|leaving|sends?|sent|sending|dismiss(?:es|ed)?)\s+${who}(?!\s+(?:alone|be)\b)`, "i"),
-      new RegExp(String.raw`\bwithout\s+${who}`, "i"),
-      new RegExp(String.raw`${who}[^.!?*]{0,24}?\b${LEAVING}`, "i"),
+      // "I leave Arys downstairs", "leaves Jaime with the horses" — left somewhere, not left something.
+      new RegExp(String.raw`\b(?:leave|leaves|left|leaving)\s+${who}\s+(?:behind|below|downstairs|upstairs|outside|with\s+the\s+\w+|at\s+the\s+\w+|in\s+the\s+\w+)`, "i"),
+      new RegExp(String.raw`\b(?:sends?|sent|sending|dismiss(?:es|ed)?)\s+${who}\s+(?:away|off|back|out|ahead)\b`, "i"),
+      // He goes, said of him: "Arys stays behind", "Arys heads off", "Jaime leaves the room".
+      new RegExp(String.raw`\b${who}\s+(?:stays?|stayed|remains?|remained|waits?|waited)\s+(?:behind|below|downstairs|upstairs|outside)\b`, "i"),
+      new RegExp(String.raw`\b${who}\s+(?:departs?|departed|withdraws?|withdrew|heads?\s+off|headed\s+off|rides?\s+off|rode\s+off|walks?\s+out|walked\s+out|leaves|left)(?=\s*(?:[.!,;*]|$|\s+(?:the\s+(?:room|inn|hall|taproom|tavern|chamber|camp|house|tent)|for|to)\b))`, "i"),
     ];
-    for (const re of out) {
-      const m = re.exec(plain);
-      if (m && !negated(plain, m.index)) { leave.add(n); break; }
-    }
+    for (const re of out) { const m = re.exec(plain); if (m && !negated(plain, m.index)) { leave.add(n); break; } }
     if (leave.has(n)) continue;
-    if (new RegExp(String.raw`\b(?:looks?|looked|glances?|glanced|smiles?|smiled|nods?|nodded|stares?|stared|gestures?|gestured|winks?|winked)\s+(?:up\s+|over\s+|back\s+|across\s+)?(?:at|to|toward|towards)\s+${who}|\b(?:with|and)\s+${who}|${who}\s+(?:joins?|joined|follows?|followed|comes?\s+(?:with|along)|rides?\s+with|walks?\s+with)`, "i").test(plain)) join.add(n);
+    // Comes in, said outright: "Arys joins her", "Jaime comes in"; or goes with her: "we ride on with Arys".
+    const comes = new RegExp(String.raw`\b${who}\s+(?:joins?|joined)\s+(?:her|him|them|us|me)\b|\b${who}\s+(?:comes?|came|walks?|walked|steps?|stepped)\s+in\b|\b${who}\s+(?:enters|entered)\b`, "i").exec(plain);
+    if (comes && !negated(plain, comes.index)) join.add(n);
+    else if (moved && new RegExp(String.raw`\bwith\s+${who}`, "i").test(plain)) join.add(n);
   }
-  // A move is the player's own only when no one else of the cast is the one doing it, in that clause.
-  let moved = false;
-  for (const m of plain.matchAll(MOVING)) {
-    if (negated(plain, m.index!)) continue;
-    // Whose move: the nearest one named before the verb in its clause. "I", "we" or the player's own name is hers;
-    // a pronoun is hers only when she is told in the third person and no one else of the cast is named in it —
-    // "I rise as he comes in" is Tywin coming in, not Yvenna going anywhere.
-    const clause = plain.slice(0, m.index!).split(/[.!?*;]/).pop() ?? "";
-    const mineWord = word(player).toLowerCase();
-    const others = cast.filter((n) => n !== player && word(n)).map((n) => word(n).toLowerCase());
-    const subject = [...clause.toLowerCase().matchAll(/[a-z']+/g)].map((w) => w[0])
-      .reverse().find((w) => w === "i" || w === "we" || w === "he" || w === "she" || w === "they" || w === mineWord || others.includes(w));
-    const firstPerson = /\bI\b/.test(plain);
-    const othersNamed = others.some((w) => new RegExp(String.raw`\b${w}\b`, "i").test(plain));
-    // "I leave Arys downstairs and go up": an unconjugated verb, told in the first person, is the player's own.
-    const plainForm = /^(?:go|step|walk|come|head|ride|climb|slip|return|hurry|enter|arrive|reach|camp|make|set)\b/i.test(m[0]);
-    const hers = firstPerson && plainForm ? true
-      : subject === undefined ? !firstPerson && !othersNamed
-      : subject === "i" || subject === "we" || subject === mineWord ? true
-      : others.includes(subject) ? false
-      : subject === "they" ? true
-      : !firstPerson && !othersNamed;
-    if (!hers) continue;
-    moved = true;
-    break;
-  }
-  return { leave: [...leave], join: [...join], moved, together: TOGETHER.test(plain) };
+  return { leave: [...leave], join: [...join], moved, together };
 }
 
-export function presentAtReply(chat: any, entries: ChronicleEntry[], replacing: string | null = null): { here: (name: string) => boolean; known: boolean } {
+/**
+ * The same spot, for being physically together: the same place, and not two named parts of it — the stable yard of
+ * the inn is not its taproom, though both are "at the Honeywine ford". The spot is what is named before "of", "at"
+ * or a comma; where either names none, the place decides.
+ */
+function sameSpot(a: string, b: string): boolean {
+  if (!samePlace(a, b)) return false;
+  const spot = (x: string) => new Set(groupKey(x.toLowerCase().replace(/^\s*(?:(?:at|in|on|by|inside|near|beside|within)\s+)?(?:the\s+)?/, "").split(/\s+(?:of|at|in|on)\s+|,/)[0])
+    .split(" ").filter((w) => w.length > 3 && !NOT_PLACES.has(w)));
+  const sa = spot(a), sb = spot(b);
+  return !sa.size || !sb.size || [...sa].some((w) => sb.has(w));
+}
+
+/** Whose whereabouts the Steward assesses (A17): the chat's own characters, not muted, and not the table's narrator. */
+function presenceAsked(chat: any): string[] {
+  const narrator = narratorCardOf(chat);
+  const player = whoAmI(chat.persona_id)?.name ?? "";
+  return (membersOf(chat) as any[]).filter((m) => m.name && !m.muted && m.name !== narrator && m.name !== player).map((m) => String(m.name));
+}
+
+/** At the table the founding card tells the story: its replies are the narrator's, not that character in the room. */
+function narratorCardOf(chat: any): string {
+  if (getSettings().mode !== "tabletop" || !chat?.character_id) return "";
+  return (db.query("SELECT name FROM characters WHERE id = ?").get(chat.character_id) as any)?.name ?? "";
+}
+
+/** Where each person is: here, away, or unknown (see above). The player is always here. */
+export function presenceOf(chat: any, entries: ChronicleEntry[], replacing: string | null = null): (name: string) => Whereabouts {
   const player = whoAmI(chat.persona_id)?.name ?? "";
   const members = membersOf(chat) as any[];
-  const cast = members.map((m) => String(m.name ?? "")).filter(Boolean);
+  const cast = [...new Set([...members.map((m) => String(m.name ?? "")), ...peopleOfChat(chat.id)].filter((n) => n && n !== player))];
+  const narrator = narratorCardOf(chat);
+  const byCard = new Map<string, string>(members.filter((m) => m.id && m.name).map((m) => [String(m.id), String(m.name)]));
   let rows = (db.query("SELECT id, role, name, character_id, content FROM messages WHERE chat_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 400").all(chat.id) as any[]).reverse();
   if (replacing) { const cut = rows.findIndex((r) => r.id === replacing); if (cut >= 0) rows = rows.slice(0, cut); }
   const at = new Map(rows.map((r, i) => [r.id, i]));
-  const placesAt = new Map<number, ChronicleEntry[]>();
+  const byMessage = new Map<number, ChronicleEntry[]>();
   for (const e of liveEntries(entries)) {
-    if (e.kind !== "status" || e.field !== "location" || !e.subject || !String(e.title ?? "").trim()) continue;
+    const located = e.kind === "status" && e.field === "location" && !!e.subject && !!String(e.title ?? "").trim();
+    // An event the Steward recorded "With X, Y." happened with them there: its own account of who took part.
+    const withThem = e.kind === "event" && e.source === "steward" && /^With .+\.$/.test(String(e.body ?? ""));
+    if (!located && !withThem && e.kind !== "presence") continue;
     const i = e.message_id && at.has(e.message_id) ? at.get(e.message_id)! : -1;
-    if (!placesAt.has(i)) placesAt.set(i, []);
-    placesAt.get(i)!.push(e);
+    if (!byMessage.has(i)) byMessage.set(i, []);
+    byMessage.get(i)!.push(e);
   }
   const read = presence.get(chat.id);
   const readAt = read ? at.get(read.at.split(":")[0]) ?? -2 : -2;
   const scene = String(chat.location ?? "").trim();
-  const here = new Set<string>(), apart = new Set<string>();
-  let known = false, mine = "";
-  const place = (list: ChronicleEntry[] | undefined) => {
+  const state = new Map<string, Whereabouts>();
+  // Whose state rests on the Steward's reading of the story's own words, until the story itself changes it.
+  const quoted = new Set<string>();
+  const set = (n: string, w: Whereabouts) => { state.set(n, w); quoted.delete(n); };
+  let mine = "";
+  const apply = (list: ChronicleEntry[] | undefined) => {
     for (const e of [...(list ?? [])].sort((a, b) => a.created_at - b.created_at)) {
+      if (e.kind === "event") {
+        const listed = (/^With (.+)\.$/.exec(String(e.body ?? ""))?.[1] ?? "").split(/,\s*/).map((n) => n.trim());
+        for (const n of cast) if (listed.some((l) => l.toLowerCase() === n.toLowerCase())) { state.set(n, "here"); quoted.add(n); }
+        continue;
+      }
+      if (e.kind === "presence") {
+        const d = dataOf(e);
+        for (const n of (d.here ?? []) as string[]) if (n !== player) { state.set(n, "here"); quoted.add(n); }
+        for (const n of (d.away ?? []) as string[]) if (n !== player) { state.set(n, "away"); quoted.add(n); }
+        for (const n of (d.unsure ?? []) as string[]) { state.delete(n); quoted.delete(n); }
+        continue;
+      }
       const title = String(e.title);
       if (e.subject === player) { mine = title; continue; }
-      if (!cast.includes(e.subject!)) continue;
-      known = true;
+      quoted.add(e.subject!);
       const ref = mine || scene;
-      if (!ref && !meansPerson(title, player)) continue;
-      if ((ref && samePlace(title, ref)) || meansPerson(title, player) || [...here].some((h) => meansPerson(title, h))) { here.add(e.subject!); apart.delete(e.subject!); }
-      else { here.delete(e.subject!); apart.add(e.subject!); }
+      if (meansPerson(title, player) || [...state].some(([h, w]) => w === "here" && meansPerson(title, h)) || (ref && sameSpot(title, ref))) state.set(e.subject!, "here");
+      else if (ref) state.set(e.subject!, "away");
     }
   };
-  place(placesAt.get(-1));
+  // Muted by the author: away from the scene, as muting has always meant — a statement, not membership alone.
+  for (const m of members) if (m.muted && m.name) state.set(String(m.name), "away");
+  apply(byMessage.get(-1));
   rows.forEach((r, i) => {
     if (r.role === "user") {
       const c = sceneChange(r.content, cast, player);
       if (c.moved) {
-        known = true; mine = "";
-        if (!c.together) here.clear();
+        mine = "";
+        // She moved on: those with her go too only when it says so; otherwise they stay where she left them.
+        if (!c.together) for (const [n, w] of [...state]) if (w === "here") set(n, "away");
       }
-      // Turned to, looked at — "then looked up at Arys" — is someone in the room with her.
-      const turned = turnedTo(r.content, members.filter((m) => !apart.has(m.name)));
-      if (turned?.name) c.join.push(turned.name);
-      for (const n of c.join) { here.add(n); known = true; }
-      for (const n of c.leave) { here.delete(n); known = true; }
-    } else if (r.character_id && cast.includes(String(r.name ?? ""))) {
-      here.add(r.name); known = true;
+      for (const n of c.join) set(n, "here");
+      for (const n of c.leave) set(n, "away");
+    } else if (r.role === "assistant") {
+      // Their own reply, by card: the name on a row can be empty or, misfiled, someone else's. A row with no card
+      // (imported, or older) goes by its name, when that is a member's — never the narrator's.
+      const who = r.character_id ? byCard.get(r.character_id) : [...byCard.values()].find((n) => n === r.name);
+      if (who && who !== narrator) set(who, "here");
     }
-    place(placesAt.get(i));
+    // The Offstage's reading corrects what was inferred, but not what the Steward placed on the story's own words
+    // since: a small model's "AWAY | Davren" had the man on the bench beside her deciding his day offstage.
     if (i === readAt && read) {
-      for (const n of read.said ?? []) if (cast.includes(n)) { here.add(n); known = true; }
-      for (const n of read.away ?? []) if (cast.includes(n)) { here.delete(n); known = true; }
+      for (const n of read.said ?? read.here ?? []) if (cast.includes(n) && !quoted.has(n)) state.set(n, "here");
+      for (const n of read.away ?? []) if (cast.includes(n) && !quoted.has(n)) state.set(n, "away");
     }
+    apply(byMessage.get(i));
   });
-  return { here: (name: string) => name === player || here.has(name), known };
+  if (narrator) state.delete(narrator);
+  return (name: string) => (name === player ? "here" : state.get(name) ?? "unknown");
 }
 
-/** Both placed, and not the same place. Unknown is not apart. */
-function apart(a: string, b: string): boolean {
-  return !!a && !!b && !samePlace(a, b);
+/** The two lists of a reply (A17): who is here, by the shared reading. */
+export function presentAtReply(chat: any, entries: ChronicleEntry[], replacing: string | null = null): { here: (name: string) => boolean } {
+  const where = presenceOf(chat, entries, replacing);
+  return { here: (name: string) => where(name) === "here" };
 }
 
 function samePlace(a: string, b: string): boolean {
@@ -7255,7 +7275,7 @@ async function whoIsHere(chatId: string, conn: ReturnType<typeof offstageConnect
   // The message, and which take of it: a swipe or an edit keeps the id, and may have walked someone out of the room.
   const at = `${last}:${changedAt.get(last) ?? 0}`;
   const known = presence.get(chatId);
-  if (known && known.at === at) return known.here;
+  if (known && known.at === at) return known.said ?? known.here;
   const system = "You read where a story is right now and say who is physically there. You never continue the story and never explain yourself.";
   const prompt = [
     `People: ${cast.join("; ")}`,
@@ -7292,10 +7312,8 @@ async function whoIsHere(chatId: string, conn: ReturnType<typeof offstageConnect
   if (!lines) return null;
   // Someone it left out is not "away" for that: a small model answered for two of eighteen, and the other sixteen
   // were sent offstage by saying nothing. Those it did not name are left to the record (see inScene).
-  const named = [...here];
-  const byRecord = inSceneByRecord(db.query("SELECT * FROM chats WHERE id = ?").get(chatId), chronicleOf(chatId));
-  for (const n of cast) if (!here.includes(n) && !away.includes(n) && byRecord(n)) here.push(n);
-  presence.set(chatId, { at, here, away, said: named });
+  // Those it did not name keep what the shared reading already had (A17): an omission is not news.
+  presence.set(chatId, { at, here, away, said: [...here] });
   return here;
 }
 
@@ -8253,12 +8271,14 @@ async function stewardRunNow(chat: any, rows: any[], s: Record<string, string>) 
   const known = statusOf(before);
   // Who is in the scene, as the narrator is told it (see inScene): anyone of the cast last known somewhere else is
   // marked so, still trackable — they may walk in — but no longer all "here", which laid the scene at their door.
-  const isHere = inScene(chat, before);
+  // As things stood before the messages it reads: what they say is the Steward's to report.
+  const whereNow = presenceOf(chat, before, rows[0]?.id ?? null);
   const people = peopleOf(chat).map((p) => ({
     ...p,
-    elsewhere: p.present && !isHere(p.name)
-      ? String((known[p.name] as any)?.location?.title ?? "").slice(0, 80) || (p.note === "known of, not yet met" ? "away from this scene" : undefined)
+    elsewhere: p.present && whereNow(p.name) !== "here"
+      ? String((known[p.name] as any)?.location?.title ?? "").slice(0, 80) || (p.note === "known of, not yet met" || whereNow(p.name) === "away" ? "away from this scene" : undefined)
       : undefined,
+    unplaced: p.present && whereNow(p.name) === "unknown" && !String((known[p.name] as any)?.location?.title ?? "") && p.note !== "known of, not yet met",
     known: Object.fromEntries(Object.entries(known[p.name] ?? {}).map(([f, e]) => [f, e!.title])),
   }));
   // Factions it should not propose again: those that exist, and those already waiting on a person.
@@ -8279,7 +8299,7 @@ async function stewardRunNow(chat: any, rows: any[], s: Record<string, string>) 
     : undefined;
   const conn = stewardConnection(s);
   const start = clockOf(cal, before);
-  const req = stewardRequest(conn.model, people, formatDate(cal, start), passages, { tracking, factions: groups, threads, surfacing, scene, world: getSettings().mode !== "tabletop" });
+  const req = stewardRequest(conn.model, people, formatDate(cal, start), passages, { tracking, factions: groups, threads, surfacing, scene, world: getSettings().mode !== "tabletop", presence: presenceAsked(chat) });
 
   let said = "";
   let thought = "";
@@ -8324,7 +8344,7 @@ async function stewardRunNow(chat: any, rows: any[], s: Record<string, string>) 
   };
   const checked = problem
     ? { claims: [] as Claim[], dropped: [], none: false, noise: 0 }
-    : checkAnswer(said, passages, people, cal, start, limits, { tracking, factions: groups, threads, surfacing, scene, world: getSettings().mode !== "tabletop" });
+    : checkAnswer(said, passages, people, cal, start, limits, { tracking, factions: groups, threads, surfacing, scene, world: getSettings().mode !== "tabletop", presence: presenceAsked(chat) });
   if (!problem && !checked.claims.length && !checked.none) problem = "Nothing in the answer could be used.";
   // A reading that failed has not read these messages: they are read again next time, not skipped for good.
   if (problem) db.query("UPDATE chats SET steward_at = ? WHERE id = ? AND steward_at = ?").run(readFrom, chat.id, upTo);
@@ -8348,7 +8368,7 @@ async function stewardRunNow(chat: any, rows: any[], s: Record<string, string>) 
     const timed = new Set(liveEntries(chronicleOf(chat.id))
       .filter((e) => e.kind === "time" && e.source !== "steward" && e.message_id).map((e) => e.message_id));
     // In story order, and within one message: time first, then what happened, then how everyone is after it.
-    const rank = { time: 0, person: 1, event: 1, status: 2, death: 2, bond: 3, faction: 4, standing: 4, thread: 5, scene: 6, place: 7 } as const;
+    const rank = { time: 0, person: 1, event: 1, status: 2, death: 2, bond: 3, faction: 4, standing: 4, thread: 5, scene: 6, place: 7, who: 8 } as const;
     const story = [...checked.claims].filter((c) => !(c.kind === "time" && timed.has(c.message_id))).sort((a, b) =>
       order.get(a.message_id)! - order.get(b.message_id)! || rank[a.kind] - rank[b.kind]);
     let at = start;
@@ -8410,6 +8430,9 @@ async function stewardRunNow(chat: any, rows: any[], s: Record<string, string>) 
           evidence: claim.evidence, source: "steward", created_at: t++,
           data: { people: namedIn(`${claim.name} ${claim.evidence}`, people.map((p) => p.name)) },
         }));
+      } else if (claim.kind === "who") {
+        // Gathered below into one reading of who is where, at its message (A17).
+        continue;
       } else if (claim.kind === "person") {
         // Into the running cast, which is the one list of people the story has met or knows of — not a second one.
         castPerson(chat.id, claim);
@@ -8434,6 +8457,21 @@ async function stewardRunNow(chat: any, rows: any[], s: Record<string, string>) 
           evidence: claim.evidence, source: "steward", created_at: t++,
         }));
       }
+    }
+    // Who is where, as this reading found it (A17): its WHO lines and the here or away of each new person, one
+    // entry for each message they were read at. Only those it named; whoever it left out keeps what they had. It is
+    // a complete assessment when it named every one of the chat's own characters it was asked about.
+    const byMessage = new Map<string, { here: string[]; away: string[]; unsure: string[] }>();
+    const slot = (id: string) => byMessage.get(id) ?? (byMessage.set(id, { here: [], away: [], unsure: [] }), byMessage.get(id)!);
+    for (const claim of story) {
+      if (claim.kind === "who") slot(claim.message_id)[claim.state].push(claim.subject);
+      else if (claim.kind === "person") slot(claim.message_id)[claim.here ? "here" : "away"].push(claim.name);
+    }
+    const asked = presenceAsked(chat);
+    const named = new Set(story.filter((c) => c.kind === "who").map((c) => (c as any).subject));
+    for (const [message_id, d] of byMessage) {
+      entries.push(normaliseChronicleEntry({ id: uid(), kind: "presence", message_id, title: "", source: "steward", visibility: "private",
+        created_at: t++, data: { ...d, complete: asked.length > 0 && asked.every((n) => named.has(n)) } }));
     }
     copyChronicle(entries, chat.id);
     witnessScene(chat, entries, s);

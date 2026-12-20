@@ -37,7 +37,9 @@ export const KINDS = ["event", "time", "set", "status", "bond", "faction", "stan
   // What someone in the scene privately made of what just happened there: their own take, never told.
   "take",
   // How much people would talk about something someone knows: rated once, it decides how far the rumour goes.
-  "gossip"] as const;
+  "gossip",
+  // Who the Steward read as physically in the scene, away, or not to be told (A17): data { here, away, unsure }.
+  "presence"] as const;
 
 /**
  * Bonds run from 0 to 100 and start in the middle: a stranger is neither

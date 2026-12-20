@@ -27,6 +27,9 @@ function seed(order = "") {
   }
   db.query("INSERT INTO chats (id, character_id, title, created_at, updated_at, is_group, turn_order) VALUES ('ch', 'j', 'The road', 1, 1, 1, ?)").run(order);
   db.query("INSERT INTO chat_members (id, chat_id, character_id, position) VALUES ('m1','ch','j',0), ('m2','ch','a',1), ('m3','ch','d',2)").run();
+  // The three ride together: established by a reading of the scene (A17), as membership alone would not.
+  db.query("INSERT INTO chronicle (id, chat_id, kind, source, visibility, data, created_at) VALUES ('pr', 'ch', 'presence', 'steward', 'private', ?, 1)")
+    .run(JSON.stringify({ here: ["Jaime Lannister", "Ser Arys Oakheart", "Davren Baratheon"] }));
 }
 const spoke = (who: string | null, content = "Said.") => db.query("INSERT INTO messages (id, chat_id, role, name, content, created_at, character_id) VALUES (?, 'ch', 'assistant', '', ?, ?, ?)")
   .run(`s${Math.random()}`, content, ++t, who);

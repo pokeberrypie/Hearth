@@ -71,6 +71,9 @@ function seed() {
   db.query("INSERT INTO chats (id, character_id, title, created_at, updated_at, persona_id) VALUES ('ch', 'j', 'The Hand', 1, 1, 'y')").run();
   db.query("INSERT INTO messages (id, chat_id, role, name, content, created_at) VALUES ('m1', 'ch', 'assistant', 'Jaime Lannister', 'The court gathered.', 2)").run();
 }
+/** Who a reading of the scene found present (A17) — as a Steward's WHO lines leave it; membership alone does not. */
+const present = (...here: string[]) => db.query("INSERT INTO chronicle (id, chat_id, kind, source, visibility, data, created_at) VALUES (?, 'ch', 'presence', 'steward', 'private', ?, 1)")
+  .run(`pr${Math.random()}`, JSON.stringify({ here }));
 const ledger = async () => (await ask("/api/chats/ch/offstage")).json();
 const narrator = async () => {
   const r = await (await send("/api/chats/ch/inspect", "POST", {})).json();
@@ -774,6 +777,7 @@ describe("Living World, joined up: participants, discretion, the author's plan, 
       seed();
       setSettings({ gossip_level: "court" });
       db.query("INSERT INTO npcs (id, chat_id, name, created_at) VALUES ('n1', 'ch', 'Pod', 1)").run();
+      present("Pod");
       await goal("Cersei Lannister", "get the contract");
       const roll = Math.random;
       try {
@@ -994,9 +998,10 @@ describe("what a teller says, by how they feel (I-W16)", () => {
     await send("/api/chats/ch/chronicle", "POST", { kind: "time", text: "1 day" });
     const roll = Math.random;
     try {
-      // Everyone but a washerwoman there is out of reach: the dice and the ties send it to her.
+      // Everyone but a washerwoman there is out of reach: the dice and the ties send it to her. Only Cersei decides
+      // her day: Arys is placed in the taproom with Yvenna, so he is in the scene and not the Offstage's (A17).
       Math.random = () => 0.01;
-      answers = [act("rests | easy | none"), act("rests | easy | none"), "1 | 3 | a knight at a lady's door all night", reply];
+      answers = [act("rests | easy | none"), "1 | 3 | a knight at a lady's door all night", reply];
       story = "Morning.";
       await (await send("/api/chats/ch/generate", "POST", { mode: "reply", content: "We wait." })).text();
       for (let i = 0; i < 50 && !sent.some((b) => !b.stream && JSON.stringify(b.messages).includes("passing on something they knew")); i++) await new Promise((r) => setTimeout(r, 20));
@@ -1918,6 +1923,8 @@ describe("everyone at the table wants something", () => {
     db.query("INSERT INTO characters (id, name, description, created_at) VALUES ('l', 'Locke', 'A Bolton man. Cruel, patient, mercenary.', 1)").run();
     db.query("INSERT INTO characters (id, name, created_at) VALUES ('n', 'Lancel Lannister', 1)").run();
     db.query("INSERT INTO chat_members (id, chat_id, character_id, position, muted) VALUES ('x1','ch','j',0,0), ('x2','ch','l',1,0), ('x3','ch','n',2,1)").run();
+    // Locke holds the captives in the scene: established by a reading of it (A17), not by being of the chat.
+    present("Locke");
     const inner = globalThis.fetch;
     globalThis.fetch = (async (u: any, init: any) => {
       const body = JSON.parse(init.body);

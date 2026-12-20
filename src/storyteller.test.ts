@@ -416,7 +416,21 @@ describe("what the player's message changes (A17)", () => {
     expect(c("*Arys heads off to the stables.*")).toMatchObject({ moved: false, leave: ["Ser Arys Oakheart"] });
     expect(c("*Yvenna takes the key but doesn't go up yet.*").moved).toBe(false);
     expect(c("I take the key.")).toMatchObject({ moved: false, leave: [], join: [] });
-    expect(c("*She looks up at Jaime.*").join).toEqual(["Ser Jaime Lannister"]);
+    // Nothing is established by what is not said outright (precision over coverage).
+    const nothing = { moved: false, leave: [], join: [] };
+    expect(c("*She looks up at Jaime.*")).toMatchObject(nothing);                      // looking at someone
+    expect(c("*She asks Arys through the floorboards:* \"Are the horses seen to?\"")).toMatchObject(nothing); // addressed across rooms
+    expect(c("\"Jaime!\" *she calls down the stairs.*")).toMatchObject(nothing);        // called for
+    expect(c("*She writes to Arys at Highgarden.*")).toMatchObject(nothing);           // a letter
+    expect(c("*She reads Brienne's letter, then Jaime's.*")).toMatchObject(nothing);   // possessives
+    expect(c("*She leaves Arys a coin and smiles.*")).toMatchObject(nothing);          // left something, not left somewhere
+    expect(c("*She slips out without Jaime noticing.*")).toMatchObject(nothing);       // ambiguous: no one named goes
+    expect(c("*She heads out.*")).toMatchObject(nothing);                              // a pronoun's move: awaits the story
+    expect(c("*Arys arrives at Highgarden.*")).toMatchObject(nothing);                 // somewhere, not here
+    // Said outright.
+    expect(c("*Jaime comes in, shaking off the rain.*").join).toEqual(["Ser Jaime Lannister"]);
+    expect(c("*Arys stays behind with the horses.*").leave).toEqual(["Ser Arys Oakheart"]);
+    expect(c("We ride on with Arys.")).toMatchObject({ moved: true, together: true, join: ["Ser Arys Oakheart"] });
   });
 });
 
@@ -429,7 +443,15 @@ for (const mode of ["story", "tabletop"]) describe(`presence in ${mode} mode (A1
     db.query("INSERT INTO chronicle (id, chat_id, message_id, kind, subject, field, title, source, created_at) VALUES (?, ?, ?, 'status', ?, 'location', ?, 'steward', ?)")
       .run(`p${Math.random()}`, CH, messageId, who, where, ++t);
   const here = async () => (await import("./index")).presentAtReply(chat(), db.query("SELECT * FROM chronicle WHERE chat_id = ?").all(CH) as any[]).here;
-  const asMode = () => { seed(); setSettings({ mode }); };
+  // At the table the founding card is the narrator: a Gamekeeper founds it, and the knights are at the table.
+  const asMode = () => {
+    seed(); setSettings({ mode });
+    if (mode === "tabletop") {
+      db.query("INSERT INTO characters (id, name, created_at) VALUES ('g', 'The Gamekeeper', 1)").run();
+      db.query("INSERT INTO chat_members (id, chat_id, character_id, position, muted) VALUES ('x0', ?, 'g', 9, 0)").run(CH);
+      db.query("UPDATE chats SET character_id = 'g' WHERE id = ?").run(CH);
+    }
+  };
 
   test("a silent companion placed by the Steward is present; one never seen is not", async () => {
     asMode();
