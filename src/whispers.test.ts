@@ -7,7 +7,7 @@
 
 import { describe, expect, test } from "bun:test";
 
-import { gossipDay, listenerWeight, told, willSpread, type GossipInput, type Knowing } from "./whispers";
+import { gossipDay, mannerOf, listenerWeight, told, willSpread, type GossipInput, type Knowing } from "./whispers";
 
 /** Dice that come up in the order given, then stay on the last. */
 const dice = (...rolls: number[]) => { let i = 0; return () => rolls[Math.min(i++, rolls.length - 1)]; };
@@ -57,13 +57,30 @@ describe("told on", () => {
     expect(told(toHer[0], "self")).toContain("about something they did themselves");
   });
 
-  test("misinformation blames someone wrong — never the one who did it, never the player's character", () => {
+  test("misinformation offers whom it could be laid at — never the one who did it, never the player's character; no die picks one (D-0043)", () => {
     for (let i = 0; i < 30; i++) {
       const r = gossipDay({ ...base, misinformation: true, knowings: [SEEN], rng: dice(0, 0.1, 0.5, 0, i / 30, 0.9) });
-      expect(r[0].blames).not.toBe("");
-      expect(["Cersei Lannister", "Yvenna Hightower", r[0].holder]).not.toContain(r[0].blames);
+      expect(r[0].blames).toBe("");
+      expect(r[0].suspects?.length).toBeGreaterThan(0);
+      for (const p of r[0].suspects!) expect(["Cersei Lannister", "Yvenna Hightower", r[0].holder]).not.toContain(p);
     }
-    expect(gossipDay({ ...base, misinformation: false, knowings: [SEEN], rng: dice(0, 0.1, 0.5, 0, 0, 0.9) })[0].blames).toBe("");
+    const plain = gossipDay({ ...base, misinformation: false, knowings: [SEEN], rng: dice(0, 0.1, 0.5, 0, 0, 0.9) })[0];
+    expect(plain.blames).toBe("");
+    expect(plain.suspects).toBeUndefined();
+  });
+
+  test("an unnamed teller has a manner of their own, the same each day; not every servant embellishes (D-0043)", () => {
+    expect(mannerOf("a washerwoman", "the inn")).toBe(mannerOf("a washerwoman", "the inn"));
+    const all = new Set(["a washerwoman", "a stable boy", "a maid", "a page", "a servant", "a cook", "a guard", "a groom"].flatMap((r) => ["the inn", "the Red Keep"].map((at) => mannerOf(r, at))));
+    expect(all.size).toBeGreaterThan(3);
+  });
+
+  test("a guess is said to be a guess; only the narrator is told a lie is one (D-0043)", () => {
+    const k = { ...SEEN, source: "told" as const, from: "a maid", holder: "a page", telling: "guessed" as const };
+    expect(told(k, "self")).toContain("a maid's own conclusion, not something seen");
+    const lie = { ...k, telling: "invented" as const };
+    expect(told(lie, "narrator")).toContain("twisted on purpose by a maid");
+    expect(told(lie, "self")).not.toContain("twisted");
   });
 
   test("a rumour fades: past its days it stops going around", () => {

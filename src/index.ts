@@ -40,7 +40,7 @@ import { dirname, join } from "node:path";
 import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { buildParts, buildMessages, estimateTokens, macros, mainOf, postHistoryOf, stripSpeakerLabel, windowOf, type Character, type FromWhere } from "./prompt";
 import { namedIn, recall, recallBrief, related } from "./recall";
-import { active as stillGoing, CANDOUR, CANDOUR_SAID, candourOf, stanceCue, type Candour, gossipDay, gossipOf, holderName, isRole, juiceOf, kin, listenerWeight, told as knowingTold, willSpread, type Knowing } from "./whispers";
+import { active as stillGoing, CANDOUR, CANDOUR_SAID, candourOf, stanceCue, type Candour, gossipDay, gossipOf, holderName, isRole, juiceOf, kin, mannerOf, listenerWeight, told as knowingTold, willSpread, type Knowing } from "./whispers";
 import { entryFromNote, freshCount, isDue, messagesForNote, notePrompt, parseNote, NOTE_SYSTEM, type Scope } from "./autolore";
 import { CARRY_SYSTEM, carryEntry, carryPrompt, carriedTitle, cleanSummary, recentFor, tailBudget } from "./carryon";
 import { normaliseExtension, runServerHook, type Extension } from "./extensions";
@@ -6750,7 +6750,7 @@ async function offstageTurnOf(chatId: string, o: { manual?: boolean; midday?: bo
     // Each telling in the teller's words: a sentence that says who and what, drifting as far as the telling garbled it.
     // Each teller's feelings, as the story records them, score and words both: the words carry what a score cannot.
     const feel = new Map(bondsOf(entries).map((b) => [`${b.from}\u0000${b.to}`, b]));
-    const worded = fresh.length ? await retell(fresh, conn, fold, [player, ...cast].filter(Boolean), (a, b) => feel.get(`${a}\u0000${b}`), candours(chat, entries)) : fresh;
+    const worded = fresh.length ? await retell(fresh, conn, fold, [player, ...cast].filter(Boolean), (a, b) => feel.get(`${a}\u0000${b}`), candours(chat, entries), knowings) : fresh;
     if (movedOn([trigger], asOf)) return setAside();
     if (worded.length) copyChronicle(worded.map((k) => knowingEntry(k, base, t++)), chatId);
   }
@@ -6771,7 +6771,7 @@ const readable = (d: ReturnType<typeof readDecision>) => !!(d.choice || d.act ||
 function knowingEntry(k: Knowing, base: Record<string, unknown>, at: number) {
   return normaliseChronicleEntry({ ...base, id: uid(), kind: "knows", subject: k.holder, title: k.version, created_at: at,
     data: { of: k.of, source: k.source, from: k.from, distortion: k.distortion, blames: k.blames, spreads: k.spreads, day: k.day, by: k.by,
-      ...(k.scene ? { scene: true } : {}), ...(k.at ? { at: k.at } : {}) } });
+      ...(k.scene ? { scene: true } : {}), ...(k.at ? { at: k.at } : {}), ...(k.telling ? { telling: k.telling } : {}) } });
 }
 
 function knowingsOf(entries: ChronicleEntry[]): Knowing[] {
@@ -6784,7 +6784,8 @@ function knowingsOf(entries: ChronicleEntry[]): Knowing[] {
     return { holder: e.subject!, version: e.title, of: String(d.of ?? ""), source: d.source === "saw" || d.source === "found" ? d.source : "told",
       from: String(d.from ?? ""), distortion: Number(d.distortion) || 0, blames: nobody.has(blames) ? "" : blames, spreads: !!d.spreads,
       day: Number.isFinite(Number(d.day)) ? Number(d.day) : e.day ?? 0, by: Array.isArray(d.by) ? d.by.map(String) : [],
-      ...(d.scene ? { scene: true } : {}), ...(d.at ? { at: String(d.at) } : {}) };
+      ...(d.scene ? { scene: true } : {}), ...(d.at ? { at: String(d.at) } : {}),
+      ...(d.telling === "guessed" || d.telling === "invented" ? { telling: d.telling as "guessed" | "invented" } : {}) };
   });
 }
 
@@ -6794,28 +6795,39 @@ function knowingsOf(entries: ChronicleEntry[]): Knowing[] {
  * his men taking the wine") went round the realm with nobody able to say whose men. Each now says who and what as far
  * as the teller would know it, and drifts as far as the telling garbled it. Nothing comes back: the words stand.
  */
-export async function retell(fresh: Knowing[], conn: any, fold: boolean, names: string[], feel: (from: string, to: string) => { score: number; label: string } | undefined = () => undefined, candour: (who: string) => Candour = () => "follow"): Promise<Knowing[]> {
+export async function retell(fresh: Knowing[], conn: any, fold: boolean, names: string[], feel: (from: string, to: string) => { score: number; label: string } | undefined = () => undefined, candour: (who: string) => Candour = () => "follow", known: Knowing[] = []): Promise<Knowing[]> {
   const told = fresh.map((k, i) => ({ k, i })).filter(({ k }) => k.source === "told" && k.version.trim()).slice(0, 10);
   if (!told.length) return fresh;
   const how = (d: number) => (d >= 50 ? "badly" : d >= 20 ? "a little" : "none");
   const considered = told.map(({ k }) => tellerStance(k, names, feel, candour));
+  // What else each teller has heard or seen, of their own (D-0043): gossip joins things up. Only what they hold —
+  // the same servant at the same place, someone named wherever they are — and never the thing being told.
+  const besides = told.map(({ k }) => known.filter((x) => x.holder === k.from && x.of !== k.of && x.version.trim() && (!isRole(x.holder) || (x.at ?? "") === (k.at ?? "")))
+    .slice(-3).map((x) => x.version.replace(/\s+/g, " ").slice(0, 200)));
   const system = "You write down what one person actually said to another, passing on something they knew. Only the numbered lines asked for.";
   const prompt = [
     names.length ? `People in this story: ${names.slice(0, 40).join(", ")}.` : "",
-    "Each teller below has just told someone something they knew. Write what the teller actually said: their words, from what they know, shaped by how they feel about the people it touches and how far they trust the one they are telling.",
-    ...told.map(({ k }, n) => `${n + 1}. ${k.from || "someone"} told ${holderName(k)} — what ${k.from || "they"} knew${k.via ? `, as ${k.via} told it to them (an I or me in it is ${k.via})` : ""}: «${k.version.replace(/\s+/g, " ").slice(0, 500)}» — slips in this telling: ${how(k.distortion)}${k.blames ? ` — it comes out laid at ${k.blames}'s door` : ""}\n   ${considered[n]}`),
+    "Each teller below has just told someone something they knew. Write what the teller actually said: their words, from what they know, shaped by how they feel about the people it touches, how far they trust the one they are telling, and what kind of talker they are.",
+    ...told.map(({ k }, n) => `${n + 1}. ${k.from || "someone"} told ${holderName(k)} — what ${k.from || "they"} knew${k.via ? `, as ${k.via} told it to them (an I or me in it is ${k.via})` : ""}: «${k.version.replace(/\s+/g, " ").slice(0, 500)}» — slips in this telling: ${how(k.distortion)}${k.blames ? ` — it comes out laid at ${k.blames}'s door` : ""}`
+      + (besides[n].length ? `\n   Also on ${k.from || "their"}'s mind, things they have heard or seen: ${besides[n].map((v) => `«${v}»`).join("; ")}` : "")
+      + (k.suspects?.length ? `\n   It may get laid at the wrong door: ${k.suspects.join(", ")} — whoever of these what they know makes it plausible to point at, or nobody` : "")
+      + `\n   ${considered[n]}`),
     "",
     "Answer with one line for each, and nothing else:",
-    "N | what the teller said",
+    "N | passed or guessed or invented | what the teller said | who it is laid at, from those offered, or -",
     "N | SILENT   (if, feeling as they do, they would keep it to themselves after all)",
     "",
     "Rules:",
     "- A whole sentence or two that stands on its own: who it is about and what happened, as far as the teller knows it, by name or as they would describe the person (\"one of the Kingsguard\"). Never a bare he or his with nobody named.",
-    "- Say only what is in what they knew. Their feelings decide what they leave out and how they put it; never take a fact, a name, a thing or a vow from their feelings into what they say.",
-    "- Within that, the teller may leave a name out, defend someone they care for, run down someone they dislike, or tell a careful truth that still sounds worse than it was. Loyalty usually wins; people also misjudge whom they are talking to.",
+    "- Every thing they say happened must come from what they knew, or from what is on their mind: never a new sighting, deed, name, place or object. What they conclude, suspect, embellish or claim it means is theirs to invent.",
+    "- Their feelings decide what they leave out and how they put it; never take a fact, a name, a thing or a vow from their feelings into what they say.",
+    "- The teller may leave a name out, defend someone they care for, run down someone they dislike, or tell a careful truth that still sounds worse than it was. Loyalty usually wins; people also misjudge whom they are talking to. Someone with a reason to may knowingly twist it — to shield a friend, wound a rival, or serve what they want — and need not believe what they say.",
+    "- passed: told as they had it. guessed: they join it to something on their mind, or read a meaning into it, and say their conclusion as what it must mean. invented: they knowingly twist it into something they do not believe.",
+    "- Most talk is ordinary: told plainly, or a little off. Make it scandalous, funny or absurd only where the material invites it — an intimacy, a slight, the great caught looking foolish, two things that happen to fit together. The best of those are plausible misunderstandings that arrive somewhere ridiculous, not details scrambled at random.",
     "- Only what the teller says. Never what the listener makes of it, suspects or reads into it: that is the listener's own, not the teller's.",
     "- Where what they knew is in the words of whoever told them, the teller does not speak as that person: they pass on what was said about them, in their own voice.",
-    "- slips none: what they know, in their words. a little: one detail drifts as they tell it — a number, a time, a place, who was with whom. badly: it grows as they tell it — exaggerated, a motive guessed at — but still the same event underneath.",
+    "- slips none: what they know, in their words — passed, or a guess said plainly as a guess. a little: one detail drifts as they tell it — a number, a time, a place, who was with whom. badly: it grows as they tell it — exaggerated, embellished, or two things put together into more than either was.",
+    "- Laid at a door: only one of those offered, and only if what the teller knows makes it plausible; otherwise -.",
     "- In plain words, the way people talk; no quotation marks.",
   ].filter((l) => l !== null).join("\n");
   let asked: OffstageAnswer;
@@ -6832,15 +6844,24 @@ export async function retell(fresh: Knowing[], conn: any, fold: boolean, names: 
     if (!hit) continue;
     // "Ser Arys Oakheart: I kept a door…": the model's label for who speaks, not his words.
     const label = (hit.k.from ?? "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const text = m ? clip(m[2].replace(/\s*\|\s*$/, "").replace(label ? new RegExp(`^${label}\\s*:\\s*`, "i") : /^$/, "").replace(/^["“«]+|["”»]+$/g, "").trim(), 400) : "";
+    // "N | guessed | what they said | Ser Arys Oakheart" or the old "N | what they said" (D-0043).
+    const fields = m ? m[2].split("|").map((f) => f.trim()) : [];
+    const kind = /^(passed|guessed|invented)$/i.test(fields[0] ?? "") ? (fields.shift()!.toLowerCase() as "passed" | "guessed" | "invented") : undefined;
+    const pointed = fields.length > 1 ? fields[fields.length - 1].replace(/^["“«]+|["”».]+$/g, "") : "";
+    const blamed = hit.k.suspects?.find((p) => p.toLowerCase() === pointed.toLowerCase());
+    // The last of several fields is whom it is laid at: an offered name, or nobody's (a name not offered is dropped).
+    if (fields.length > 1) fields.pop();
+    const said = fields.join(" | ");
+    const text = m ? clip(said.replace(/\s*\|\s*$/, "").replace(label ? new RegExp(`^${label}\\s*:\\s*`, "i") : /^$/, "").replace(/^["“«]+|["”»]+$/g, "").trim(), 400) : "";
     // Kept to themselves: they thought better of it, and the listener heard nothing.
     if (/^silent\b/i.test(text)) { out[hit.i] = null; console.log(`[gossip] ${hit.k.from} → ${hit.k.holder}: kept it to themselves (${considered[n]})`); continue; }
     // What only his feelings hold is not his to tell (I-W16). The bond's words are no longer sent, so this is the
     // check that they did not come back some other way.
-    const borrowed = privateWords(hit.k, names, feel).filter((w) => new RegExp(`\\b${w}`, "i").test(text));
+    const borrowed = privateWords(hit.k, names, feel, besides[n]).filter((w) => new RegExp(`\\b${w}`, "i").test(text));
     // Refused, it is SILENT: the whole of what he knew might hold the very thing he meant to leave out.
     if (borrowed.length) { out[hit.i] = null; console.log(`[gossip] ${hit.k.from} → ${hit.k.holder}: the wording took «${borrowed.join(", ")}» from private feelings; kept silent instead`); continue; }
-    if (text.length >= 12) { out[hit.i] = { ...hit.k, version: text }; console.log(`[gossip] ${hit.k.from} → ${hit.k.holder}: «${text}» (${considered[n]})`); }
+    const { suspects: _offered, ...k } = hit.k;
+    if (text.length >= 12) { out[hit.i] = { ...k, version: text, ...(blamed ? { blames: blamed } : {}), ...(kind && kind !== "passed" ? { telling: kind } : {}) }; console.log(`[gossip] ${hit.k.from} → ${hit.k.holder}: «${text}» (${considered[n]})`); }
   }
   return out.filter((k): k is Knowing => !!k);
 }
@@ -6850,11 +6871,11 @@ export async function retell(fresh: Knowing[], conn: any, fold: boolean, names: 
  * what he knew, nor a name in the story. "vows to guard her and her letter even against the Queen", over "Arys stands
  * guard at Yvenna's door all night": vows, letter, against, queen.
  */
-export function privateWords(k: Knowing, names: string[], feel: (from: string, to: string) => { score: number; label: string } | undefined): string[] {
+export function privateWords(k: Knowing, names: string[], feel: (from: string, to: string) => { score: number; label: string } | undefined, besides: string[] = []): string[] {
   if (!k.from) return [];
   const touched = [...new Set([...k.by, ...(k.blames ? [k.blames] : []), ...names.filter((n) => meansPerson(k.version, n)), k.holder])];
   const words = (t: string) => (t.toLowerCase().match(/[a-zÀ-ɏ]{4,}/g) ?? []);
-  const known = new Set([...words(k.version), ...names.flatMap(words), ...words(k.from)]);
+  const known = new Set([...words(k.version), ...besides.flatMap(words), ...names.flatMap(words), ...words(k.from)]);
   const stem = (w: string) => w.replace(/(?:es|s)$/, "");
   const knownStems = new Set([...known].map(stem));
   const quiet = new Set(["about", "with", "their", "there", "them", "they", "that", "this", "from", "into", "what", "when", "will", "would", "even", "only", "more", "most", "much", "very", "have", "been", "were", "your", "ours", "hers", "his", "him", "than", "then", "over", "once", "still"]);
@@ -6871,7 +6892,8 @@ export function tellerStance(k: Knowing, names: string[], feel: (from: string, t
   const teller = k.from;
   const how = candour(teller);
   const freely = how !== "follow" ? ` How freely ${teller} shares what they know: ${CANDOUR_SAID[how]}.` : "";
-  if (!teller || isRole(teller)) return `${teller || "The teller"}: no recorded feelings about anyone.${freely}`;
+  if (!teller) return `The teller: no recorded feelings about anyone.${freely}`;
+  if (isRole(teller)) return `${teller}: no recorded feelings about anyone; as a talker, ${mannerOf(teller, k.at)}.${freely}`;
   const touched = [...new Set([...k.by, ...(k.blames ? [k.blames] : []), ...names.filter((n) => meansPerson(k.version, n))])].filter((p) => p && p !== teller);
   const toward = (p: string) => { const b = feel(teller, p); return (b && stanceCue(b.score, b.label)) ? `${stanceCue(b.score, b.label)} ${p}` : `no strong feeling about ${p}`; };
   const listener = isRole(k.holder) ? `trust in ${holderName(k)} unknown (no history)` : (() => { const b = feel(teller, k.holder); const cue = b ? stanceCue(b.score, b.label) : ""; return cue ? `${cue} the listener` : "no strong feeling about the listener"; })();

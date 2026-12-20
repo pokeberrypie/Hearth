@@ -395,3 +395,13 @@ Rollback and reconciliation are unchanged: every entry is still tied to its mess
 
 **Why not the alternatives.** A model-judged "is this lasting?" would add a call. A second ledger for ambitions would compete with the first. Requiring a quote alone (D-0038) let a line of frustration end a lifelong aim. The for-now words err toward keeping an aim, which is A15's direction (insufficient evidence keeps the aim).
 
+
+### D-0043 · Gossip interprets: conclusions may be invented, observations may not · Implementation (gossip refinement folded into Phase 4; author's ruling of 20 Dec)
+**Context.** The retelling forbade everything that makes talk entertaining: "say only what is in what they knew", "still the same event underneath", one knowing at a time, unnamed tellers with no voice, and misinformation as a die picking someone to blame. A live day produced only garbles (a stable boy's distortion-42 version of the stairwell, blame moved to Arys at random).
+**Decision.** In the same `retell` call, with no new call, setting or subsystem:
+- Each teller is shown up to three other things they themselves hold ("also on their mind"): the same servant at the same place, a named person wherever they are. They may join things up.
+- Rules: every happening said must come from what they knew or have on their mind; a conclusion, suspicion, embellishment or meaning is theirs to invent. Someone with a reason may knowingly twist it and need not believe it. Most talk stays ordinary; scandal, comedy and absurdity only where the material invites it, as plausible misunderstandings, not scrambled details.
+- Each line says `passed`, `guessed` or `invented`, kept on the knowing as `telling`. The holder is told a guess is a guess; only the narrator is told a lie is one. All three stay hearsay: a `knows` entry, never an event or a status.
+- Misinformation: `gossipDay` still decides *whether* by the slider's rate, but offers up to five plausible acquaintances (`suspects`, not kept) instead of drawing one; the retelling lays it at one of them or at nobody's door. A name not offered is never blamed. With no retelling, nobody is blamed.
+- Unnamed tellers get a manner (`mannerOf`): plain (most), careful, a storyteller, prim, sharp-tongued, loyal to the house, doubtful, anxious; fixed by description and place, not a die.
+- Unchanged: the sliders, `privateWords` (now also allowing the words of what is on their mind, which the teller holds), SILENT, the old `N | text` form.

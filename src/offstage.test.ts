@@ -1061,6 +1061,33 @@ describe("what a teller says, by how they feel (I-W16)", () => {
     expect(await guarded("")).not.toContain("How freely");
   });
 
+  test("a teller joins what he knew to what else is on his mind, and says his conclusion; it is kept as a guess, not a sighting (D-0043)", async () => {
+    const { asked, told } = await stairwell("1 | guessed | Ser Jaime was on the stair at the lady's door all night, and him with his terrace walks — that's a man courting, mark me | -", async () => {
+      db.query("INSERT INTO chronicle (id, chat_id, kind, subject, title, data, visibility, source, created_at, day) VALUES ('kb', 'ch', 'knows', 'Ser Arys Oakheart', 'Jaime came in off the terrace at midnight, out of temper', ?, 'private', 'offstage', 1, 0)")
+        .run(JSON.stringify({ of: "other", source: "saw", spreads: false, day: 0, by: ["Jaime Lannister"] }));
+    });
+    expect(asked).toContain("Also on Ser Arys Oakheart's mind");
+    expect(asked).toContain("came in off the terrace at midnight");
+    expect(asked).toContain("What they conclude, suspect, embellish or claim it means is theirs to invent");
+    expect(asked).toContain("Most talk is ordinary");
+    expect(told).toHaveLength(1);
+    expect(told[0].version).toBe("Ser Jaime was on the stair at the lady's door all night, and him with his terrace walks — that's a man courting, mark me");
+    expect(told[0].telling).toBe("guessed");
+    expect(told[0].blames).toBe("");
+    // Hearsay still: a knowing, never an event of the world.
+    const events = db.query("SELECT title FROM chronicle WHERE chat_id = 'ch' AND kind = 'event'").all() as any[];
+    expect(events.map((e) => e.title).join(" ")).not.toContain("courting");
+  });
+
+  test("laid at a door only among those offered; a name not offered is not blamed (D-0043)", async () => {
+    const { asked, told } = await stairwell("1 | invented | They say the washerwoman's lad let a Lannister up the stair for a silver stag | Tywin Lannister");
+    expect(told).toHaveLength(1);
+    expect(told[0].telling).toBe("invented");
+    const offered = /It may get laid at the wrong door: ([^—]+)—/.exec(asked)?.[1] ?? "";
+    expect(offered.includes("Tywin Lannister") ? told[0].blames : "").toBe(offered.includes("Tywin Lannister") ? "Tywin Lannister" : "");
+    expect(told[0].version).not.toContain("|");
+  });
+
   test("thinking better of it, he says nothing, and nobody has heard it", async () => {
     const { asked, told } = await stairwell("1 | SILENT");
     expect(asked).toContain("SILENT");

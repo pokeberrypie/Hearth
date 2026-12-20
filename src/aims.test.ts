@@ -380,3 +380,13 @@ describe("the shared standard itself", () => {
   });
 });
 const OATHX = "see House Lannister answer for Elia";
+
+describe("an aim is what someone wants, not only what they plan (D-0042)", () => {
+  test("the Steward is told an enduring desire counts, private or taken back, and a passing remark does not", async () => {
+    const { stewardSystem } = await import("./steward");
+    const p = stewardSystem({ tracking: true, aimHolders: ["Ser Arys Oakheart"] } as any);
+    expect(p).toContain("an enduring desire they make plain, even privately, reluctantly or ashamedly, even one they take back");
+    expect(p).toContain("taking back an embarrassing confession is not giving the desire up");
+    expect(p).toContain("not a passing remark");
+  });
+});

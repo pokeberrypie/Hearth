@@ -66,6 +66,17 @@ export type Knowing = {
   at?: string;
   /** Who told the teller, while a telling is being put into words (I-W16): their words are theirs. Not kept. */
   via?: string;
+  /**
+   * How the teller passed it on, as the retelling has it (D-0043): as they had it ("passed"), with a conclusion of their
+   * own drawn from what they knew ("guessed"), or twisted knowingly — something they do not themselves believe
+   * ("invented"). Hearsay all three: none of it is what happened. Unset is "passed".
+   */
+  telling?: "passed" | "guessed" | "invented";
+  /**
+   * Misinformation, while a telling is put into words: those it could plausibly be laid at the door of, for the
+   * retelling to choose from, or not (D-0043). Not kept: what is kept is `blames`.
+   */
+  suspects?: string[];
 };
 
 export type Trace = { id: string; text: string; by: string[]; day: number; at?: string };
@@ -277,12 +288,17 @@ export function gossipDay(o: GossipInput): Knowing[] {
     const drift = Math.max(0, Math.min(50, o.distortion));
     const distortion = Math.min(100, k.distortion + drift + Math.floor(o.rng() * (drift + 1)));
     let blames = k.blames;
+    let suspects: string[] | undefined;
     if (o.misinformation && o.rng() < rate.misinfo) {
-      // Laid at the door of someone the hearer knows of — not a name out of the far end of the world.
+      // Laid at the door of someone the hearer knows of — not a name out of the far end of the world. Whose door is the
+      // retelling's to say, from what the teller knows, or nobody's: a die picking one was corruption, not a
+      // misunderstanding (D-0043). Without a retelling it stays as it was.
       const known = (p: string) => !o.acquainted || o.acquainted(to, p) || o.acquainted(k.holder, p);
-      blames = pick(people.filter((p) => !k.by.includes(p) && p !== to && p !== k.holder && known(p)), o.rng) ?? blames;
+      const pool = people.filter((p) => !k.by.includes(p) && p !== to && p !== k.holder && p !== k.blames && known(p));
+      for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(o.rng() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+      if (pool.length) suspects = pool.slice(0, 5);
     }
-    out.push({ holder: to, version: k.version, of: k.of, source: "told", from: k.holder, ...(k.source === "told" && k.from ? { via: k.from } : {}), distortion, blames,
+    out.push({ holder: to, version: k.version, of: k.of, source: "told", from: k.holder, ...(k.source === "told" && k.from ? { via: k.from } : {}), distortion, blames, ...(suspects ? { suspects } : {}),
       spreads: !refuses(to, k.by, (o.about?.(k) ?? []).filter((p) => p !== to)), day: o.day, by: k.by, ...(isRole(to) && here ? { at: here } : {}) });
   }
   return out;
@@ -328,7 +344,32 @@ export function told(k: Knowing, viewer: "narrator" | "self"): string {
   const how = k.source === "saw" ? "saw" : k.source === "found" ? "found" : `heard${k.from ? ` from ${k.from}` : ""}`;
   const garbled = k.distortion >= 50 ? " — much garbled in the telling, and may be badly wrong" : k.distortion >= 20 ? " — somewhat garbled in the telling" : "";
   const blame = k.blames ? `, and ${viewer === "self" ? "they believe" : "believes"} ${k.blames} was behind it` : "";
+  // What kind of hearsay it is (D-0043): the holder knows a guess when they hear one; only the narrator knows a lie.
+  const teller = k.from || "the teller";
+  const kind = k.telling === "guessed" ? ` — ${teller}'s own conclusion, not something seen`
+    : k.telling === "invented" && viewer === "narrator" ? ` — twisted on purpose by ${teller}, who does not believe it` : "";
   return viewer === "self"
-    ? `${how[0].toUpperCase()}${how.slice(1)}: “${k.version}”${garbled}${blame}${k.by.includes(k.holder) ? " (this is about something they did themselves)" : ""}`
-    : `${holderName(k)} ${how}: “${k.version}”${garbled}${blame}`;
+    ? `${how[0].toUpperCase()}${how.slice(1)}: “${k.version}”${garbled}${kind}${blame}${k.by.includes(k.holder) ? " (this is about something they did themselves)" : ""}`
+    : `${holderName(k)} ${how}: “${k.version}”${garbled}${kind}${blame}`;
+}
+
+/**
+ * How an unnamed teller talks (D-0043): servants are not all one gossip. The same holder at the same place always
+ * talks the same way; most tell it plainly. Chosen by their description, not by a die, so it holds day to day.
+ */
+const MANNERS = [
+  "tells it plainly, as they heard it",
+  "tells it plainly, as they heard it",
+  "a careful sort: plays it down, and keeps the names out where they can",
+  "loves a good story, and improves it in the telling",
+  "prim: repeats it with disapproval, and the worst reading of it",
+  "sharp-tongued: enjoys seeing the great look foolish",
+  "loyal to the household: tells it in its masters' favour",
+  "slow to believe it: tells it as doubtful",
+  "anxious: half of it in a whisper, and the frightening half larger",
+];
+export function mannerOf(holder: string, at = ""): string {
+  let h = 2166136261;
+  for (const c of `${holder.toLowerCase()}|${at.toLowerCase()}`) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0;
+  return MANNERS[h % MANNERS.length];
 }
