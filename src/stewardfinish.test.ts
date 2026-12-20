@@ -230,3 +230,66 @@ test("Read now failing on a set-aside stretch keeps it outstanding", async () =>
   const aside = runs().find((x) => x.problem.startsWith("Set aside"));
   expect(JSON.parse(aside.diagnostics).recovered).toBeUndefined();
 });
+
+describe("more room, once earned (I-W25, adaptive)", () => {
+  // The author's configuration: NanoGPT, "z-ai/glm-latest" (an alias for GLM 5.4 Thinking) — not on THINKING_ROOM.
+  const LATEST = { provider: "nanogpt", model: "z-ai/glm-latest", model_nanogpt: "z-ai/glm-latest" };
+  const thinkOut = (n: number) => ({ content: "", finish: "length", reasoning: "Let me think…", reasoningTokens: n });
+
+  test("why 8192 did not apply: glm-latest is not on the list, so its first reading had the usual 4000", async () => {
+    expect(thinkingRoom("nanogpt", "z-ai/glm-latest")).toBeNull();
+    seed(LATEST);
+    replies = [thinkOut(4000)];
+    await Bun.sleep(3); await stewardTurn("ch");
+    expect(sent.at(-1).model).toBe("z-ai/glm-latest");
+    expect(sent.at(-1).max_tokens).toBe(4000);
+    expect(lastRun().problem).toBe("Its model ran out of room while thinking (4000 of 4000 tokens) and wrote no answer.");
+  });
+
+  test("after running out while thinking, the next try has twice the room, then no more than 8192; an answer sets it back", async () => {
+    seed(LATEST);
+    replies = [thinkOut(4000), thinkOut(8000), { content: "NONE", finish: "stop" }, { content: "NONE", finish: "stop" }];
+    await Bun.sleep(3); await stewardTurn("ch");
+    say("user", "*a*"); await Bun.sleep(3); await stewardTurn("ch");
+    expect(sent.map((b) => b.max_tokens)).toEqual([4000, 8000]);
+    for (const t of ["*b*", "*c*"]) { say("assistant", t); await Bun.sleep(3); await stewardTurn("ch"); }
+    expect(sent.map((b) => b.max_tokens)).toEqual([4000, 8000, 8192]);   // third try, capped — and still within the three
+    say("user", "*d*"); await Bun.sleep(3); await stewardTurn("ch");
+    expect(sent.at(-1).max_tokens).toBe(4000);                           // the last one answered: back to the usual
+  });
+
+  test("never for a failure that was not running out while thinking", async () => {
+    seed(LATEST);
+    replies = [{ content: 'EVENT | a feast | "nowhere in the story"', finish: "stop" }, { content: "", finish: "stop", reasoning: "Should I?" },
+      { content: `${GOOD}\nEVENT | x | "cut`, finish: "length" }, { content: "NONE", finish: "stop" }];
+    await Bun.sleep(3); await stewardTurn("ch");                         // every line failed the checks
+    say("user", "*a*"); await Bun.sleep(3); await stewardTurn("ch");     // only thought, finished
+    for (const t of ["*b*", "*c*"]) { say("assistant", t); await Bun.sleep(3); await stewardTurn("ch"); }
+    expect(sent.length).toBe(3);
+    expect(sent.map((b) => b.max_tokens)).toEqual([4000, 4000, 4000]);
+    expect(diag()).toMatchObject({ finish: "length", source: "answer" });   // cut mid-answer: not thinking-out either
+    say("user", "*d*"); await Bun.sleep(3); await stewardTurn("ch");
+    expect(sent.at(-1).max_tokens).toBe(4000);                              // it answered (a line kept): the usual room
+  });
+
+  test("Read now earns it within the same press-to-press sequence, and the author's setting still wins", async () => {
+    seed(LATEST);
+    replies = [thinkOut(4000), { content: GOOD, finish: "stop" }];
+    await Bun.sleep(3); await readNow();
+    await Bun.sleep(3); const r = await readNow();
+    expect(sent.map((b) => b.max_tokens)).toEqual([4000, 8000]);
+    expect(r.read.kept).toBe(1);
+    expect(JSON.parse(lastRun().diagnostics).room).toBe(8000);
+    seed({ ...LATEST, steward_max_tokens: "3000" });
+    replies = [thinkOut(3000), { content: "NONE", finish: "stop" }];
+    await Bun.sleep(3); await readNow(); await Bun.sleep(3); await readNow();
+    expect(sent.slice(-2).map((b) => b.max_tokens)).toEqual([3000, 3000]);
+  });
+
+  test("the Context size still bounds it", async () => {
+    seed({ ...LATEST, context_tokens: "9000" });
+    replies = [thinkOut(4000), { content: "NONE", finish: "stop" }];
+    await Bun.sleep(3); await readNow(); await Bun.sleep(3); await readNow();
+    expect(sent.at(-1).max_tokens).toBeLessThan(8000);
+  });
+});

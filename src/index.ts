@@ -8282,6 +8282,22 @@ function thatFit<M extends { content?: string }>(rows: M[], s: Record<string, st
   return out;
 }
 
+/**
+ * More room, once earned (I-W25): when this chat's last reading with this model ran out of room while still thinking
+ * (finish "length" and no answer — its diagnostics say so), the next try has twice that room, up to STEWARD_ROOM_CAP.
+ * Nothing else earns it: a reading that answered, failed the checks, or could not be reached tries again with the
+ * usual room. Set-aside rows are not readings. The Context size still bounds it (answerRoom); a provider that will not
+ * give so much refuses, and that refusal (no thinking-out) sends the next try back to the usual room.
+ */
+const STEWARD_ROOM_CAP = 8192;
+function roomAfterThinkingOut(chatId: string, model: string): number {
+  const last = db.query(`SELECT model, diagnostics FROM steward_runs WHERE chat_id = ? AND problem NOT LIKE '${SET_ASIDE}%' ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(chatId) as any;
+  if (!last || last.model !== model) return 0;
+  let d: any; try { d = JSON.parse(last.diagnostics || "{}"); } catch { return 0; }
+  const ranOut = /^(length|max_tokens|max_output_tokens)$/i.test(String(d.finish ?? "")) && d.source === "thinking only" && Number(d.room) > 0;
+  return ranOut ? Math.min(STEWARD_ROOM_CAP, Number(d.room) * 2) : 0;
+}
+
 function stewardRun(chat: any, rows: any[], s: Record<string, string>) {
   return metered(() => stewardRunNow(chat, rows, s));
 }
@@ -8357,7 +8373,8 @@ async function stewardRunNow(chat: any, rows: any[], s: Record<string, string>) 
   let thoughtTokens = 0;
   // Its room: the author's own setting if there is one; else more for a model that always thinks (THINKING_ROOM,
   // per model); else the usual. Never more than the Context size leaves (answerRoom).
-  const room = answerRoom(Number(s.steward_max_tokens) > 0 ? Math.floor(Number(s.steward_max_tokens)) : thinkingRoom(conn.provider, conn.model) ?? BACKGROUND_TOKENS,
+  const room = answerRoom(Number(s.steward_max_tokens) > 0 ? Math.floor(Number(s.steward_max_tokens))
+      : Math.max(thinkingRoom(conn.provider, conn.model) ?? BACKGROUND_TOKENS, roomAfterThinkingOut(chat.id, conn.model)),
     JSON.stringify((req as any).messages ?? "") + String((req as any).system ?? ""));
   try {
     for await (const chunk of generate({
