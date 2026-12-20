@@ -447,3 +447,21 @@ test("the last thing the Steward reads, after the story, is what to do with it â
   expect(p.endsWith(REPORT_NOW)).toBe(true);
   expect(REPORT_NOW).toContain("Do not continue the story");
 });
+
+describe("I-W11: the status the audit thought misfiled (Roseroad, 17 December)", () => {
+  // The Steward's own answer, replayed against the list it was given: 1 Arys, 2 Jaime, 3 Yvenna (no one else met yet).
+  // The model's "3" meant Yvenna â€” her place on the rise is right, and "pressing her to decide tonight" is the pressure
+  // on her, from Arys's "decide tonight, not at the gate". Hearth files each line under the number given; the wording
+  // was clumsy, not misfiled.
+  const people: Person[] = [{ name: "Ser Arys Oakheart", present: true }, { name: "Ser Jaime Lannister", present: true }, { name: "Yvenna Hightower", note: "the player", present: true }];
+  const passages: Passage[] = [{ id: "r", who: "Ser Arys Oakheart", text: "*He reins in beside her on the last rise, and for a moment he says nothing.* Almost home, my lady. *His voice is low and stripped of all his court manners.* Now hear the last of it, and decide tonight, not at the gate." }];
+  test("each line is filed under the person its number names", () => {
+    const r = checkAnswer([
+      'STATUS | 3 | location | on the last rise before Oldtown, looking at the city | "He reins in beside her on the last rise"',
+      'STATUS | 3 | mental | grave and urgent, pressing her to decide tonight | "decide tonight, not at the gate"',
+      'STATUS | 1 | mental | shaken by the letter\'s true weight | "his voice is low and stripped of all his court manners"',
+    ].join("\n"), passages, people, MOONS, NOW);
+    const filed = r.claims.filter((c) => c.kind === "status").map((c: any) => [c.subject, c.field]);
+    expect(filed).toEqual([["Yvenna Hightower", "location"], ["Yvenna Hightower", "mental"], ["Ser Arys Oakheart", "mental"]]);
+  });
+});
