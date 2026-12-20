@@ -297,4 +297,5 @@ Only those R1–R12 leave open. Do not re-ask settled ones.
 - **Whoever is being played is given their own active aims,** regardless of presence. That neither establishes presence nor grants knowledge.
 - **The founding card:** its personal aims apply when it acts as its own character, not to neutral narration or to its portrayal of other people. Narrator capacity and character capacity are distinguished; the founder is not permanently excluded.
 - **The daily assessment** must not silently lose significant developments earlier in a long in-story day; use recorded events rather than more context.
+- **The founding card, established as away, may act offstage (author, 20 December):** its narrator capacity does not restrict its independent existence as a character.
 - **With the Steward and the Offstage both off,** automatic aim development is off; existing aims still influence characters. No additional model calls.
