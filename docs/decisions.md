@@ -440,3 +440,22 @@ The bar asks about one development at a time (`invitationOf`): due, not let in, 
 - What the macros could not do (unknown, invalid, unsupported, malformed) is listed in the inspector by block; nothing is executed beyond the macro language (no STscript, no extensions).
 **Not yet (later phases of the approved plan):** card fields still use the plain `{{char}}`/`{{user}}` substitution; the user's typed message is not macro-evaluated at send; injection depth/position and per-prompt messages without `# Name` headers.
 
+
+### D-0050 · Whereabouts: unknown is neither near nor far; letters take time; home is not presence · Implementation (author's approval with amendments, 20 Dec; I-W27)
+**Context.** Lord Emeric, with no location on record, heard yard gossip from a washerwoman the same day. The cause was `apart` treating an unknown place as near. The Offstage then placed him in King's Landing.
+**Decision.**
+- In-person telling needs both people placed at one place.
+- A letter needs a route (a known place or a home), a correspondent relationship rather than rank, and story time: the Offstage travel days, else 3. It is sent, in transit, then received, and nobody reads it before it arrives.
+- Home is a status field. It comes from the story, from a census quote checked against its source, or from the user, and is never presence.
+- The census is refreshed only through "Build from this chat's history".
+- Clues and named witnesses need grounding.
+- The Offstage is told what is known, last known or unknown, and not to invent proximity.
+- Old records that break these rules are flagged in the ledger, never rewritten.
+
+**Rejected or avoided.**
+- A geography simulation.
+- Rank-based correspondence.
+- A servant exemption for unknown places.
+- An automatic census rerun.
+- An expiry on last-known locations.
+- A second location registry. Home reuses the status entries, and location remains the only source of current place.

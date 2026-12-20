@@ -1,6 +1,6 @@
 # Proposal: whereabouts in gossip, witnesses and the Offstage (I-W27)
 
-Status: **proposal, awaiting approval.** Approved in principle by the author on 20 Dec 2026, with distinctions recorded below; nothing implemented.
+Status: **implemented locally and tested (D-0050)**, with all the author’s amendments. What follows is the proposal as approved.
 
 ## 1 · The author's distinctions (20 Dec)
 

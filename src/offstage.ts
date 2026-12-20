@@ -84,8 +84,13 @@ export type View = {
   /** Word travels badly this time: the telling may be partly wrong. */
   newsWrong?: boolean;
   today: string;
-  /** How they are now, from the tracker. */
+  /** How they are now, from the tracker: everything but where they are and where they live (see whereabouts). */
   state: string[];
+  /**
+   * Where they are, as far as the record goes (I-W27): last known somewhere (with the date it was last said), only a
+   * home, or nothing at all. Unknown is neither near nor far.
+   */
+  whereabouts?: { at?: string; since?: string; home?: string };
   /** How they feel about people, in their own direction only. */
   feelings: string[];
   goals: Agenda[];
@@ -149,6 +154,21 @@ export const OFFSTAGE_SYSTEM = [
   "- When what they do lands on the player's character or the people with them — sent after them, aimed at their name, their home, their marriage, their friends — REACHES is the thing itself arriving where they are, as it would begin in a scene: riders at the gate, a letter of summons, a host who has heard and greets them coldly. Its days are until it gets there. Never say how the player's character answers it.",
 ].join("\n");
 
+/**
+ * Where the person is, said as the record has it (I-W27). A place last said some days ago is said as last known, not
+ * as certain; a home is where they live, not proof they are there; with neither, they are placed nowhere, and the
+ * model is told not to bring them, or anyone of theirs, to the player without the story having sent them.
+ */
+export function whereaboutsLine(v: Pick<View, "whereabouts" | "player" | "today">): string {
+  const w = v.whereabouts;
+  if (!w) return "";
+  const player = v.player || "the player's character";
+  const keep = `What they do happens where they are. Anything of theirs reaches ${player} only by a route — a letter, a rider, talk — and only as fast as that travels; nobody of theirs turns up where ${player} is unless what they do sends them.`;
+  if (w.at) return `Where they are: ${w.since && w.since !== v.today ? `last known at ${w.at}, as of ${w.since}; nothing since says they moved, but it is not certain` : `at ${w.at}`}${w.home ? `. They live at ${w.home}` : ""}. ${keep}`;
+  if (w.home) return `Where they are: not on record. They live at ${w.home}, and with no word of travel that is where they would usually be — a ground for what they do at home, not proof they are there. ${keep}`;
+  return `Where they are: unknown — the story has not said. Decide only what they could do wherever they are: their own household, their own affairs, letters. Do not place them, or anyone of theirs, near ${player}; that needs the story to have sent them.`;
+}
+
 /** The request: who they are and what they know, and nothing else. */
 export function offstagePrompt(v: View): string {
   const part = (title: string, lines: string[]) => (lines.length ? `${title}\n${lines.map((l) => `- ${l}`).join("\n")}` : "");
@@ -157,6 +177,7 @@ export function offstagePrompt(v: View): string {
     v.card && `Who they are:\n${v.card}`,
     `Today in the story: ${v.today}`,
     part("How they are now:", v.state),
+    whereaboutsLine(v),
     part("How they feel about people:", v.feelings),
     v.goals.length ? part("What they want:", v.goals.map((g) => `${g.goal} (${g.horizon || "goal"})${g.why ? ` — ${g.why}` : ""}`))
       : v.lastAim ? `What they were after is over: ${v.lastAim.goal} — ${v.lastAim.status === "achieved" ? "it came to pass" : v.lastAim.status === "abandoned" ? "they gave it up" : "it ended"}${v.lastAim.how ? ` (${v.lastAim.how})` : ""}. Someone who wanted that does not stop wanting: decide, from who they are and what they now know, what they turn to next — what that outcome opens up for them, or leaves undone — and take it up with a GOAL line.`

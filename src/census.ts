@@ -12,6 +12,8 @@
 
 export type Source = { key: string; kind: "card" | "persona" | "lore" | "apocrypha" | "relation"; label: string; text: string };
 export type Found = { name: string; who: string; evidence: string; from: Source };
+/** Where someone usually lives, as a source plainly says it (I-W27). */
+export type Home = { name: string; place: string; evidence: string; from: Source };
 
 /** A short fingerprint of a source's text: FNV-1a, enough to tell changed from unchanged. */
 export function fingerprint(text: string): string {
@@ -36,6 +38,10 @@ export function censusPrompt(sources: Source[], known: string[], player: string)
       "of the long dead, a name in an old song, or a crowd is not a person in this story. Not groups or houses as such.",
     "Write each on its own line, exactly like this:",
     'PERSON | their name as the source gives it | who they are to this story, in a few words | "the exact words from the source that name them"',
+    "And for anyone these sources name — known to the story or not — whose usual home the source states plainly (where they " +
+      "live, keep house or reside), one line. Only an established home: a title (Lord of the Reach), a family name, where " +
+      "they were born, lands or estates they hold, or where they once were is not where they live. Most people get none.",
+    'HOME | their name | where they live, in a few words | "the exact words from the source that say they live there"',
     "Nothing else. NONE if nobody qualifies.",
   ].join("\n\n");
 }
@@ -66,6 +72,31 @@ export function readCensus(answer: string, sources: Source[], known: string[], p
     taken.add(norm(name));
     out.push({ name, who, evidence, from });
     if (out.length >= most) break;
+  }
+  return out;
+}
+
+/**
+ * The homes in an answer, each kept only when its quoted words are in a source, name the person, name the place, and
+ * say living there — a residence, not a title or holding ("Lord Emeric Hightower of Wrenhollow" is not a home; "Emeric
+ * keeps house at Wrenhollow" is). The model is asked for that; this holds it to it.
+ */
+export function readHomes(answer: string, sources: Source[]): Home[] {
+  const out: Home[] = [];
+  for (const raw of answer.split(/\r?\n/)) {
+    const m = /^\W*HOME\W*\|\s*([^|]+)\|\s*([^|]+)\|\s*(["“].+)$/i.exec(raw.trim());
+    if (!m) continue;
+    const name = m[1].replace(/[*_"]/g, "").trim().slice(0, 60), place = m[2].trim().slice(0, 120);
+    const evidence = m[3].trim().replace(/^["“]|["”]\s*$/g, "").trim();
+    const e = norm(evidence);
+    const from = sources.find((s) => norm(s.text).includes(e));
+    if (!name || !place || !from || e.split(" ").length < 3) continue;
+    const first = norm(name).split(" ").find((w) => w.length > 2 && !/^(lord|lady|ser|sir|king|queen|prince|princess|maester|septa|the)$/.test(w)) ?? norm(name);
+    const placeWord = norm(place).split(" ").find((w) => w.length > 3 && !/^(the|castle|keep|hall|house|manor|city|town)$/.test(w)) ?? norm(place);
+    if (!e.split(" ").includes(first) && !e.includes(norm(name))) continue;
+    if (!e.includes(placeWord)) continue;
+    if (!/\b(lives?|living|resides?|residing|residence|dwells?|dwelling|home|household|keeps? house|kept house|makes? (?:his|her|their) home|quarters|apartments|chambers|rooms|stays?|staying|lodges?|lodging)\b/.test(e)) continue;
+    out.push({ name, place, evidence, from });
   }
   return out;
 }

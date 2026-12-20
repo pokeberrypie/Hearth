@@ -778,6 +778,9 @@ describe("Living World, joined up: participants, discretion, the author's plan, 
       setSettings({ gossip_level: "court" });
       db.query("INSERT INTO npcs (id, chat_id, name, created_at) VALUES ('n1', 'ch', 'Pod', 1)").run();
       present("Pod");
+      // Where it happened, on record (I-W27): a named witness must be known to be where the deed was.
+      db.query("INSERT INTO chronicle (id, chat_id, kind, subject, field, title, source, visibility, created_at) VALUES ('sc', 'ch', 'status', 'Cersei Lannister', 'location', 'the queen''s solar', 'steward', 'table', 1)").run();
+      db.query("INSERT INTO chronicle (id, chat_id, kind, subject, field, title, source, visibility, created_at) VALUES ('sp', 'ch', 'status', 'Pod', 'location', 'the queen''s solar', 'steward', 'table', 1)").run();
       await goal("Cersei Lannister", "get the contract");
       const roll = Math.random;
       try {
@@ -917,7 +920,7 @@ describe("Living World, joined up: participants, discretion, the author's plan, 
       await offstageTurn("ch");
       // Something already known, waiting to spread.
       db.query("INSERT INTO chronicle (id, chat_id, kind, subject, title, data, visibility, source, created_at, day) VALUES ('k0', 'ch', 'knows', 'a kitchen maid', 'a cloaked woman left the study', ?, 'private', 'offstage', 1, 0)")
-        .run(JSON.stringify({ of: "h1", source: "saw", spreads: true, day: 0, by: ["Cersei Lannister"] }));
+        .run(JSON.stringify({ of: "h1", source: "saw", spreads: true, day: 0, by: ["Cersei Lannister"], at: "the Red Keep" }));
       await send("/api/chats/ch/chronicle", "POST", { kind: "time", text: "1 day" });
       const roll = Math.random;
       try {
@@ -956,7 +959,7 @@ describe("Living World, joined up: participants, discretion, the author's plan, 
       await goal("Cersei Lannister", "get the contract");
       await offstageTurn("ch");
       db.query("INSERT INTO chronicle (id, chat_id, kind, subject, title, data, visibility, source, created_at, day) VALUES ('k0', 'ch', 'knows', 'a kitchen maid', 'caught his men at the wine', ?, 'private', 'offstage', 1, 0)")
-        .run(JSON.stringify({ of: "h1", source: "saw", spreads: true, day: 0, by: ["Cersei Lannister"] }));
+        .run(JSON.stringify({ of: "h1", source: "saw", spreads: true, day: 0, by: ["Cersei Lannister"], at: "the Red Keep" }));
       await send("/api/chats/ch/chronicle", "POST", { kind: "time", text: "1 day" });
       const roll = Math.random;
       try {

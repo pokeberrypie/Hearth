@@ -296,7 +296,9 @@ async function paintCharSettings() {
     <label>Carefulness<select id="csCare">${opts(careOpts, careNow)}</select></label>
     <p class="hint">How cautiously they pursue a plan: how often what they do leaves a trace.</p>
     <label>Discretion<select id="csDisc">${opts(discOpts, discNow)}</select></label>
-    <p class="hint">How freely they share what they know. Their loyalties, whom they trust and the moment still decide which details.</p>`;
+    <p class="hint">How freely they share what they know. Their loyalties, whom they trust and the moment still decide which details.</p>
+    ${p.local ? "" : `<label>Lives at<input id="csHome" value="${txt(p.home?.value ?? "")}" placeholder="Not on record" autocomplete="off"></label>
+    <p class="hint">Their usual home, in this story${p.home ? ` (${p.home.from === "background" ? "from the background" : p.home.from === "you" ? "set by you" : "from the story"})` : ""}. Where letters reach them when nobody knows where they are; never proof that they are there.</p>`}`;
   $("#csWho").onchange = (e) => { CS.who = e.target.value; CS.scope = "story"; paintCharSettings(); };
   for (const b of box.querySelectorAll("[data-csscope]")) b.onclick = () => { CS.scope = b.dataset.csscope; paintCharSettings(); };
   const save = async (field, value) => {
@@ -308,6 +310,14 @@ async function paintCharSettings() {
   };
   $("#csCare").onchange = (e) => save("discretion", e.target.value);
   $("#csDisc").onchange = (e) => save("candour", e.target.value);
+  const home = $("#csHome");
+  if (home) home.onchange = async () => {
+    const v = home.value.trim();
+    if (!v || v === (p.home?.value ?? "")) return;
+    const res = await post(`/chats/${S.chatId}/chronicle`, { kind: "status", subject: p.who, field: "home", value: v });
+    if (!res || res.error) return toast(res?.error || "That could not be saved.");
+    paintCharSettings();
+  };
 }
 
 async function openWorld() {
@@ -729,7 +739,10 @@ async function paintOffstage() {
           <button type="button" class="linkish wdnobody" data-isdead="${txt(k.holder)}" title="Dead: they hear and tell nothing now">Dead</button>`;
         const how = [k.distortion ? `${k.distortion}% garbled` : "", k.blames ? `blames ${txt(k.blames)}` : "",
           k.by.includes(k.holder) ? "it is about them" : k.spreads ? "will pass it on" : "keeps it to themselves"].filter(Boolean).join(" · ");
-        return `<div class="wdholder"><b>${txt(k.name || k.holder)}</b> ${HOW[k.source] ?? ""}${k.from ? ` from ${txt(k.from)}` : ""}${marks}
+        // By letter (I-W27): on its way until it lands — held by nobody till then — and received after.
+        const post = k.arrives === undefined ? "" : k.onWay ? ` <span class="wdwhen">· a letter on its way, sent ${txt(k.sentOn)}, arrives ${txt(k.arrivesOn)}</span>`
+          : ` <span class="wdwhen">· by letter, received ${txt(k.arrivesOn)}</span>`;
+        return `<div class="wdholder"><b>${txt(k.name || k.holder)}</b> ${k.onWay ? "will hear it" : HOW[k.source] ?? ""}${k.from ? ` from ${txt(k.from)}` : ""}${post}${marks}
           ${own}<div class="wdwhen">${how}</div></div>`;
       }).join("");
       const JUICE = ["nobody would repeat it", "small talk", "worth a word", "a scandal"];
@@ -1074,14 +1087,15 @@ function wireBody(who) {
   });
   $("#wdHistory")?.addEventListener("click", async () => {
     if (!(await askDialog({ title: "Read this whole chat from the start and write down what happened?",
-      text: "On a long chat this is many calls to the Steward's model.", confirmLabel: "Read it" }))) return;
+      text: "The background — cards, persona and lore — is read again too, for who it names and where they live. On a long chat this is many calls to the Steward's model.", confirmLabel: "Read it" }))) return;
     const b = $("#wdHistory");
     b.disabled = true;
     b.textContent = "Reading the chat…";
     const r = await post(`/chats/${S.chatId}/steward/history`, {});
     b.disabled = false;
     b.textContent = "Build from this chat's history";
-    if (r && !r.error) toast(`Read in ${r.runs} stretch${r.runs === 1 ? "" : "es"}: ${r.kept} kept${r.failed ? `, ${r.failed} could not be read` : ""}.`);
+    if (r && !r.error) toast(`Read in ${r.runs} stretch${r.runs === 1 ? "" : "es"}: ${r.kept} kept${r.failed ? `, ${r.failed} could not be read` : ""}.` +
+      (r.census?.problem ? ` The background could not be read: ${r.census.problem}` : r.census?.read ? ` The background read again: ${r.census.read} source${r.census.read === 1 ? "" : "s"}.` : ""));
   });
   $("#wdReadNow")?.addEventListener("click", async () => {
     const b = $("#wdReadNow");
@@ -1358,7 +1372,7 @@ async function paintWorldSettings() {
 
 // ---- how someone is now, from their portrait ------------------------------
 
-const STATUS_LABELS = { physical: "Body", mental: "Mind", clothes: "Wearing", location: "Where", inventory: "Carrying" };
+const STATUS_LABELS = { physical: "Body", mental: "Mind", clothes: "Wearing", location: "Where", inventory: "Carrying", home: "Lives at" };
 
 /**
  * The last `<status>` block a preset's tracker wrote, at or before this

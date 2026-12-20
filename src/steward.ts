@@ -196,7 +196,7 @@ export function stewardSystem(o: Options = { tracking: true }): string {
     "- Who did it: those who took part; someone telling another something did it, and the one told heard it: write the one told under who saw or heard it, named or as they are called (a stable boy), and say in the title what was told, not only that something was (\"Yvenna tells a stable boy Jaime keeps a lover among the septas\", never \"Yvenna plants a rumor\"). Who saw it: anyone who watched, overheard or came upon it without taking part, even hidden. Record the deed once, with its watchers; someone's watching is an event of its own only if the watching itself matters.",
     ...(o.tracking ? [
       "- STATUS only for people marked (here), or marked last known elsewhere when this part of the story shows them — arriving, leaving, seen or heard of — using their number from the list, and only when the story changes something about them or shows it for the first time. Never give someone elsewhere what was done or said in a scene they are not in.",
-      "- For STATUS, \"what\" is one of: physical (injuries, health, tiredness), mental (mood, state of mind), clothes (what they wear), location (where they are), inventory (what they carry). Say how they are now in a few words.",
+      "- For STATUS, \"what\" is one of: physical (injuries, health, tiredness), mental (mood, state of mind), clothes (what they wear), location (where they are), inventory (what they carry), home (where they live, only when the story says they live there or have moved there; a title, a birthplace or lands they hold are not a home). Say how they are now in a few words.",
     ] : []),
     "- DEATH when anyone dies in this part of the story — whoever and wherever they are, in the scene or far from it. Only a death that happens here: not wounded, not dying, not feared dead, not a death remembered from before.",
     "- PERSON for someone the story names who is not on the list and could matter again: someone who appears, or a real person spoken of who lives somewhere in this world — a lord, a queen, a rival, a messenger with a name. Their name as the story gives it. here only if they are present in this scene with the player — seen, speaking or acting there; away if they are only spoken of, written to, remembered, or said to be somewhere else, even nearby (Lord Leyton up in his tower while they wait at the gate is away). Not crowds, not someone only remembered as dead, not animals, not a title with no name. At most three.",
@@ -852,6 +852,7 @@ const FIELD_WORDS: Record<string, StatusField> = {
   clothes: "clothes", clothing: "clothes", outfit: "clothes", wearing: "clothes", dress: "clothes", attire: "clothes",
   location: "location", place: "location", where: "location", position: "location",
   inventory: "inventory", items: "inventory", carrying: "inventory", holding: "inventory", belongings: "inventory", gear: "inventory",
+  home: "home", residence: "home", lives: "home",
 };
 
 /** Which of the tracker's fields a word means, if any. */

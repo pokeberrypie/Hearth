@@ -64,6 +64,12 @@ export type Knowing = {
    * one hears below stairs in King's Landing does not reach the other. Named people are where the record has them.
    */
   at?: string;
+  /**
+   * By letter (I-W27): the story day it was sent and the day it lands. Until then it is in transit: held by nobody for
+   * any purpose — not told on, not in any brief, not acted on. A telling in person has neither.
+   */
+  sent?: number;
+  arrives?: number;
   /** Who told the teller, while a telling is being put into words (I-W16): their words are theirs. Not kept. */
   via?: string;
   /**
@@ -128,7 +134,23 @@ export type GossipInput = {
   where?: (who: string) => string;
   /** Whether two places are the same one. Given with where: nobody whispers to someone in another part of the world. */
   samePlace?: (a: string, b: string) => boolean;
+  /**
+   * Where someone named usually lives, when nothing on record contradicts it (I-W27): an address for a letter, never
+   * proof that they are there. "" when there is none, or when their recorded place is elsewhere.
+   */
+  home?: (who: string) => string;
+  /**
+   * How many story days word takes from one person to another, where the record grounds it (the Offstage's own
+   * reckoning of how long word of someone's doings takes to reach the player). Undefined: the fallback, LETTER_DAYS.
+   */
+  travelDays?: (from: string, to: string) => number | undefined;
 };
+
+/** Story days a letter takes between places when nothing better grounded says otherwise (I-W27, author's fallback). */
+export const LETTER_DAYS = 3;
+
+/** Whether a knowing is still on its way by letter on a given story day: nobody holds it yet. */
+export const inTransit = (k: Pick<Knowing, "arrives">, day: number) => typeof k.arrives === "number" && k.arrives > day;
 
 const pick = <T>(list: T[], rng: () => number): T | undefined => (list.length ? list[Math.min(list.length - 1, Math.floor(rng() * list.length))] : undefined);
 
@@ -195,9 +217,10 @@ export function holderName(k: Pick<Knowing, "holder" | "at">): string {
 export function listenerWeight(holder: string, to: string, o: Pick<GossipInput, "closeness" | "together" | "acquainted" | "confides">, far = false): number {
   const near = o.closeness?.(holder, to) ?? 50;
   const family = kin(holder, to);
-  // Across the realm, only by letter: to someone they are close enough to write to, or family they are not cold
-  // with. A servant writes to no one, and no one writes to a servant.
-  if (far) return !isRole(holder) && !isRole(to) && (near >= 70 || (family && near >= 50)) ? 0.3 : 0;
+  // Across the realm, only by letter: to someone they are close enough to write to, family they are not cold with, or
+  // their own side — a lord's steward reports to his lord. Not rank: anyone the story names can hold a pen and a
+  // route (I-W27). An unnamed washerwoman keeps no correspondence with distant lords, and nobody writes to one.
+  if (far) return !isRole(holder) && !isRole(to) && near >= 30 && (near >= 70 || (family && near >= 50) || !!o.together?.(holder, to)) ? 0.3 : 0;
   if (isRole(holder) && isRole(to)) return 4; // below stairs, everyone talks to everyone
   // A servant carries what they heard upstairs, and a lord lets something slip to the help — now and then.
   if (isRole(holder) || isRole(to)) return o.acquainted || o.confides ? 0.5 : 1.5;
@@ -252,6 +275,8 @@ export function gossipDay(o: GossipInput): Knowing[] {
   const knowsAlready = (who: string, at: string, of: string) => [...o.knowings, ...out].some((k) => k.of === of && k.holder === who
     && (!isRole(who) || (k.at ?? "") === at));
   const refuses = (who: string, by: string[], also: string[] = []) => !willTell(who, by, rate.refuse, o, also);
+  // Places in play: the caller says where people are. Without them (the social rules alone), nobody is anywhere.
+  const geo = !!o.where && !!o.samePlace;
 
   // Found: a trace lying unnoticed, come upon by someone — a person in the story, or one of the household.
   for (const t of o.traces) {
@@ -260,7 +285,9 @@ export function gossipDay(o: GossipInput): Knowing[] {
     if (o.rng() >= rate.find) continue;
     // Found where it was left: by the household there, or someone who is there too — never someone a kingdom away.
     const there = t.at ?? placeOf(t.by[0] ?? "", undefined, o);
-    // Where it was left is known: a named finder must be known to be there (I-W13); somewhere unknown, as before.
+    // With places in play (I-W27): left nowhere the record can say, nobody finds it — no finder is invented, not even
+    // a servant. Left somewhere known: the household there, or someone named who is known to be there (I-W13).
+    if (geo && !there) continue;
     const knownThere = (p: string) => { const at = placeOf(p, undefined, o); return !!at && !!o.samePlace && o.samePlace(there, at); };
     const named = people.filter((p) => !t.by.includes(p) && (there ? knownThere(p) : true));
     const finder = o.rng() < 0.5 || !named.length ? pick(ROLES, o.rng)! : pick(named, o.rng)!;
@@ -273,7 +300,7 @@ export function gossipDay(o: GossipInput): Knowing[] {
   const byJuice = o.knowings.map((k, i) => ({ k, i, j: juiceOf(o, k.of) })).sort((a, b) => b.j - a.j || a.i - b.i);
   for (const { k, j } of byJuice) {
     if (out.length >= rate.perDay) break;
-    if (!j || !k.spreads || !active(k, o.day, o.decayDays) || k.by.includes(k.holder)) continue;
+    if (!j || !k.spreads || !active(k, o.day, o.decayDays) || k.by.includes(k.holder) || inTransit(k, o.day)) continue;
     if (o.rng() >= Math.min(0.95, rate.spread * JUICE[j] * CANDOUR_TELLS[o.candour?.(k.holder) ?? "follow"])) continue;
     // Someone devoted to whoever did it tells no one but them: a warning, not gossip.
     // Everyone it touches counts (I-W16): Arys would shield the lady it is about as readily as a sworn brother who did it.
@@ -282,9 +309,17 @@ export function gossipDay(o: GossipInput): Knowing[] {
     // The servants they could tell are the ones where they are; anyone named, wherever the record has them.
     const here = placeOf(k.holder, k.at, o);
     const candidates = [...people, ...ROLES].filter((p) => p !== k.holder && !knowsAlready(p, here, k.of) && (!shield || p === shield));
-    const to = weighted(candidates.map((p) => ({ item: p,
-      weight: listenerWeight(k.holder, p, o, apart(here, isRole(p) ? here : placeOf(p, undefined, o), o)) })), o.rng);
+    const routes = new Map(candidates.map((p) => [p, geo ? routeTo(k.holder, here, p, o) : { how: "legacy" as const }]));
+    const to = weighted(candidates.map((p) => {
+      const r = routes.get(p)!;
+      const weight = r.how === "none" ? 0
+        : r.how === "letter" ? listenerWeight(k.holder, p, o, true)
+        : listenerWeight(k.holder, p, o, r.how === "legacy" ? apart(here, isRole(p) ? here : placeOf(p, undefined, o), o) : false);
+      return { item: p, weight };
+    }), o.rng);
     if (!to) continue;
+    const route = routes.get(to)!;
+    const post = route.how === "letter" ? { sent: o.day, arrives: o.day + route.days } : {};
     const drift = Math.max(0, Math.min(50, o.distortion));
     const distortion = Math.min(100, k.distortion + drift + Math.floor(o.rng() * (drift + 1)));
     let blames = k.blames;
@@ -299,9 +334,28 @@ export function gossipDay(o: GossipInput): Knowing[] {
       if (pool.length) suspects = pool.slice(0, 5);
     }
     out.push({ holder: to, version: k.version, of: k.of, source: "told", from: k.holder, ...(k.source === "told" && k.from ? { via: k.from } : {}), distortion, blames, ...(suspects ? { suspects } : {}),
-      spreads: !refuses(to, k.by, (o.about?.(k) ?? []).filter((p) => p !== to)), day: o.day, by: k.by, ...(isRole(to) && here ? { at: here } : {}) });
+      spreads: !refuses(to, k.by, (o.about?.(k) ?? []).filter((p) => p !== to)), day: o.day, by: k.by, ...(isRole(to) && here ? { at: here } : {}), ...post });
   }
   return out;
+}
+
+/**
+ * How a telling could reach someone (I-W27). Unknown is neither near nor far: in person needs both known to be in one
+ * place; a letter needs a named writer, a named reader and somewhere to send it — where the reader is on record, or
+ * failing that their home; otherwise it cannot reach them at all. A role at no known place tells no one.
+ */
+export function routeTo(holder: string, here: string, to: string, o: Pick<GossipInput, "where" | "samePlace" | "home" | "travelDays">):
+  { how: "near" } | { how: "letter"; days: number } | { how: "none" } {
+  const same = (a: string, b: string) => !!a && !!b && !!o.samePlace?.(a, b);
+  if (isRole(to)) return here ? { how: "near" } : { how: "none" }; // a role is the household where the teller is
+  const there = o.where?.(to) ?? "";
+  if (same(here, there)) return { how: "near" };
+  if (isRole(holder)) return { how: "none" };
+  const dest = there || o.home?.(to) || "";
+  if (!dest) return { how: "none" };
+  // To the house the writer is in: a note by hand, there the same day. Anywhere else, or from somewhere unknown: the fallback.
+  const grounded = o.travelDays?.(holder, to);
+  return { how: "letter", days: same(here, dest) ? 0 : grounded !== undefined && grounded >= 0 ? Math.round(grounded) : LETTER_DAYS };
 }
 
 /**

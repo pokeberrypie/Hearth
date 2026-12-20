@@ -1,7 +1,7 @@
 import { reconcileBrief } from "./reconcile";
 import { HORIZON_PICK, HORIZON_RULE, HORIZON_WORDS, LIFELONG_RULE, aimFields, aimKind, horizonOf, mayEnd } from "./horizon";
 import { decide as decideIdentity, type Story } from "./identity";
-import { CENSUS_SYSTEM, censusPrompt, changed as censusChanged, fingerprint, readCensus, unknownNamesIn, type Source as CensusSource } from "./census";
+import { CENSUS_SYSTEM, censusPrompt, changed as censusChanged, fingerprint, readCensus, readHomes, unknownNamesIn, type Source as CensusSource } from "./census";
 import { Hono } from "hono";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { held_ } from "./memory";
@@ -40,7 +40,7 @@ import { dirname, join } from "node:path";
 import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { buildParts, buildMessages, estimateTokens, macros, mainOf, postHistoryOf, stripSpeakerLabel, windowOf, type Character, type FromWhere } from "./prompt";
 import { namedIn, recall, recallBrief, related } from "./recall";
-import { active as stillGoing, CANDOUR, CANDOUR_SAID, candourOf, stanceCue, type Candour, gossipDay, gossipOf, holderName, isRole, juiceOf, kin, mannerOf, listenerWeight, told as knowingTold, willSpread, type Knowing } from "./whispers";
+import { active as stillGoing, CANDOUR, CANDOUR_SAID, candourOf, stanceCue, type Candour, gossipDay, gossipOf, holderName, inTransit, isRole, juiceOf, kin, mannerOf, listenerWeight, told as knowingTold, willSpread, type Knowing } from "./whispers";
 import { entryFromNote, freshCount, isDue, messagesForNote, notePrompt, parseNote, NOTE_SYSTEM, type Scope } from "./autolore";
 import { CARRY_SYSTEM, carryEntry, carryPrompt, carriedTitle, cleanSummary, recentFor, tailBudget } from "./carryon";
 import { normaliseExtension, runServerHook, type Extension } from "./extensions";
@@ -5016,7 +5016,7 @@ function worldBrief(chat: any, s: Record<string, string>, history?: { id: string
   {
     const freely = candours(chat, entries), isHere = inScene(chat, entries), place = String(chat.location ?? "").trim();
     const here = [...peopleOf(chat).filter((p) => p.present && p.note !== "the player" && isHere(p.name)).map((p) => p.name),
-      ...knowingsOf(entries).filter((k) => isRole(k.holder) && !!place && !!k.at && samePlace(k.at, place)).map((k) => k.holder)];
+      ...knowingsOf(entries, clockOf(calendarOf(chat.id), entries).day).filter((k) => isRole(k.holder) && !!place && !!k.at && samePlace(k.at, place)).map((k) => k.holder)];
     const set = [...new Set(here)].map((n) => [n, freely(n)] as const).filter(([, v]) => v !== "follow");
     if (set.length) add(4, `How freely some of the people here share what they know — the author's setting for each; their loyalties, whom they trust and the moment decide which details: ${set.map(([n, v]) => `${n} — ${CANDOUR_SAID[v as Exclude<Candour, "follow">]}`).join("; ")}.`);
   }
@@ -5224,7 +5224,8 @@ api.post("/chats/:id/chronicle", async (c) => {
     if (!field || !subject || !value) return c.json({ error: "A status needs who, which part of them, and how they are." }, 400);
     const last = db.query("SELECT id FROM messages WHERE chat_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1").get(chatId) as any;
     copyChronicle([normaliseChronicleEntry({
-      id: uid(), kind, subject, field, title: value, message_id: last?.id ?? null, day: at.day, minute: at.minute,
+      // A home the author gives belongs to no reply: undoing a message does not take it away (I-W27).
+      id: uid(), kind, subject, field, title: value, message_id: field === "home" ? null : last?.id ?? null, day: at.day, minute: at.minute,
       visibility: b.visibility, source: "user", created_at: now(),
     })], chatId);
     return c.json(chronicleState(chatId));
@@ -5743,7 +5744,10 @@ function settingsOf(chat: any, entries: ChronicleEntry[], who: string, story = s
   const card = cardOfPerson(chat, who);
   const cardCare = card?.carefulness ? discretionOf(card.carefulness) : null, cardCandour = card?.candour ? candourOf(card.candour) : null;
   const care = story.carefulness[who] ?? null, cand = story.candour[who] ?? null;
+  const home = (statusOf(entries)[who] as any)?.home;
   return { who, card: card ? { id: card.id, name: card.name } : null,
+    // Where they live (I-W27), and whose word it is: the background's (census), the story's (Steward), or the author's.
+    home: home ? { value: String(home.title ?? ""), from: dataOf(home).census ? "background" : home.source === "user" ? "you" : "story" } : null,
     carefulness: { story: care, card: cardCare, value: care ?? cardCare ?? ("ordinary" as Discretion) },
     candour: { story: cand, card: cardCandour, value: cand ?? cardCandour ?? ("follow" as Candour) } };
 }
@@ -5786,7 +5790,7 @@ function viewFor(chat: any, who: string, entries: ChronicleEntry[], cal: Calenda
   const known = live.filter((e) => e.kind === "event" && e.visibility !== "private" && wasThere(e))
     .slice(-12).map((e) => `${e.day !== null ? `${formatDate(cal, { day: e.day, minute: e.minute ?? 0 })}: ` : ""}${e.title}${e.body ? ` (${e.body})` : ""}`);
   // What they have seen, found or been told — their version, garbled or not.
-  known.push(...knowingsOf(entries).filter((k) => k.holder === who).slice(-6).map((k) => knowingTold(k, "self")));
+  known.push(...knowingsOf(entries, at.day).filter((k) => k.holder === who).slice(-6).map((k) => knowingTold(k, "self")));
   // And what they made of what they saw: their own take on it, which is what they act from.
   known.push(...live.filter((e) => e.kind === "take" && e.subject === who && e.title).slice(-3).map((e) => `What they made of it: ${e.title}`));
   const lately = mine.slice(-5).map((e) => {
@@ -5812,7 +5816,12 @@ function viewFor(chat: any, who: string, entries: ChronicleEntry[], cal: Calenda
     card: card ? `${card.description ?? ""}\n${card.personality ?? ""}`.trim().slice(0, 1500) : "",
     player: whoAmI(chat.persona_id)?.name ?? "",
     today: formatDate(cal, at),
-    state: STATUS_FIELDS.filter((f) => status[f]).map((f) => `${f}: ${status[f]!.title}`),
+    state: STATUS_FIELDS.filter((f) => status[f] && f !== "location" && f !== "home").map((f) => `${f}: ${status[f]!.title}`),
+    whereabouts: (() => {
+      const placed = placeFinder(chat, entries)(who), loc = status.location, home = status.home?.title ?? "";
+      const since = placed && loc && placed === loc.title && loc.day !== null && loc.day !== undefined ? formatDate(cal, { day: loc.day, minute: loc.minute ?? 0 }) : "";
+      return { ...(placed ? { at: placed } : {}), ...(since ? { since } : {}), ...(home ? { home } : {}) };
+    })(),
     feelings: bondsOf(entries).filter((b) => b.from === who).map((b) => `${b.to}: ${b.label || "no particular word for it"} (${b.score}/100)`),
     goals,
     known,
@@ -6326,6 +6335,11 @@ async function rippleOf(chatId: string, since: number): Promise<{ landed: number
   const here = (membersOf(chat) as any[]).filter((m) => !m.muted && m.name !== player && isHere(m.name)).map((m) => m.name);
   const where = (status[player] as any)?.location?.title ?? "";
   const whereOf = (who: string) => (status[who] as any)?.location?.title ?? "";
+  const homeOf = homeFinder(entries);
+  // Where each one is, three ways (I-W27): at a place on record, only a home, or nowhere the story has said — never
+  // left unmarked, which a model read as near her.
+  const whereabouts = (who: string) => !who || here.includes(who) ? ""
+    : whereOf(who) ? ` (at ${whereOf(who)})` : homeOf(who) ? ` (whereabouts not on record; lives at ${homeOf(who)})` : " (whereabouts unknown)";
   const asOf = storyMark();
   const recent = (db.query("SELECT id, name, content FROM messages WHERE chat_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 6").all(chatId) as any[]).reverse();
   const recap = latestRecap(chat);
@@ -6334,10 +6348,10 @@ async function rippleOf(chatId: string, since: number): Promise<{ landed: number
     recap ? `How things stood, from the story's latest recap:\n${recap.content.replace(/\s+/g, " ").slice(0, 1500)}` : "",
     `The player's character: ${player || "the player"}${where ? `, at ${where}` : ""}${here.length ? `, with ${here.join(", ")}` : ""}.`,
     `Where the story is now:\n\n${recent.map((r: any, i: number, all: any[]) => `${r.name ? `${r.name}: ` : ""}${trimmed(storyOnly(readAs("offstage", r, all.length - 1 - i)), 500)}`).join("\n\n")}`,
-    `What was done out of sight:\n${plots.map((e, i) => `${i + 1}. ${e.subject}${e.subject && whereOf(e.subject) && !here.includes(e.subject) ? ` (at ${whereOf(e.subject)})` : ""}: ${e.title}${dataOf(e).outcome === "failed" ? " (it failed)" : ""}${dataOf(e).fact ? ` — so now: ${dataOf(e).fact}` : ""}`).join("\n")}`,
+    `What was done out of sight:\n${plots.map((e, i) => `${i + 1}. ${e.subject}${whereabouts(e.subject ?? "")}: ${e.title}${dataOf(e).outcome === "failed" ? " (it failed)" : ""}${dataOf(e).fact ? ` — so now: ${dataOf(e).fact}` : ""}`).join("\n")}`,
     `For each of these whose effects would truly reach ${player || "the player's character"} where she is — an order that changes how she is kept, a visitor, a letter, money or men that arrive or stop, someone near her who now acts differently because of it, a decree read out, a debt called in — one line:`,
     "LANDS | its number | how it is first felt where she is, as it would begin in a scene: what happens, who does it, what changes — never who was secretly behind it | in how many days",
-    `Only what is still to come: nothing the story above already shows happening. Follow real routes: who carries it, how far, how long. Someone far from her does not appear at her side: what they did reaches her by a rider, a letter, a rumour, or someone already near her — and only as fast as that could travel. Leave out what could not reach her, or would not yet. At most ${most + 2}. Nothing else.`,
+    `Only what is still to come: nothing the story above already shows happening. Follow real routes: who carries it, how far, how long. What someone did happens where they are; for someone whose whereabouts are unknown, or who is only known to live somewhere, it happened there, not near her. Someone far from her, or not known to be near, does not appear at her side: what they did reaches her by a rider, a letter, a rumour, or someone already near her — and only as fast as that could travel. Leave out what could not reach her, or would not yet. At most ${most + 2}. Nothing else.`,
   ].filter(Boolean).join("\n\n");
   const conn = offstageConnection(s);
   const fold = needsFoldedSystem(conn.model);
@@ -6716,10 +6730,11 @@ async function offstageTurnOf(chatId: string, o: { manual?: boolean; midday?: bo
       const where = placeFinder(chat, entries)(person);
       add.push(normaliseChronicleEntry({ ...base, visibility: "hidden", id: hook, kind: "hook", title: r.clue, created_at: t++, data: { until: at.day + 5, clue: true, by: [person], ...(where ? { at: where } : {}) } }));
       // Someone saw: their own knowledge, apart from the trace — what they took in, which may not be who.
-      // Where it happened is known: a named witness must be known to be there too (I-W13). Spoken of at the inn is not
-      // at the inn — "Has anyone heard from Jaime?" — and the record putting him in Oldtown certainly is not. An
-      // unnamed local of the place is there by being one. Where it happened is unknown: as before.
-      const witnessAway = !!r.witness && !isRole(r.witness.who) && !!where && !samePlace(placeFinder(chat, entries)(r.witness.who), where);
+      // A named witness must be known to be where it happened (I-W13): spoken of at the inn is not at the inn — "Has
+      // anyone heard from Jaime?" — and the record putting him in Oldtown certainly is not. Where it happened is unknown,
+      // no named witness can be shown there either (I-W27): unknown is not near. An unnamed local is there by being one.
+      const witnessAt = r.witness && !isRole(r.witness.who) ? placeFinder(chat, entries)(r.witness.who) : "";
+      const witnessAway = !!r.witness && !isRole(r.witness.who) && (!where || !witnessAt || !samePlace(witnessAt, where));
       if (r.witness && !witnessAway) {
         const g = gossipOf(s.gossip_level);
         add.push(knowingEntry({ holder: r.witness.who, version: r.witness.saw, of: hook, source: "saw", from: "", distortion: 0, blames: "",
@@ -6790,7 +6805,10 @@ async function offstageTurnOf(chatId: string, o: { manual?: boolean; midday?: bo
       closeness: (() => { const b = new Map(bondsOf(entries).map((x) => [`${x.from}\u0000${x.to}`, x.score])); return (f: string, t: string) => b.get(`${f}\u0000${t}`) ?? 50; })(),
       together: (() => { const fs = factionsOf(entries).map((f) => f.members); return (x: string, y: string) => fs.some((m) => m.includes(x) && m.includes(y)); })(),
       acquainted: acquaintance(entries), confides: confidants(entries), juice: (of: string) => juice.get(of),
-      where: placeFinder(chat, entries), samePlace, candour: candours(chat, entries),
+      where: placeFinder(chat, entries), samePlace, home: homeFinder(entries), candour: candours(chat, entries),
+      // A letter to the player takes as long as the Offstage reckoned word of the writer takes to reach them, if it did.
+      travelDays: (() => { const n = liveEntries(entries).filter((e) => e.kind === "news" && e.subject && e.day !== null && Number.isFinite(Number(dataOf(e).due)));
+        return (from: string, to: string) => { if (to !== player) return undefined; const e = n.filter((x) => x.subject === from).at(-1); return e ? Number(dataOf(e).due) - (e.day ?? 0) : undefined; }; })(),
       // Whom a telling touches beside its doers: whom it names, and whom it blames (I-W16).
       about: (k: Knowing) => [...new Set([...[player, ...cast].filter((n) => n && meansPerson(k.version, n)), ...(k.blames ? [k.blames] : [])])] });
     const base = { message_id: trigger, day: at.day, minute: at.minute, source: "offstage", visibility: "private" };
@@ -6818,10 +6836,15 @@ const readable = (d: ReturnType<typeof readDecision>) => !!(d.choice || d.act ||
 function knowingEntry(k: Knowing, base: Record<string, unknown>, at: number) {
   return normaliseChronicleEntry({ ...base, id: uid(), kind: "knows", subject: k.holder, title: k.version, created_at: at,
     data: { of: k.of, source: k.source, from: k.from, distortion: k.distortion, blames: k.blames, spreads: k.spreads, day: k.day, by: k.by,
-      ...(k.scene ? { scene: true } : {}), ...(k.at ? { at: k.at } : {}), ...(k.telling ? { telling: k.telling } : {}) } });
+      ...(k.scene ? { scene: true } : {}), ...(k.at ? { at: k.at } : {}), ...(k.telling ? { telling: k.telling } : {}),
+      ...(typeof k.arrives === "number" ? { sent: k.sent, arrives: k.arrives } : {}) } });
 }
 
-function knowingsOf(entries: ChronicleEntry[]): Knowing[] {
+/**
+ * What people know. Given `today`, only what has reached them: a letter still on its way (I-W27) is held by nobody —
+ * not in any brief, not acted on. Without it, everything, in transit too: for the ledger, and for not sending twice.
+ */
+function knowingsOf(entries: ChronicleEntry[], today?: number): Knowing[] {
   // Nothing is known by, or blamed on, what is no one — an unborn child, a dragon's bones (src/persons.ts) — or the
   // dead: Robert hears no gossip, and did nothing last week for a rumour to lay at his door.
   const nobody = new Set([...nonPeople(entries, statusOf(entries)), ...deadIn(entries)]);
@@ -6832,8 +6855,10 @@ function knowingsOf(entries: ChronicleEntry[]): Knowing[] {
       from: String(d.from ?? ""), distortion: Number(d.distortion) || 0, blames: nobody.has(blames) ? "" : blames, spreads: !!d.spreads,
       day: Number.isFinite(Number(d.day)) ? Number(d.day) : e.day ?? 0, by: Array.isArray(d.by) ? d.by.map(String) : [],
       ...(d.scene ? { scene: true } : {}), ...(d.at ? { at: String(d.at) } : {}),
-      ...(d.telling === "guessed" || d.telling === "invented" ? { telling: d.telling as "guessed" | "invented" } : {}) };
-  });
+      ...(d.telling === "guessed" || d.telling === "invented" ? { telling: d.telling as "guessed" | "invented" } : {}),
+      ...(Number.isFinite(Number(d.sent)) && d.sent !== undefined ? { sent: Number(d.sent) } : {}),
+      ...(Number.isFinite(Number(d.arrives)) && d.arrives !== undefined ? { arrives: Number(d.arrives) } : {}) } as Knowing;
+  }).filter((k) => today === undefined || !inTransit(k, today));
 }
 
 /**
@@ -7127,6 +7152,15 @@ export function placeFinder(chat: any, entries: ChronicleEntry[]): (who: string)
   // Present by the one reading (A17): confirmed here is at the scene; elsewhere or unknown has only its own place.
   const where = presenceOf(chat, entries);
   return (who: string) => (who === player || where(who) === "here" ? scene || own(who) : own(who));
+}
+
+/**
+ * Where someone usually lives (I-W27): the newest `home` on record, from the census, the story or the author. An
+ * address for a letter and a ground for what they do on their own, never where they are: placeFinder alone says that.
+ */
+export function homeFinder(entries: ChronicleEntry[]): (who: string) => string {
+  const status = statusOf(entries);
+  return (who: string) => String((status[who] as any)?.home?.title ?? "");
 }
 
 /**
@@ -7574,7 +7608,7 @@ function offstageBrief(chatId: string, entries: ChronicleEntry[], played = ""): 
     // the scene now is. They need no card to be there; they are there because that is where they came by it.
     const scenePlace = String(chat?.location ?? "").trim();
     const local = (k: Knowing) => !!scenePlace && isRole(k.holder) && !!k.at && samePlace(k.at, scenePlace);
-    const rumours = knowingsOf(entries).filter((k) => (here.has(k.holder) || local(k)) && !k.by.includes(k.holder) && !(k.scene && k.source === "saw")
+    const rumours = knowingsOf(entries, day).filter((k) => (here.has(k.holder) || local(k)) && !k.by.includes(k.holder) && !(k.scene && k.source === "saw")
       && stillGoing(k, day, decay * 2) && juiceOf({ juice: (of) => juice.get(of) }, k.of) > 0)
       .reverse().sort((a, b) => Number(touches(b)) - Number(touches(a)) || juiceOf({ juice: (of) => juice.get(of) }, b.of) - juiceOf({ juice: (of) => juice.get(of) }, a.of)).slice(0, 5);
     // One about someone here is said as about them (I-W15): what its hearer makes of it should reach how they treat
@@ -7907,7 +7941,10 @@ api.get("/chats/:id/offstage", (c) => {
       return { watching: (ch?.offstage_day ?? -1) >= 0, messages: messagesUntilMidday(chatId) };
     })(),
     // Who knows what: every version, where it came from, and whether it is still going around.
-    whispers: (() => { const j = juiceMap(entries); return knowingsOf(entries).reverse().slice(0, 80).map((k) => ({ ...k, name: holderName(k), role: isRole(k.holder), juice: j.get(k.of) })); })(),
+    whispers: (() => { const j = juiceMap(entries); const cal = calendarOf(chatId), today = clockOf(cal, entries).day;
+      const on = (d?: number) => (typeof d === "number" ? formatDate(cal, { day: d, minute: 0 }) : undefined);
+      return knowingsOf(entries).reverse().slice(0, 80).map((k) => ({ ...k, name: holderName(k), role: isRole(k.holder), juice: j.get(k.of),
+        ...(typeof k.arrives === "number" ? { sentOn: on(k.sent), arrivesOn: on(k.arrives), onWay: inTransit(k, today) } : {}) })); })(),
     // Rumours planted by the player (D-0045): where each really began, for the player's eyes only, and whether it can
     // still be taken back (nobody has passed it on yet).
     planted: (() => { const ks = knowingsOf(entries); return liveEntries(entries).filter((e) => e.kind === "rumour").map((e) => { const d = dataOf(e);
@@ -8126,13 +8163,29 @@ function untold(entries: ChronicleEntry[]): ChronicleEntry[] {
   const bad = new Set<string>();
   const held = (who: string, of: string) => `${who}\u0000${of}`;
   const gone = new Set<string>();
+  const home = homeFinder(entries);
+  // Where a role held it: the place on its own knowing of the thing (servants are the household where they heard it).
+  const roleAt = (who: string, of: string) => String(dataOf(liveEntries(entries).find((x) => x.kind === "knows" && x.subject === who && dataOf(x).of === of) ?? ({} as any)).at ?? "");
   for (const e of told) {
-    const from = String(dataOf(e).from ?? ""), to = e.subject!, of = String(dataOf(e).of ?? "");
+    const d = dataOf(e);
+    const from = String(d.from ?? ""), to = e.subject!, of = String(d.of ?? "");
     if (!from) continue;
-    const far = !isRole(from) && !isRole(to) && !!where(from) && !!where(to) && !samePlace(where(from), where(to));
-    const named = !isRole(from) && !isRole(to);
-    // Only between the named: a servant's word is where it is, and the old servants were not placed at all.
-    if ((named && listenerWeight(from, to, o, far) === 0) || gone.has(held(from, of))) { bad.add(e.id); gone.add(held(to, of)); }
+    let ok: boolean;
+    if (d.arrives !== undefined) ok = listenerWeight(from, to, o, true) > 0; // a letter: sent under the route rule
+    else {
+      // In person (I-W27): both known to be in one place. Unknown is not near — the washerwoman at the Red Keep and a
+      // lord the record places nowhere. A telling between the named with no place for one of them may still have been a
+      // letter before letters were recorded: allowed only where one could have been sent, to a place or a home.
+      const fromAt = isRole(from) ? roleAt(from, of) : where(from);
+      const toAt = isRole(to) ? fromAt : where(to);
+      const together = !!fromAt && !!toAt && samePlace(fromAt, toAt);
+      const named = !isRole(from) && !isRole(to);
+      ok = together ? (!named || listenerWeight(from, to, o, false) > 0)
+        : named && !!(toAt || home(to)) && listenerWeight(from, to, o, true) > 0;
+      // Records from before places counted at all — no place for anyone involved: judged as before.
+      if (!together && !fromAt && !toAt && !(isRole(to) && roleAt(to, of))) ok = !named || listenerWeight(from, to, o, false) > 0;
+    }
+    if (!ok || gone.has(held(from, of))) { bad.add(e.id); gone.add(held(to, of)); }
   }
   return told.filter((e) => bad.has(e.id));
 }
@@ -9008,6 +9061,7 @@ export async function censusTurn(chatId: string): Promise<{ found: number; read:
   const chat = db.query("SELECT persona_id, census FROM chats WHERE id = ?").get(chatId) as any;
   if (!chat) return { found: 0, read: 0 };
   const seen: Record<string, string> = (() => { try { return JSON.parse(chat.census || "{}"); } catch { return {}; } })();
+  retractHomes(chatId);
   const fresh = censusChanged(censusSources(chatId), seen).slice(0, 4);   // the rest next time
   if (!fresh.length) return { found: 0, read: 0 };
   const player = whoAmI(chat.persona_id)?.name ?? "";
@@ -9019,7 +9073,7 @@ export async function censusTurn(chatId: string): Promise<{ found: number; read:
   let asked: OffstageAnswer;
   try {
     asked = await askOffstage(conn, needsFoldedSystem(conn.model), CENSUS_SYSTEM, censusPrompt(fresh, known, player),
-      (x, th) => /PERSON\s*\||^\W*NONE\W*$/im.test(x + th), { reader: "the census" });
+      (x, th) => /(?:PERSON|HOME)\s*\||^\W*NONE\W*$/im.test(x + th), { reader: "the census" });
   } catch (e: any) {
     return { found: 0, read: 0, problem: e?.message || "Story World could not be reached." };
   }
@@ -9035,8 +9089,51 @@ export async function censusTurn(chatId: string): Promise<{ found: number; read:
     db.query("UPDATE chats SET census = ? WHERE id = ?").run(JSON.stringify(next), chatId);
   })();
   for (const f of found) resolveIdentity(chatId, f.name);
-  if (found.length) worldChanged(chatId);
+  // Homes the sources state (I-W27): a status entry each, from the census, with the source and words it rests on.
+  const homes = readHomes(answer, fresh);
+  if (homes.length) {
+    const entries = chronicleOf(chatId);
+    const have = statusOf(entries);
+    const add = homes.filter((h) => (have[h.name] as any)?.home?.title !== h.place)
+      .map((h) => normaliseChronicleEntry({ id: uid(), kind: "status", subject: h.name, field: "home", title: h.place, source: "steward",
+        visibility: "table", created_at: t++, data: { census: h.from.key, evidence: h.evidence } }));
+    if (add.length) copyChronicle(add, chatId);
+  }
+  if (found.length || homes.length) worldChanged(chatId);
   return { found: found.length, read: fresh.length };
+}
+
+/**
+ * Census homes whose source no longer says so (I-W27), undone — the home only: a place the story established, a home
+ * the story or the author gave, and everything learned or told meanwhile stay. Gossip routed by a withdrawn home is
+ * not erased; the rumour audit flags what can no longer have travelled. No model call: the words are looked for.
+ */
+function retractHomes(chatId: string): number {
+  const sources = new Map(censusSources(chatId).map((s) => [s.key, s.text]));
+  const norm = (x: string) => x.toLowerCase().replace(/[^a-z0-9' ]+/g, " ").replace(/\s+/g, " ").trim();
+  const gone = liveEntries(chronicleOf(chatId)).filter((e) => e.kind === "status" && e.field === "home" && dataOf(e).census
+    && !norm(sources.get(String(dataOf(e).census)) ?? "").includes(norm(String(dataOf(e).evidence ?? ""))));
+  const undo = db.query("UPDATE chronicle SET undone_at = ? WHERE id = ?"), t = now();
+  db.transaction(() => { for (const e of gone) undo.run(t, e.id); })();
+  if (gone.length) worldChanged(chatId);
+  return gone.length;
+}
+
+/**
+ * Reads the whole background again (the explicit per-chat refresh, I-W27): forgets which sources were read, so each
+ * is read once more for who it names and where they live. Never automatic: only the author's "Build from this chat's
+ * history" asks for it. A few calls at most.
+ */
+async function refreshCensus(chatId: string): Promise<{ found: number; read: number; problem?: string }> {
+  db.query("UPDATE chats SET census = '{}' WHERE id = ?").run(chatId);
+  const total = { found: 0, read: 0 } as { found: number; read: number; problem?: string };
+  for (let i = 0; i < 4; i++) {
+    const r = await censusTurn(chatId);
+    total.found += r.found; total.read += r.read;
+    if (r.problem) { total.problem = r.problem; break; }
+    if (!r.read) break;
+  }
+  return total;
 }
 
 /**
@@ -9155,7 +9252,10 @@ api.post("/chats/:id/steward/history", async (c) => {
     total.proposed += r.proposed;
     if (r.problem) total.failed++;
   }
-  return c.json({ ...total, unread: Math.max(0, all.length - total.runs * STRETCH), ...chronicleState(chatId) });
+  // And the background, read again from the start too: who the cards, persona and lore name, and where they live
+  // (I-W27). This is the census's only refresh; it never reruns on its own beyond a changed source.
+  const census = await refreshCensus(chatId).catch((e: any) => ({ found: 0, read: 0, problem: e?.message || "" }));
+  return c.json({ ...total, census, unread: Math.max(0, all.length - total.runs * STRETCH), ...chronicleState(chatId) });
 });
 
 /**

@@ -58,9 +58,10 @@ const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n
 
 /**
  * What the tracker keeps for each person. Fixed, so a model cannot invent a
- * sixth thing to track, and named for what a reader would call them.
+ * seventh thing to track, and named for what a reader would call them. `home` is where someone usually lives
+ * (I-W27): an address and a default, never where they are — `location` alone says that.
  */
-export const STATUS_FIELDS = ["physical", "mental", "clothes", "location", "inventory"] as const;
+export const STATUS_FIELDS = ["physical", "mental", "clothes", "location", "inventory", "home"] as const;
 export type StatusField = (typeof STATUS_FIELDS)[number];
 export type Kind = (typeof KINDS)[number];
 

@@ -438,3 +438,26 @@ One ledger: `agenda` chronicle entries, read by `agendasOf` (an aim, then `{of, 
 
 `HEARTH_MARKERS` in `src/presets.ts` (part of `MARKERS`, not of `DEFAULT_BLOCKS`). In the prompt assembly in `src/index.ts`, the head loop leaves a placeholder for each placed marker, and `placeHearth(marker, text, label)` fills it for the tale/Story World, roster and scene. Unfilled placeholders are stripped. A switched-off or after-history marker falls back to the after-transcript block. Client: `HEARTH_MARKER_LABEL`, `markerLabel()`, and `#addBlockBtn` → `popMenu` in `public/app.js`. A popMenu is exempt from `closeAllMenus` and from the drawer's click-away.
 
+
+## Whereabouts (I-W27, D-0050)
+
+Where a person is, where they live, and whether they are in the scene are three separate things. **Current or last-known location** is the Steward's `status/location` entry, read by `placeFinder`. **Home** is a `status/home` entry (`STATUS_FIELDS` in `chronicle.ts`) that is never presence. **Presence** is `presenceOf` (A17).
+- **Home's producers.** The Steward's STATUS line, only when the story says the person lives or has moved there; a title, a birthplace or held lands are not a home. The census `HOME` line (`readHomes` in `census.ts`) needs a sourced quote of at least three words that names the person, names a place and contains a residence word. It is written with `source "steward"` and `data.census`. The user can set it from the "Lives at" field in Character settings (`message_id` null, so deleting a message never removes it). `retractHomes` undoes only census homes whose quote is no longer in their source. A location established some other way, and a home the user set, are never touched.
+- **Census refresh.** The census never runs again by itself. "Build from this chat's history" (`POST /steward/history`) ends with `refreshCensus`, which resets `chats.census` and reads it again, at most four turns.
+- **Telling** (`whispers.ts`). `routeTo(holder, here, to)` returns near, letter(days) or none:
+  - In person needs both people placed at one place.
+  - An unknown place is never near.
+  - A role (an unnamed teller) never writes. It tells in person only where it is placed.
+  - A letter goes to the recipient's place, else their home, else nowhere. It takes 0 days within one house, otherwise the Offstage news travel time for that pair (`travelDays`) or `LETTER_DAYS` = 3.
+  - `listenerWeight`'s far rule is correspondence, not rank: both people named, `near >= 30`, and a strong tie (`near >= 70`, kin with `near >= 50`, or travelling together).
+- **Letters.** A knowing carries `sent` and `arrives`. `inTransit` knowings are not spread onward. `knowingsOf(entries, today)` hides them from every reader: the scene brief, the Offstage view and scene rumours. The ledger shows them as "a letter on its way, sent X, arrives Y". Receiving a letter does not bring it into the scene; that is still the Offstage invitation (D-0047).
+- **Clues.** A clue at an unknown place has no finder. A clue tied to an established household can be found by that household's servant.
+- **Witnesses.** A named witness is recorded only when both the actor's place and the witness's place are known and the same.
+- **Offstage prompt.** `whereaboutsLine` adds one of three lines:
+  - "Where they are: at X", or "last known at X, as of D; not certain" for a dated location, which never expires;
+  - "They live at H … not proof they are there";
+  - "Do not place them, or anyone of theirs, near {player}".
+
+  The ripple marks each actor "(at X)", "(whereabouts not on record; lives at H)" or "(whereabouts unknown)".
+- **Audit.** `untold()` in the ledger flags old knowings that break these routes, such as the washerwoman who told Lord Emeric. It never removes them; history is preserved.
+- **Swipe, edit and branch.** All of these are chronicle entries, so a swipe or edit retracts them through `asIfUnsaid` and the message's undo. A branch reads its own messages.
