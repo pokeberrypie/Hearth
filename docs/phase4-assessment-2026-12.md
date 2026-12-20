@@ -227,3 +227,22 @@ Each step is its own reviewable commit. Steps 1–3 make no model calls.
 - (a) The §5.1 Offstage ruling.
 - (b) Sign-off on the §5.2 line-format change.
 - (c) Whether the §4.4 speaker-selection residue is Phase 4 or later.
+
+## 8 · Completion run, 20 December (after the author's rulings A–C and 1–6)
+
+**Implemented and pushed:** D-0041 (Offstage output reliability), D-0042 (timescales), D-0043 (interpreting gossip), D-0044 (doers apart from watchers; met NPCs asked WHO), D-0045 (planted and dialogue-seeded rumours), D-0046 (narrator turns as prose), plus the aims rulings (desire, not plan; a lifelong desire beside tasks). Full suite 1819 pass, 0 fail; tsc clean. Speaker selection (ruling C) deferred; the storyteller's own handling of initiative and silence is unchanged.
+
+**Live acceptance** (disposable copy `live4`, NanoGPT `z-ai/glm-5.3-flash`, servers started by `scripts/test-server.sh`, each restart at the commit under test, clean tree). Tokens over the whole run: replies 10 calls, 6,349 out / 126,485 read; Steward 10, 5,307 / 32,080; Offstage 6 days, 11,320 / 54,225. Cost not reported per call (the provider reported 0 USD earlier).
+
+| Criterion | Result | Kind |
+|---|---|---|
+| Witnessed event → gossip → carrier met → storyteller uses it, with consequence | **Met** for a planted rumour: planted with a stable boy at the Hightower kitchen yard, claimed from Lord Mace; rated 3 ("a Lannister caught in a midnight tryst"); the boy told a page, who embellished it into Lord Mace having seen it "with his own eyes"; on a neutral turn ("Yvenna lingers in the kitchen yard") the storyteller had two pages whisper it unprompted, and Arys reacted: "a rumor with a witness is a sword… lies do not stay bought, my lady. They breed." It also noted it was not what she had planted. | Observed (transcript, ledger, server log) |
+| Witness recorded apart from the act | Mechanism in place and observed in the record (events now carry doers and hearers; a maid told at the well holds the words she heard). A cast witness spreading what they saw onward was not observed in this run. | Observed partly; route-tested |
+| Entertaining gossip from circumstance | Observed: "like a lovesick hound… the Kingsguard gone to door-keeping" (a sharp-tongued guard to Lord Leyton); "if that knight wasn't Ser Jaime himself… I'm a fish" (a doubtful maid to Lord Mace, kept as a guess). No absurd leap built from unrelated observations seen yet. | Observed |
+| Planted rumour never fact; origin hidden | No event or claimed-source knowing written; the origin only in the ledger; the storyteller did not attribute it to Yvenna. | Observed + route-tested |
+| Dialogue-seeded rumour | Yvenna's corset claim to a maid: the maid holds it with the words at the yard. Her dice-debt claim to the thin man was lost (fixed afterwards: example line, head-word matching). | Observed (after two fixes) |
+| Character agency | Lord Mace wrote to his wool-factor asking what the Hightower household says; Jaime left the yard before dawn, which the story then used. | Observed |
+| Ambition continuity | Soon aims set and lapsed with the scenes; promises written from the story. | Observed |
+| Lifelong desire recorded, kept through frustration | **Unmet.** The causes were traced and fixed (see `issues.md`): the Steward filed it as a mood and a bond; the daily reading dropped any new goal for someone with a task. Not shown live: by the time the fixes ran, the confession lay outside what either reading is given. | Route-tested only |
+
+**Findings left open:** the cast's wants marked Arys's promise "ask again" achieved as soon as it was asked (the answer is still owed); role holders' place is still unknown for witnesses recorded before the actor's place was on record (D-0031, as designed).
