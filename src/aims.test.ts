@@ -246,3 +246,127 @@ describe("the daily reading of what the cast want", () => {
     expect(asked).not.toContain("Earlier, since yesterday");
   });
 });
+
+// ---- Timescales across both writers (author's ruling B, 20 Dec; D-0042) ------------------------------------------
+describe("short-term, long-term and lifelong aims keep their meaning in every writer", () => {
+  const OATH = "see House Lannister answer for Elia";
+  /** The number the Steward was shown the lifelong aim under. */
+  const lifeNo = () => (new RegExp(`(\\d+)\\. ${A}: ${OATH}`).exec(stewardAsked()) ?? [])[1];
+  function lifelong(id = "aim-life", who = A, goal = OATH) {
+    db.query("INSERT INTO chronicle (id, chat_id, kind, subject, title, source, visibility, created_at, data) VALUES (?, ?, 'agenda', ?, ?, 'offstage', 'private', 3, ?)")
+      .run(id, CH, who, goal, JSON.stringify({ horizon: "lifelong" }));
+  }
+
+  test("the Steward is shown each aim's timescale and the lifelong standard", async () => {
+    seed("story", { steward_on: "1" });
+    lifelong();
+    await stewardTurn(CH);
+    const asked = stewardAsked();
+    expect(asked).toContain(`${A}: ${OATH} (lifelong)`);
+    expect(asked).toContain(`${A}: ${LETTER} (goal)`);
+    expect(asked).toContain("soon (this moment or scene)");
+    expect(asked).toContain("Frustration, doubt, a setback, reluctance");
+  });
+
+  test("the Steward cannot end a lifelong aim on a quote of frustration — but can on a lasting reason", async () => {
+    seed("story", { steward_on: "1" });
+    lifelong();
+    reply("a", A, "*Arys slumps on the bench.* I am too tired for vengeance tonight. Let Elia's ghost wait.", "r3");
+    stewardAnswer = "NONE";
+    await stewardTurn(CH);
+    const n = lifeNo();
+    expect(n).toBeTruthy();
+    readAgain(); sent = [];
+    stewardAnswer = `AIM | dropped | ${n} | he gives it up | "I am too tired for vengeance tonight"`;
+    await stewardTurn(CH);
+    expect(await statusOf("aim-life")).toBe("active");
+    // A real change: he swears his life to a new cause, before witnesses, renouncing the old.
+    reply("a", A, "*Arys kneels before the septon.* Before the Seven I renounce my oath of vengeance. Elia would not want blood; I will spend my life guarding Yvenna instead.", "r4");
+    readAgain();
+    stewardAnswer = `AIM | dropped | ${n} | he renounces vengeance before the Seven for a new life's purpose | "Before the Seven I renounce my oath of vengeance"\nAIM | new | 2 | guard Yvenna all his life | lifelong | his renounced oath given a new cause | "I will spend my life guarding Yvenna instead"`;
+    await send(`/api/chats/${CH}/steward/now`, "POST", {});
+    expect(await statusOf("aim-life")).toBe("dropped");
+    const next = entries().find((e) => e.kind === "agenda" && e.source === "steward" && e.title === "guard Yvenna all his life");
+    expect(JSON.parse(next.data)).toMatchObject({ horizon: "lifelong" });
+  });
+
+  test("an ordinary aim still ends on the story's words alone, and the older line forms are still read", async () => {
+    seed("story", { steward_on: "1" });
+    reply("a", A, "*Arys presses the sealed letter into Lord Leyton's own hand.*", "r3");
+    stewardAnswer = `AIM | achieved | 1 | "Arys presses the sealed letter into Lord Leyton's own hand"\nAIM | new | 2 | find the rider who followed them | he saw the man twice | "Arys presses the sealed letter"`;
+    await stewardTurn(CH);
+    expect(await statusOf("aim-arys")).toBe("achieved");
+    const row = entries().find((e) => e.kind === "agenda" && e.source === "steward" && e.title === "find the rider who followed them");
+    expect(JSON.parse(row.data)).toMatchObject({ horizon: "goal" });
+  });
+
+  test("the daily reading holds the same standard, and gives a new goal its timescale", async () => {
+    seed("story", { offstage_level: "balanced" });
+    lifelong();
+    wantsAnswer = `DROPPED | ${A} | ${OATH} | he is weary and doubts it tonight\nGOAL | ${J} | reach Oldtown before the wedding | soon | the gates close at dusk`;
+    await castWantsOf(CH);
+    expect(await statusOf("aim-life")).toBe("active");
+    const asked = JSON.stringify(sent.find((b) => JSON.stringify(b.messages).includes("say what each of its people wants"))?.messages ?? "");
+    expect(asked).toContain(`${OATH} (lifelong)`);
+    expect(asked).toContain("Frustration, doubt, a setback, reluctance");
+    // A new goal's timescale, as the daily reading and the stir both read it; the older form still read.
+    const { stirGoals } = await import("./index");
+    const read = stirGoals(`GOAL | ${B} | reach Oldtown before the wedding | soon | the gates close at dusk\nGOAL | ${G} | replant the old forest | the old trees are gone`,
+      { player: "Yvenna Hightower", dead: new Set(), active: [] });
+    expect(read).toEqual([
+      { who: B, goal: "reach Oldtown before the wedding", why: "the gates close at dusk", horizon: "soon" },
+      { who: G, goal: "replant the old forest", why: "the old trees are gone", horizon: "goal" }]);
+  });
+
+  test("the storyteller is told which aims are lifelong", async () => {
+    seed("story");
+    lifelong();
+    const p = await prompt("a");
+    expect(drives(p)).toContain(`${A}'s lifelong aim`);
+    expect(drives(p)).toContain(`${A}'s aim`);
+  });
+
+  test("rollback: a swipe that takes back the words takes back the Steward's lifelong change with them", async () => {
+    seed("story", { steward_on: "1" });
+    lifelong();
+    reply("a", A, "*Arys kneels.* Before the Seven I renounce my oath of vengeance, and give my life to a new cause.", "r3");
+    stewardAnswer = "NONE";
+    await stewardTurn(CH);
+    const n = lifeNo();
+    readAgain();
+    stewardAnswer = `AIM | dropped | ${n} | he renounces vengeance before the Seven for good | "Before the Seven I renounce my oath of vengeance"`;
+    await stewardTurn(CH);
+    expect(await statusOf("aim-life")).toBe("dropped");
+    db.query("UPDATE messages SET swipes = ? WHERE id = 'r3'").run(JSON.stringify(["*Arys kneels.* Before the Seven I renounce my oath of vengeance, and give my life to a new cause.", "*Arys says nothing, and polishes his sword.*"]));
+    await send("/api/messages/r3/swipe", "POST", { index: 1 });
+    expect(await statusOf("aim-life")).toBe("active");
+  });
+});
+
+describe("the shared standard itself", () => {
+  test("mayEnd: only lifelong aims are held to more", async () => {
+    const { mayEnd } = await import("./horizon");
+    expect(mayEnd("goal", "abandoned", "")).toBe(true);
+    expect(mayEnd("soon", "abandoned", "")).toBe(true);
+    expect(mayEnd("lifelong", "abandoned", "")).toBe(false);
+    expect(mayEnd("lifelong", "abandoned", "he is frustrated with it")).toBe(false);
+    expect(mayEnd("lifelong", "abandoned", "he renounces it", "not tonight")).toBe(false);
+    expect(mayEnd("lifelong", "abandoned", "he renounces it before the Seven for good")).toBe(true);
+    expect(mayEnd("lifelong", "achieved", "the Mountain is dead by his hand")).toBe(true);
+    expect(mayEnd("lifelong", "achieved", "")).toBe(false);
+  });
+
+  test("an Offstage day: giving up a lifelong aim for a bad day is a quiet day; new goals carry a timescale", async () => {
+    const { readDecision, rule } = await import("./offstage");
+    const goals = [{ id: "g1", who: A, goal: OATHX, why: "", horizon: "lifelong" }];
+    const tired = readDecision("CHOOSE | ABANDON | he is weary of vengeance tonight\nACT | drinks alone | easy | none");
+    expect(rule(tired, { who: A, player: "Yvenna Hightower", protection: "fair", goals }).abandons).toBe("");
+    const real = readDecision("CHOOSE | ABANDON | vengeance cost him his brother, and he renounces it for good before the Seven\nACT | burns the list of names | easy | none");
+    expect(rule(real, { who: A, player: "Yvenna Hightower", protection: "fair", goals }).abandons).toBe("g1");
+    const g = readDecision("CHOOSE | it | x\nACT | writes to Sunspear | easy | none\nGOAL | win Dornish friends | goal | they hate the Lannisters too");
+    expect(g.goal).toMatchObject({ goal: "win Dornish friends", horizon: "goal", why: "they hate the Lannisters too" });
+    const old = readDecision("CHOOSE | it | x\nACT | writes | easy | none\nGOAL | win Dornish friends | they hate the Lannisters too");
+    expect(old.goal).toMatchObject({ horizon: "goal", why: "they hate the Lannisters too" });
+  });
+});
+const OATHX = "see House Lannister answer for Elia";

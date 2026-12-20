@@ -31,6 +31,7 @@
  * Pure: calling the model and storing what survives is index.ts's business.
  */
 
+import { HORIZON_PICK, HORIZON_RULE, LIFELONG_RULE, horizonOf, mayEnd } from "./horizon";
 import { fielded } from "./fields";
 import { later, readSpan, type Calendar, type Moment } from "./calendar";
 import { BOND_STEP, STATUS_FIELDS, type StatusField } from "./chronicle";
@@ -73,7 +74,7 @@ export type Claim =
    * An aim moved by the story itself (D-0038): one held already achieved or dropped, by its id; or a new one taken up
    * openly by one of the chat's own characters. The same agenda entries the Offstage keeps.
    */
-  | { kind: "aim"; change: "achieved" | "dropped" | "new"; subject: string; aim?: string; goal?: string; why?: string; evidence: string; message_id: string };
+  | { kind: "aim"; change: "achieved" | "dropped" | "new"; subject: string; aim?: string; goal?: string; why?: string; horizon?: string; evidence: string; message_id: string };
 
 export type Dropped = { line: string; why: string };
 
@@ -117,7 +118,7 @@ export type Options = {
    * Aims (D-0038): those held now, numbered in this order, and who may take up a new one — the chat's own characters.
    * Absent, nothing about aims is asked.
    */
-  aims?: { id: string; who: string; goal: string }[];
+  aims?: { id: string; who: string; goal: string; horizon?: string }[];
   aimHolders?: string[];
 };
 
@@ -180,8 +181,8 @@ export function stewardSystem(o: Options = { tracking: true }): string {
     ...(o.world ? ['PLACE | where the scene is now, in a few words | "the exact words from the story that show it"'] : []),
     ...(o.presence?.length ? ['WHO | person number | here or away | "the exact words from the story that show it"', "WHO | person number | unsure"] : []),
     ...(o.aimHolders?.length ? [
-      ...(o.aims?.length ? ['AIM | achieved or dropped | aim number | "the exact words from the story that show it"'] : []),
-      'AIM | new | person number | what they now mean to bring about, in a few words | why, from where they stand | "the exact words from the story that show it"',
+      ...(o.aims?.length ? ['AIM | achieved or dropped | aim number | why it is over, in a few words | "the exact words from the story that show it"'] : []),
+      `AIM | new | person number | what they now mean to bring about, in a few words | ${HORIZON_PICK.replace(/^how far ahead it looks: /, "")} | why, from where they stand | "the exact words from the story that show it"`,
     ] : []),
     ...(o.world && o.factions?.length ? ['STANDING | a faction already known | + or - | "the exact words from the story that show it"'] : []),
     ...(o.scene ? ['SCENE | done | "the exact words from the story that show the planned scene has reached its end"'] : []),
@@ -204,7 +205,7 @@ export function stewardSystem(o: Options = { tracking: true }): string {
     ...(o.presence?.length ? [`- WHO for each of these, once, by their number: ${o.presence.join(", ")}. here only if this part of the story shows them physically in the scene with the player at its end — seen, speaking or acting there; away if it shows them somewhere else, or leaving; unsure, with no quote, if it does not show where they are. Being spoken to, written to, called for, looked for or remembered is not being here.`] : []),
     ...(o.presence?.length && o.narrator ? [`- ${o.narrator} also narrates this story: telling it, describing a place, or speaking for other people is not ${o.narrator} being there. here only if the story shows ${o.narrator} themself, as a person, in the scene.`] : []),
     ...(o.aimHolders?.length ? [
-      `- AIM only when this part of the story plainly shows it. Most parts change no aim: write none rather than guess.${o.aims?.length ? ` achieved when one of these aims has come to pass in the story; dropped when it can no longer happen or its holder plainly gives it up: ${o.aims.map((a, i) => `${i + 1}. ${a.who}: ${a.goal}`).join("; ")}.` : ""}`,
+      `- AIM only when this part of the story plainly shows it. Most parts change no aim: write none rather than guess.${o.aims?.length ? ` achieved when one of these aims has come to pass in the story; dropped when it can no longer happen or its holder plainly gives it up: ${o.aims.map((a, i) => `${i + 1}. ${a.who}: ${a.goal} (${a.horizon || "goal"})`).join("; ")}. ${HORIZON_RULE}` : ""} A new aim says ${HORIZON_PICK}. ${LIFELONG_RULE}`,
       `- AIM new only when one of these people openly takes up a lasting purpose of their own in this part — something they will work toward over days, not a feeling, a mood or one act: ${o.aimHolders.join(", ")}. Never for a purpose an aim of theirs already covers, and never invented to have something to say. At most two AIM lines.`,
     ] : []),
     ...(o.world && o.factions?.length ? ["- STANDING when the player's own deeds or words clearly raise (+) or lower (-) how a listed faction regards them: a favour done, an insult given, a promise to it kept or broken. Not other people's standing, not mere feelings of one member."] : []),
@@ -336,7 +337,7 @@ export type Parsed = {
   standing: { faction: string; way: string; evidence: string }[];
   place: { where: string; evidence: string }[];
   who: { who: string; state: string; evidence: string }[];
-  aims: { change: string; ref: string; goal: string; why: string; evidence: string }[];
+  aims: { change: string; ref: string; goal: string; why: string; evidence: string; horizon?: string }[];
   none: boolean;
   dropped: Dropped[];
   /** Lines that were not findings at all — chatter, headings — counted, not judged. */
@@ -381,9 +382,13 @@ export function parseAnswer(raw: string): Parsed {
       const place = middle.length && /^(here|present|in the scene|away|elsewhere|absent|offstage)$/i.test(middle[middle.length - 1].trim()) ? middle.pop()!.trim() : "";
       out.people.push({ name: first, who: middle.join(" "), here: /^(here|present|in the scene)$/i.test(place), evidence });
     } else if (kind === "aim") {
-      // "AIM | achieved | 2 | quote" or "AIM | new | 3 | what | why | quote".
+      // "AIM | achieved | 2 | why | quote" or "AIM | new | 3 | what | horizon | why | quote" — the older forms, with no
+      // why on an end or no horizon on a new aim, are still read (D-0042).
       if (parts.length < 4) { out.dropped.push({ line: original.trim(), why: "an AIM line needs a change, a number, and a quote" }); continue; }
-      out.aims.push({ change: first.toLowerCase(), ref: unquote(parts[2]), goal: parts.length > 4 ? unquote(parts[3]) : "", why: parts.length > 5 ? unquote(parts.slice(4, -1).join(" ")) : "", evidence });
+      const rest = parts.slice(4, -1).map(unquote);
+      const horizon = rest.length ? horizonOf(rest[0]) : null;
+      out.aims.push({ change: first.toLowerCase(), ref: unquote(parts[2]), goal: parts.length > 4 ? unquote(parts[3]) : "",
+        why: (horizon ? rest.slice(1) : rest).join(" "), evidence, ...(horizon ? { horizon } : {}) });
     } else if (kind === "who") {
       if (parts.length < 4) { out.dropped.push({ line: original.trim(), why: "a WHO line needs a person, here or away, and a quote" }); continue; }
       out.who.push({ who: first, state: unquote(parts[2]).trim().toLowerCase(), evidence });
@@ -784,7 +789,7 @@ export function checkAnswer(
       : /^(new|takes up|taken up|begins?|started?|adopted|added)$/.test(a.change) ? "new" : null;
     if (!change) { dropped.push({ line, why: "not achieved, dropped or new" }); continue; }
     if (aimLines >= 2) { dropped.push({ line, why: "more aims than allowed in one go" }); continue; }
-    let subject = "", aim: string | undefined, goal: string | undefined, why: string | undefined;
+    let subject = "", aim: string | undefined, goal: string | undefined, why: string | undefined, horizon: string | undefined;
     if (change === "new") {
       const person = whoIs(a.ref, people);
       if (!person || !o.aimHolders.includes(person.name)) { dropped.push({ line, why: "not one of those who may take up an aim" }); continue; }
@@ -792,19 +797,27 @@ export function checkAnswer(
       if (words(goal).length < 2) { dropped.push({ line, why: "no aim given" }); continue; }
       if (aimed.has(`new:${person.name}`)) { dropped.push({ line, why: "two new aims for one person" }); continue; }
       subject = person.name; why = a.why.replace(/\s+/g, " ").trim().slice(0, 300);
+      horizon = a.horizon ?? "goal";
       aimed.add(`new:${person.name}`);
     } else {
       const n = Number(String(a.ref).replace(/[^\d]/g, ""));
       const held = Number.isInteger(n) && n >= 1 ? o.aims?.[n - 1] : undefined;
       if (!held) { dropped.push({ line, why: "not one of the aims listed" }); continue; }
       if (aimed.has(held.id)) { dropped.push({ line, why: "the same aim twice" }); continue; }
+      // The same standard as the Offstage's judge (D-0042): a lifelong aim ends only with a reason that changes the person,
+      // never on a quote of frustration or reluctance alone. Not enough: the aim stays.
+      const reason = a.goal || a.why;
+      if (!mayEnd(held.horizon, change === "achieved" ? "achieved" : "abandoned", reason, a.evidence)) {
+        dropped.push({ line, why: "a lifelong aim needs a lasting reason to end" }); continue;
+      }
+      why = reason.replace(/\s+/g, " ").trim().slice(0, 300);
       subject = held.who; aim = held.id;
     }
     const at = findEvidence(a.evidence, passages);
     if (!at) { dropped.push({ line, why: "the quote is not in the story" }); continue; }
     if (aim) aimed.add(aim);
     aimLines++;
-    claims.push({ kind: "aim", change, subject, aim, goal, why, evidence: a.evidence, message_id: at });
+    claims.push({ kind: "aim", change, subject, aim, goal, why, evidence: a.evidence, message_id: at, ...(horizon ? { horizon } : {}) });
   }
 
   return { claims, dropped, none: p.none && !claims.length, noise: p.noise };

@@ -25,6 +25,7 @@
  */
 import { fielded, hasName, nameWords } from "./fields";
 import { clip } from "./chronicle";
+import { HORIZON_PICK, LIFELONG_RULE, horizonOf, mayEnd } from "./horizon";
 
 export const LEVELS = ["off", "balanced", "dynamic"] as const;
 export type Level = (typeof LEVELS)[number];
@@ -69,7 +70,7 @@ export function daysIn(text: string): number | null {
 const ECHO = /^(how word of it would reach[^—–:-]*|what they would hear[^—–:-]*|in how many days[^—–:-]*)[—–:-]+\s*/i;
 
 /** One goal someone is pursuing. */
-export type Agenda = { id: string; who: string; goal: string; why: string };
+export type Agenda = { id: string; who: string; goal: string; why: string; horizon?: string };
 
 /** Everything one person is allowed to know when they decide. Nothing else goes in. */
 export type View = {
@@ -125,7 +126,7 @@ export const OFFSTAGE_SYSTEM = [
   "CLUE | a trace it could leave, whether or not it works: something someone could find or notice that points toward who was behind it",
   "WITNESS | who might have seen it — someone in the story by name, or a role like a kitchen maid | what they saw, as they saw it",
   "THREAD | open or advance or complicate or settle | its name | what changed, in a few words",
-  "GOAL | a new goal, only if they take one up | why",
+  `GOAL | a new goal, only if they take one up | ${HORIZON_PICK.replace(/^how far ahead it looks: /, "")} | why`,
   "DONE | the goal this finishes, as it is listed | how it came about, in a few words",
   "REACHES | how word of it would reach the player's character where they are — a raven, a rider, travellers' talk, a change they would run into | what they would hear, in a sentence | in how many days",
   "PLAN | the number of a planned scene, if one is listed | supports or complicates or conflicts | how, in a few words",
@@ -142,6 +143,7 @@ export const OFFSTAGE_SYSTEM = [
   "- PLAN only if a plan is listed and what they do bears on it: supports (it makes the scene likelier or possible), complicates (an obstacle, or the scene will play differently), conflicts (the scene cannot happen as written). Never choose what they do because of the plan.",
   "- NOTHING when they simply live their day: then ACT is the ordinary thing they do, easy, none, and there is no SEEN or FACT.",
   "- ABANDON when they give up a goal because it is costing them more than it is worth: then name the goal in the why.",
+  `- Each goal listed says how far ahead it looks. ${LIFELONG_RULE}`,
   "- DONE only when what they do today, if it works, finishes one of the goals listed for them — the thing itself achieved, not a step toward it.",
   "- REACHES only when what they do, if it works, would be talked of or felt beyond the room — an arrest, a decree, a death, a marriage, a march, a bounty, a fall from favour. Leave it out for what stays quiet. What they would hear is only what a messenger or a stranger could know: never who was secretly behind it. The days are how long it would take to travel to where the player's character is.",
   "- When what they do lands on the player's character or the people with them — sent after them, aimed at their name, their home, their marriage, their friends — REACHES is the thing itself arriving where they are, as it would begin in a scene: riders at the gate, a letter of summons, a host who has heard and greets them coldly. Its days are until it gets there. Never say how the player's character answers it.",
@@ -156,7 +158,7 @@ export function offstagePrompt(v: View): string {
     `Today in the story: ${v.today}`,
     part("How they are now:", v.state),
     part("How they feel about people:", v.feelings),
-    v.goals.length ? part("What they want:", v.goals.map((g) => `${g.goal}${g.why ? ` — ${g.why}` : ""}`))
+    v.goals.length ? part("What they want:", v.goals.map((g) => `${g.goal} (${g.horizon || "goal"})${g.why ? ` — ${g.why}` : ""}`))
       : v.lastAim ? `What they were after is over: ${v.lastAim.goal} — ${v.lastAim.status === "achieved" ? "it came to pass" : v.lastAim.status === "abandoned" ? "they gave it up" : "it ended"}${v.lastAim.how ? ` (${v.lastAim.how})` : ""}. Someone who wanted that does not stop wanting: decide, from who they are and what they now know, what they turn to next — what that outcome opens up for them, or leaves undone — and take it up with a GOAL line.`
       : "Nobody has set them an aim. Decide from who they are and what they know what they want now — on most days, nothing out of the ordinary. If they set themselves something that will take more than a day, take it up with a GOAL line.",
     part("What they know (and only this):", v.known),
@@ -187,7 +189,7 @@ export type Decision = {
   seen: string;
   fact: string;
   clue: string;
-  goal: { goal: string; why: string } | null;
+  goal: { goal: string; why: string; horizon?: string } | null;
   /** A goal of theirs this would finish, if it works. */
   done: { goal: string; how: string } | null;
   /** How word of it would reach the player's character, if it works: by what, what they hear, in how many days. */
@@ -243,7 +245,11 @@ export function readDecision(raw: string): Decision {
       const rel = parts[2].toLowerCase();
       const relation = /^conflict|imposs|prevent/.test(rel) ? "conflicts" : /^complicat|hinder|obstacle/.test(rel) ? "complicates" : /^support|help|enable/.test(rel) ? "supports" : null;
       if (n > 0 && relation) d.plan.push({ n, relation, how: parts.slice(3).join(" | ") });
-    } else if (key === "GOAL" && parts[1] && !saysNothing(parts[1])) d.goal = { goal: parts[1], why: parts.slice(2).join(" | ") };
+    } else if (key === "GOAL" && parts[1] && !saysNothing(parts[1])) {
+      // "GOAL | what | horizon | why" (D-0042), or the older "GOAL | what | why".
+      const horizon = parts.length > 3 ? horizonOf(parts[2]) : null;
+      d.goal = { goal: parts[1], why: parts.slice(horizon ? 3 : 2).join(" | "), horizon: horizon ?? "goal" };
+    }
     else if ((key === "DONE" || key === "ACHIEVED" || key === "ACCOMPLISHED") && parts[1] && !saysNothing(parts[1])) d.done = { goal: parts[1], how: parts.slice(2).join(" | ") };
     else if (key === "REACHES" || key === "NEWS" || key === "WORD") {
       // Read whichever order it came in: the travel time is whichever field reads as one, wherever the model put
@@ -279,7 +285,7 @@ export type Ruling = {
   fact: string;
   /** What the attempt could leave behind that points to them — the one deliberate clue. Whether it is left is rolled apart from whether it works: see traceOf. */
   clue: string;
-  goal: { goal: string; why: string } | null;
+  goal: { goal: string; why: string; horizon?: string } | null;
   /** What they do to the story's unresolved matters. Matched against the real threads, and kept, in the run. */
   threads: ThreadMove[];
   /** How it bears on the author's plan. Matched against the scenes listed, in the run. */
@@ -352,7 +358,9 @@ export function rule(d: Decision, o: { who: string; player: string; protection: 
   if (r.difficulty === "easy") r.clue = "";
   if (d.kind === "abandon") {
     const target = o.goals.find((g) => words(d.why + " " + d.choice).some((w) => w.length > 3 && words(g.goal).includes(w))) ?? (o.goals.length === 1 ? o.goals[0] : undefined);
-    if (target) r.abandons = target.id;
+    // A lifelong aim is not given up for a bad day (D-0042): the day still happens, the aim stays.
+    if (target && !mayEnd(target.horizon, "abandoned", d.why, d.choice)) { notes.push("would give up a lifelong aim without a lasting reason"); r.kind = "nothing"; }
+    else if (target) r.abandons = target.id;
     else { notes.push("gave up a goal it could not name"); r.kind = "nothing"; }
   }
   // Finished, if it works: one of their own goals, named so it can be found — by its words, or the only one they have.
@@ -360,7 +368,8 @@ export function rule(d: Decision, o: { who: string; player: string; protection: 
     const said = words(d.done.goal);
     const target = o.goals.find((g) => said.filter((w) => w.length > 3 && words(g.goal).includes(w)).length >= Math.min(2, said.filter((w) => w.length > 3).length))
       ?? (o.goals.length === 1 ? o.goals[0] : undefined);
-    if (target) { r.achieves = target.id; r.how = clip(d.done.how, 500); }
+    if (target && !mayEnd(target.horizon, "achieved", d.done.how)) notes.push("said it fulfilled a lifelong aim without saying how");
+    else if (target) { r.achieves = target.id; r.how = clip(d.done.how, 500); }
     else notes.push("said it finished a goal it could not name");
   }
   // Only ever their own actions: a line that puts words or deeds in the player's mouth is not a decision of theirs.

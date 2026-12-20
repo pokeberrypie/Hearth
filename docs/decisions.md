@@ -382,3 +382,16 @@ Carefulness already existed under the name `discretion` (how cautiously someone 
 
 **Why not the alternatives.** Keeping the immediate retry doubles the cost of every failing person, the thing the author ruled out. A per-reader allowance would learn the same model's needs nine times over. A separate setting key for the Offstage's learned room would split one fact about a model in two.
 
+### D-0042 · One timescale standard for every writer of the shared agenda · Implementation (A15 I-W14 / P4-14 × A18 P4-20; author's ruling B of 20 Dec)
+
+**What.** The existing `agenda` entries and `data.horizon` (D-0024) stay the one store. `src/horizon.ts` now holds the shared standard: `HORIZON_PICK` (soon, promise, goal, lifelong, as each writer is asked), `LIFELONG_RULE` (a lifelong aim ends only on something that changes the person; frustration, doubt, a setback, reluctance, a delay keep it; when it does change, end it with why and give the new one) and `mayEnd(horizon, change, reason, quoted)` (only lifelong is held to more: any end needs a reason of three or more words; giving it up needs one, and a quote, without a for-now marker). Every writer uses them, in its existing call:
+- **The Steward:** shown each aim's horizon, `HORIZON_RULE` and the standard; `AIM | new | n | what | horizon | why | "quote"` and `AIM | achieved/dropped | n | why | "quote"` (older forms still read); a lifelong end failing `mayEnd` is set aside with its reason in the log; new aims are written with their horizon (default goal).
+- **The cast's wants and the stir:** `GOAL | who | what | horizon | why` (`stirGoals` reads both forms); the judge's lifelong check is `mayEnd` instead of "any reason".
+- **A person's day:** sees each goal's horizon and the rule; `GOAL | what | horizon | why`; `ABANDON` of a lifelong aim without a lasting reason becomes a quiet day; `DONE` of one needs how.
+- **Scene takes** already gave a horizon; unchanged.
+- **The storyteller:** "X's lifelong aim", "X's promise", "X's aim for now", "X's aim".
+
+Rollback and reconciliation are unchanged: every entry is still tied to its message (`forgetSteward`).
+
+**Why not the alternatives.** A model-judged "is this lasting?" would add a call. A second ledger for ambitions would compete with the first. Requiring a quote alone (D-0038) let a line of frustration end a lifelong aim. The for-now words err toward keeping an aim, which is A15's direction (insufficient evidence keeps the aim).
+

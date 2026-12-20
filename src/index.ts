@@ -1,5 +1,5 @@
 import { reconcileBrief } from "./reconcile";
-import { HORIZON_RULE, HORIZON_WORDS, horizonOf } from "./horizon";
+import { HORIZON_PICK, HORIZON_RULE, HORIZON_WORDS, LIFELONG_RULE, aimKind, horizonOf, mayEnd } from "./horizon";
 import { decide as decideIdentity, type Story } from "./identity";
 import { CENSUS_SYSTEM, censusPrompt, changed as censusChanged, fingerprint, readCensus, unknownNamesIn, type Source as CensusSource } from "./census";
 import { Hono } from "hono";
@@ -6035,7 +6035,8 @@ export async function castWantsOf(chatId: string): Promise<{ goals: number; ende
     HORIZON_RULE,
     "- If what they want has come to pass in the story: DONE | their name | what they wanted, as listed | how it came about",
     "- If it can no longer happen, or they have plainly given it up: DROPPED | their name | what they wanted, as listed | why",
-    "- If they want nothing now, or what they wanted is over: GOAL | their name | what they want now, in a few words | why, from where they stand",
+    "- If they want nothing now, or what they wanted is over: GOAL | their name | what they want now, in a few words | " + HORIZON_PICK.replace(/^how far ahead it looks: /, "") + " | why, from where they stand",
+    LIFELONG_RULE,
     "A goal is something they would work toward over days — not a feeling, not one act — and their own: a captor has a purpose for his captives, a guard an oath, a prisoner a way out, a schemer a next move. Everyone wants something. Never a goal for the player's character. Nothing else.",
   ].filter(Boolean).join("\n\n");
   let asked: OffstageAnswer;
@@ -6066,8 +6067,8 @@ export async function castWantsOf(chatId: string): Promise<{ goals: number; ende
     const g = theirs.find((x) => same(x.goal, named) || x.goal.toLowerCase().includes(named.toLowerCase().trim().slice(0, 24)))
       ?? (theirs.length === 1 && shares(theirs[0].goal) && m[3].split(/\s+/).length <= 40 ? theirs[0] : undefined);
     if (!g) continue;
-    // A lifelong ambition is not ended without the story's reason given for it.
-    if (g.horizon === "lifelong" && !(m[4] ?? "").trim()) continue;
+    // A lifelong ambition is not ended without a lasting reason (D-0042): the same standard as the Steward's.
+    if (!mayEnd(g.horizon, /DONE|ACHIEVED/i.test(m[1]) ? "achieved" : "abandoned", m[4] ?? "")) continue;
     ending.add(g.id);
     add.push(normaliseChronicleEntry({ id: uid(), kind: "agenda", subject: g.who, title: "", source: "offstage", visibility: "private",
       message_id: from, day: at.day, minute: at.minute, created_at: t++,
@@ -6082,7 +6083,7 @@ export async function castWantsOf(chatId: string): Promise<{ goals: number; ende
     if (once.has(g.who)) continue;
     once.add(g.who);
     add.push(normaliseChronicleEntry({ id: uid(), kind: "agenda", subject: g.who, title: g.goal, body: g.why, source: "offstage",
-      visibility: "private", message_id: from, day: at.day, minute: at.minute, created_at: t++, data: { cast: true } }));
+      visibility: "private", message_id: from, day: at.day, minute: at.minute, created_at: t++, data: { cast: true, horizon: g.horizon } }));
   }
   if (movedOn(recent.map((r) => r.id), asOf)) return { goals: 0, ended: 0, note: "The story changed while the cast was being read; nothing was kept." };
   if (add.length) copyChronicle(add, chatId);
@@ -6412,7 +6413,7 @@ async function stirOf(chatId: string, news: string[], from: string | null = null
     `Where the story is now — only so you know when this is; it is not what you are answering:\n\n${now3.map((r: any, i: number, all: any[]) => `${r.name ? `${r.name}: ` : ""}${trimmed(storyOnly(readAs("offstage", r, all.length - 1 - i)), 500)}`).join("\n\n")}`,
     `Answer only what has happened, as listed at the top: ${news.join("; ").slice(0, 400)}`,
     "Name up to six people who would know of it by now and whose wants it changes — those at court, in the household, in the city, the rivals and the heirs; anyone the story or its people would name, not only those listed. For each, one line:",
-    "GOAL | their name | what they now want, in a few words | why, from where they stand",
+    "GOAL | their name | what they now want, in a few words | " + HORIZON_PICK.replace(/^how far ahead it looks: /, "") + " | why, from where they stand",
     "Each goal must come from what has happened above — not from anything else going on in the story. Something they can work toward over days: not a feeling, not a single act. Never the player's character, never the dead.",
     "And if what happened, or the story, shows that someone has died who is not listed as dead, one line for each: DEAD | their name. Nothing else.",
   ].filter(Boolean).join("\n\n");
@@ -6442,7 +6443,7 @@ async function stirOf(chatId: string, news: string[], from: string | null = null
     : /^\W*NONE\W*$/im.test(answer) ? { goals: 0 } : { goals: 0, error: emptyAnswer(asked) };
   let t = t0;
   copyChronicle(goals.map((g) => normaliseChronicleEntry({ id: uid(), kind: "agenda", subject: g.who, title: g.goal, body: g.why,
-    source: "offstage", visibility: "private", message_id: from, day: at.day, minute: at.minute, created_at: t++, data: { stirred: news[0]?.slice(0, 200) ?? "" } })), chatId);
+    source: "offstage", visibility: "private", message_id: from, day: at.day, minute: at.minute, created_at: t++, data: { stirred: news[0]?.slice(0, 200) ?? "", horizon: g.horizon } })), chatId);
   return { goals: goals.length };
 }
 
@@ -6485,16 +6486,19 @@ function trimmed(text: string, n = 1400) {
 
 /** The goals a stirring named, checked: one each, never the player or the dead, never "none", never one they hold. */
 export function stirGoals(text: string, o: { player: string; dead: Set<string>; active: { who: string; goal: string }[] }) {
-  const out: { who: string; goal: string; why: string }[] = [];
+  const out: { who: string; goal: string; why: string; horizon: string }[] = [];
   for (const line of fielded(text).split(/\r?\n/)) {
     const m = /^\W*GOAL\W*\|\s*([^|]+)\|\s*([^|]+)(?:\|\s*(.+))?$/i.exec(line.trim());
     if (!m) continue;
-    const who = m[1].replace(/[*_"]/g, "").trim().slice(0, 60), goal = m[2].trim().slice(0, 200), why = (m[3] ?? "").trim().slice(0, 300);
+    // "GOAL | who | what | horizon | why" (D-0042), or the older "GOAL | who | what | why".
+    const rest = (m[3] ?? "").split("|").map((x) => x.trim());
+    const horizon = rest.length > 1 ? horizonOf(rest[0]) : null;
+    const who = m[1].replace(/[*_"]/g, "").trim().slice(0, 60), goal = m[2].trim().slice(0, 200), why = (horizon ? rest.slice(1) : rest).join(" | ").trim().slice(0, 300);
     if (!who || !goal || saysNothing(goal) || saysNothing(who)) continue;
     const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
     if (same(who, o.player) || [...o.dead].some((d) => same(d, who)) || out.some((g) => same(g.who, who))) continue;
     if (o.active.some((g) => same(g.who, who) && alike(g.goal, goal))) continue;
-    out.push({ who, goal, why });
+    out.push({ who, goal, why, horizon: horizon ?? "goal" });
     if (out.length >= 6) break;
   }
   return out;
@@ -6712,7 +6716,7 @@ async function offstageTurnOf(chatId: string, o: { manual?: boolean; midday?: bo
     // An aim they already have, in other words, is not a new one (I-W10).
     const known = !!r.goal && agendasOf(entries).some((g) => g.status === "active" && g.who === person && alike(g.goal, r.goal!.goal));
     if (r.goal && outcome !== "dropped" && !known) took++;
-    if (r.goal && outcome !== "dropped" && !known) add.push(normaliseChronicleEntry({ ...base, id: uid(), kind: "agenda", subject: person, title: r.goal.goal, body: r.goal.why, created_at: t++ }));
+    if (r.goal && outcome !== "dropped" && !known) add.push(normaliseChronicleEntry({ ...base, id: uid(), kind: "agenda", subject: person, title: r.goal.goal, body: r.goal.why, created_at: t++, data: { horizon: r.goal.horizon ?? "goal" } }));
     if (movedOn([trigger], asOf)) return setAside();
     copyChronicle(add, chatId);
     entries = chronicleOf(chatId);
@@ -7498,7 +7502,7 @@ function offstageBrief(chatId: string, entries: ChronicleEntry[], played = ""): 
       // Each aim is its holder's alone (I-W8): in a group, nobody acts on another's. Written as "X's aim: …", which reads
       // whether the aim was given as "to watch the column" or "Watch the column" (I-W10).
       const several = new Set(drives.map((g) => g.who)).size > 1;
-      out.push(`What drives ${apart ? `${played}, who is speaking now${here.size > 1 ? ", and the people in the scene" : ""}` : "the people in the scene"} — their own aims, which the player's character does not know${several ? ". Each is known only to the one who holds it: nobody else here knows it, and nobody acts on another's — it is for you to play through its holder" : ""}. They pursue them: when there is an opening, they take a step toward what they want — ask, push, steer, bargain, slip away, scheme — rather than wait on the player. Let it show in what they do and say; never state it in the telling, and never have them confess it unless the moment truly draws it out: ${drives.map((g) => `${g.who}'s aim${several ? ", theirs alone" : ""}: ${g.goal.replace(/^\s*(?:to\s+)?/i, "").replace(/\.$/, "")}${g.why ? ` (${g.why})` : ""}`).join("; ")}.`);
+      out.push(`What drives ${apart ? `${played}, who is speaking now${here.size > 1 ? ", and the people in the scene" : ""}` : "the people in the scene"} — their own aims, which the player's character does not know${several ? ". Each is known only to the one who holds it: nobody else here knows it, and nobody acts on another's — it is for you to play through its holder" : ""}. They pursue them: when there is an opening, they take a step toward what they want — ask, push, steer, bargain, slip away, scheme — rather than wait on the player. Let it show in what they do and say; never state it in the telling, and never have them confess it unless the moment truly draws it out: ${drives.map((g) => `${g.who}'s ${aimKind((g as any).horizon)}${several ? ", theirs alone" : ""}: ${g.goal.replace(/^\s*(?:to\s+)?/i, "").replace(/\.$/, "")}${g.why ? ` (${g.why})` : ""}`).join("; ")}.`);
     }
     // What they made of what has happened here: the latest take of each, while it is fresh.
     const takes = new Map<string, string>();
@@ -8427,7 +8431,7 @@ async function stewardRunNow(chat: any, rows: any[], s: Record<string, string>) 
   const player = whoAmI(chat.persona_id)?.name ?? "";
   const dead = deadIn(before);
   const aimsAsked = {
-    aims: agendasOf(before).filter((g) => g.status === "active" && g.who && g.who !== player && !dead.has(g.who)).slice(-12).map((g) => ({ id: g.id, who: g.who, goal: g.goal })),
+    aims: agendasOf(before).filter((g) => g.status === "active" && g.who && g.who !== player && !dead.has(g.who)).slice(-12).map((g) => ({ id: g.id, who: g.who, goal: g.goal, horizon: g.horizon })),
     aimHolders: (membersOf(chat) as any[]).map((m) => String(m.name ?? "")).filter((n) => n && n !== player && !dead.has(n)),
   };
   const conn = stewardConnection(s);
@@ -8610,11 +8614,12 @@ async function stewardRunNow(chat: any, rows: any[], s: Record<string, string>) 
         const base = { message_id: claim.message_id, day: at.day, minute: at.minute, source: "steward", visibility: "private" as const, evidence: claim.evidence, created_at: t++ };
         if (claim.change === "new") {
           if (ledger.some((g) => g.status === "active" && g.who === claim.subject && alike(g.goal, claim.goal!))) continue;
-          entries.push(normaliseChronicleEntry({ ...base, id: uid(), kind: "agenda", subject: claim.subject, title: claim.goal!, body: claim.why ?? "" }));
+          entries.push(normaliseChronicleEntry({ ...base, id: uid(), kind: "agenda", subject: claim.subject, title: claim.goal!, body: claim.why ?? "",
+            data: { horizon: claim.horizon ?? "goal" } }));
         } else {
           if (!ledger.some((g) => g.id === claim.aim && g.status === "active")) continue;
           entries.push(normaliseChronicleEntry({ ...base, id: uid(), kind: "agenda", subject: claim.subject, title: "",
-            data: { of: claim.aim, status: claim.change, how: clip(claim.evidence, 200) } }));
+            data: { of: claim.aim, status: claim.change, how: clip(claim.why || claim.evidence, 200) } }));
         }
       } else if (claim.kind === "person") {
         // Into the running cast, which is the one list of people the story has met or knows of — not a second one.
