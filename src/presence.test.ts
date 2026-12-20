@@ -249,3 +249,24 @@ describe("the table's own rules (Tabletop)", () => {
     expect(presenceOf(chat(), entries())(G)).toBe("here");
   });
 });
+
+describe("one walk per reading of the world", () => {
+  test("asked again with the same entries, the walk is kept — and dropped the moment anything it reads changes", () => {
+    seed("story");
+    const list = entries();
+    const first = presenceOf(chat(), list);
+    expect(presenceOf(chat(), list)).toBe(first);
+    // A new message, with the same entries: read again.
+    player("*Yvenna leaves Arys downstairs and goes up alone.*");
+    expect(presenceOf(chat(), list)(A)).toBe("away");
+    // The place moved by hand, the mode switched, a member muted: each read again.
+    const before = presenceOf(chat(), list);
+    db.query("UPDATE chats SET location = 'the hayloft' WHERE id = ?").run(CH);
+    expect(presenceOf(chat(), list)).not.toBe(before);
+    const again = presenceOf(chat(), list);
+    setSettings({ mode: "tabletop" });
+    expect(presenceOf(chat(), list)).not.toBe(again);
+    db.query("UPDATE chat_members SET muted = 1 WHERE id = 'x1'").run();
+    expect(presenceOf(chat(), list)(J)).toBe("away");
+  });
+});

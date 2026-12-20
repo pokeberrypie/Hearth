@@ -7134,6 +7134,24 @@ function narratorCardOf(chat: any): string {
 
 /** Where each person is: here, away, or unknown (see above). The player is always here. */
 export function presenceOf(chat: any, entries: ChronicleEntry[], replacing: string | null = null): (name: string) => Whereabouts {
+  // One walk per reading of the world: a reply's prompt asks it a dozen times (recall, candour, gossip, drives, the
+  // lists) with the same entries, and the walk over 400 messages doubled its cost on a long campaign. Kept against
+  // that entries array, and only while nothing it reads has changed: the chat's latest message, its location and
+  // members, the mode, and the Offstage's reading.
+  const latest = (db.query("SELECT id FROM messages WHERE chat_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1").get(chat.id) as any)?.id ?? "";
+  const live = db.query("SELECT location, persona_id, character_id FROM chats WHERE id = ?").get(chat.id) as any;
+  const memberKey = (db.query("SELECT group_concat(character_id || ':' || muted) AS k FROM (SELECT character_id, muted FROM chat_members WHERE chat_id = ? ORDER BY position)").get(chat.id) as any)?.k ?? "";
+  const key = [chat.id, replacing ?? "", latest, live?.location ?? chat.location ?? "", live?.persona_id ?? "", live?.character_id ?? "", memberKey, getSettings().mode, presence.get(chat.id)?.at ?? "", JSON.stringify(presence.get(chat.id)?.said ?? null)].join("\u0000");
+  const kept = walked.get(entries)?.get(key);
+  if (kept) return kept;
+  const answer = presenceWalk(chat, entries, replacing);
+  if (!walked.has(entries)) walked.set(entries, new Map());
+  walked.get(entries)!.set(key, answer);
+  return answer;
+}
+const walked = new WeakMap<ChronicleEntry[], Map<string, (name: string) => Whereabouts>>();
+
+function presenceWalk(chat: any, entries: ChronicleEntry[], replacing: string | null): (name: string) => Whereabouts {
   const player = whoAmI(chat.persona_id)?.name ?? "";
   const members = membersOf(chat) as any[];
   const cast = [...new Set([...members.map((m) => String(m.name ?? "")), ...peopleOfChat(chat.id)].filter((n) => n && n !== player))];
