@@ -2149,7 +2149,7 @@ api.post("/chats/:id/generate", async (c) => {
             .run(now(), JSON.stringify({ ...dataOf(played), played_by: savedId }), played.id);
         }
         // News that was due: did this reply bring it in? If not, it is offered again — a few times, then dropped.
-        if (replied) { try { settleNews(chatId, full, savedId, assembledAt); } catch (e) { console.error("[news]", e); } }
+        if (replied) { try { noteIgnored(chatId, savedId); settleNews(chatId, full, savedId, assembledAt); } catch (e) { console.error("[news]", e); } }
         // And the Offstage, when a day has turned: what the people nobody is watching do.
         if (!failed && !ac.signal.aborted) offstageTurn(chatId).catch(() => {});
       }
@@ -5092,9 +5092,11 @@ function chronicleState(chatId: string) {
     // Something from offstage due to reach the scene now — asked about above the writing line, and never said:
     // what it is, and whose doing, stay the story's and the ledger's. Unanswered, it stays offstage (D-0047): only
     // let in does it reach the narrator, from the next reply on.
+    // Which development is asked about is apart from which are available (D-0048): one ignored for a while gives
+    // way to another, and rests before it is asked about again — still due, still there to be let in from the ledger.
     arriving: (() => {
-      const n = dueNews(entries, at.day, chatId)[0];
-      return n ? { id: n.id, mode: dataOf(n).mode === "scene" ? "scene" : "word", first: !!dataOf(n).first } : null;
+      const n = invitationOf(entries, at.day, chatId);
+      return n ? { id: n.id, mode: dataOf(n).mode === "scene" ? "scene" : "word", first: false } : null;
     })(),
   };
 }
@@ -7688,6 +7690,41 @@ function dueNews(entries: ChronicleEntry[], day: number, chatId?: string) {
  * invitation is the gate, and nothing behind it reaches the narrator (D-0047). Accepted while a reply is being
  * written, it is for the next reply: that one's prompt was assembled without it, and it is not counted against it.
  */
+/** Replies an invitation stays up unanswered before it gives way; then replies it rests before it is asked again. */
+const INVITE_SHOWN = 3;
+const INVITE_REST = 6;
+/** The story's replies so far: a turn, however many times it is swiped, is one. */
+function repliesIn(chatId: string): number {
+  return (db.query("SELECT COUNT(*) n FROM messages WHERE chat_id = ? AND role = 'assistant'").get(chatId) as any).n;
+}
+/**
+ * The development asked about above the writing line (D-0048): due, not yet let in, and not resting. Among them the
+ * one ignored the fewest times round, then the queue's own order — so an ignored one gives way to another waiting,
+ * and comes back once the others have had their turn and its rest is over. Visibility only: the ledger lists every
+ * one, and any can be let in, put off or skipped there.
+ */
+function invitationOf(entries: ChronicleEntry[], day: number, chatId: string) {
+  const now = repliesIn(chatId);
+  const rounds = (e: ChronicleEntry) => Math.floor((Array.isArray(dataOf(e).ignored) ? dataOf(e).ignored.length : 0) / INVITE_SHOWN);
+  const waiting = dueNews(entries, day, chatId).filter((e) => !dataOf(e).first && !(Number(dataOf(e).rest_until ?? 0) > now));
+  return waiting.map((e, i) => ({ e, i })).sort((a, b) => rounds(a.e) - rounds(b.e) || a.i - b.i)[0]?.e;
+}
+/**
+ * After a reply: the invitation that stood unanswered through it is noted as ignored by that reply — once per
+ * message, however often it is swiped. Ignored INVITE_SHOWN times, it rests INVITE_REST replies. Never let go for it.
+ */
+function noteIgnored(chatId: string, by: string) {
+  const entries = chronicleOf(chatId);
+  const n = invitationOf(entries, clockOf(calendarOf(chatId), entries).day, chatId);
+  if (!n || !by) return;
+  const d = dataOf(n);
+  const ignored: string[] = Array.isArray(d.ignored) ? d.ignored.map(String) : [];
+  if (ignored.includes(by)) return;
+  const next = [...ignored, by];
+  const rest = next.length % INVITE_SHOWN === 0 ? { rest_until: repliesIn(chatId) + INVITE_REST } : {};
+  db.query("UPDATE chronicle SET data = ? WHERE id = ?").run(JSON.stringify({ ...d, ignored: next, ...rest }), n.id);
+}
+
 function offeredNews(entries: ChronicleEntry[], day: number, chatId?: string, before = Infinity) {
   return dueNews(entries, day, chatId).find((e) => !!dataOf(e).first && Number(dataOf(e).accepted_at ?? 0) <= before);
 }
@@ -7824,6 +7861,7 @@ api.get("/chats/:id/offstage", (c) => {
     news: live.filter((e) => e.kind === "news").reverse().slice(0, 20).map((e) => ({ id: e.id, from: e.subject, told: e.title, how: e.body,
       state: dataOf(e).state, garbled: !!dataOf(e).garbled, touches: !!dataOf(e).touches, mode: dataOf(e).mode === "scene" ? "scene" : "word",
       of: dataOf(e).of ?? null, ripple: !!dataOf(e).ripple, accepted: !!dataOf(e).first,
+      resting: Number(dataOf(e).rest_until ?? 0) > repliesIn(chatId),
       in: Math.max(0, Number(dataOf(e).due ?? 0) - clockOf(cal, entries).day), when: when(e) })),
     // Its last runs, kept across restarts: what came of each, or why nothing did.
     runs: (db.query("SELECT kind, note, acted, goals, problem, created_at, tokens, read_tokens FROM offstage_runs WHERE chat_id = ? ORDER BY created_at DESC LIMIT 8").all(chatId) as any[]),
@@ -8005,10 +8043,11 @@ api.post("/chats/:id/offstage/news/:news", async (c) => {
   if (!e) return c.json({ error: "No such thing on its way." }, 404);
   const d = dataOf(e);
   const day = clockOf(calendarOf(chatId), entries).day;
-  const next = b.action === "now" ? { ...d, state: "travelling", due: day, tries: 0, tried: [], first: true, accepted_at: now() }
+  const fresh = { ignored: [], rest_until: undefined };
+  const next = b.action === "now" ? { ...d, ...fresh, state: "travelling", due: day, tries: 0, tried: [], first: true, accepted_at: now() }
     : b.action === "skip" ? { ...d, state: "skipped" }
     // Not yet: a day of the story's time, then it is asked about again, its patience whole.
-    : b.action === "later" ? { ...d, state: "travelling", due: day + 1, tries: 0, tried: [], first: false, accepted_at: undefined }
+    : b.action === "later" ? { ...d, ...fresh, state: "travelling", due: day + 1, tries: 0, tried: [], first: false, accepted_at: undefined }
     : null;
   if (!next) return c.json({ error: "Now, later or skip?" }, 400);
   db.query("UPDATE chronicle SET data = ? WHERE id = ?").run(JSON.stringify(next), e.id);

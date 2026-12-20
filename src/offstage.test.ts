@@ -1962,7 +1962,7 @@ describe("what is done offstage reaches the story", () => {
     expect((await world()).arriving?.id).toBe(w.arriving.id);
     // Let in: it comes with the next reply, and is not asked about again.
     await send(`/api/chats/ch/offstage/news/${w.arriving.id}`, "POST", { action: "now" });
-    expect((await world()).arriving).toMatchObject({ first: true });
+    expect((await world()).arriving).toBe(null);
     expect(await narrator()).toContain("three hard men ride into the yard");
   });
 
@@ -2629,3 +2629,76 @@ describe("the invitation is the gate (D-0047)", () => {
     expect((await ledger()).actions.length).toBeGreaterThan(before);
   });
 });
+
+/**
+ * D-0048: which development is asked about is apart from which are available. Ignored for a few replies, an invitation
+ * gives way to another waiting and rests; it is never let go for being ignored, and can be let in from the ledger.
+ */
+describe("an ignored invitation gives way, and is not lost (D-0048)", () => {
+  const later = (days: number) => db.query("INSERT INTO chronicle (id, chat_id, kind, span, title, source, created_at) VALUES (?, 'ch', 'time', ?, 'later', 'user', ?)")
+    .run(`t${Math.random()}`, days * 1440, Date.now() + days);
+  const world = async () => (await ask("/api/chats/ch/chronicle")).json();
+  const reply = async (mode = "reply") => (await send("/api/chats/ch/generate", "POST", mode === "reply" ? { mode, content: "We wait." } : { mode })).text();
+  const data = (id: string) => JSON.parse((db.query("SELECT data FROM chronicle WHERE id = ?").get(id) as any).data);
+  function two() {
+    seed();
+    db.query(`INSERT INTO chronicle (id, chat_id, kind, subject, title, body, source, visibility, created_at, data) VALUES
+      ('a', 'ch', 'news', 'Cersei Lannister', 'three hard men ride into the yard asking after a Hightower girl', 'sellswords', 'offstage', 'private', 10, '{"due":0,"state":"travelling","tries":0,"mode":"scene"}'),
+      ('b', 'ch', 'news', 'Mace Tyrell', 'a Tyrell steward rides in with a letter sealed in green wax', 'a rider', 'offstage', 'private', 11, '{"due":0,"state":"travelling","tries":0,"mode":"scene"}')`).run();
+    story = "The fire burned low.";
+  }
+  afterEach(() => { story = "The court is quiet."; });
+
+  test("ignored for three replies, it gives way to the next waiting; still due, still not in any prompt, never let go", async () => {
+    two();
+    expect((await world()).arriving.id).toBe("a");
+    for (let i = 0; i < 2; i++) await reply();
+    expect((await world()).arriving.id).toBe("a");
+    await reply();
+    expect((await world()).arriving.id).toBe("b");
+    expect(data("a")).toMatchObject({ state: "travelling", tries: 0 });
+    expect(data("a").first).toBeFalsy();
+    expect(await narrator()).not.toContain("three hard men");
+    expect((await ledger()).news.find((n: any) => n.id === "a")).toMatchObject({ resting: true, accepted: false });
+  });
+
+  test("alone, it rests rather than being asked every turn, then comes back", async () => {
+    two();
+    db.query("UPDATE chronicle SET undone_at = 1 WHERE id = 'b'").run();
+    for (let i = 0; i < 3; i++) await reply();
+    for (let i = 0; i < 6; i++) { expect((await world()).arriving).toBe(null); await reply(); }
+    expect((await world()).arriving?.id).toBe("a");
+    expect(data("a").state).toBe("travelling");
+  });
+
+  test("swiping one reply is one reply of being ignored, not many", async () => {
+    two();
+    await reply();
+    for (let i = 0; i < 5; i++) await reply("swipe");
+    expect(data("a").ignored).toHaveLength(1);
+    expect((await world()).arriving.id).toBe("a");
+  });
+
+  test("resting, it can still be let in from the ledger, and then reaches the next reply", async () => {
+    two();
+    for (let i = 0; i < 3; i++) await reply();
+    await send("/api/chats/ch/offstage/news/a", "POST", { action: "now" });
+    expect(await narrator()).toContain("three hard men");
+    expect((await world()).arriving.id).toBe("b");
+  });
+
+  test("Not yet puts it off a day with its ignoring forgotten; Skip takes it out of the queue, not out of what happened", async () => {
+    two();
+    db.query("INSERT INTO chronicle (id, chat_id, kind, subject, title, source, visibility, created_at) VALUES ('act', 'ch', 'offstage', 'Cersei Lannister', 'Cersei puts a price on Yvenna''s head', 'offstage', 'private', 9)").run();
+    await reply();
+    await send("/api/chats/ch/offstage/news/a", "POST", { action: "later" });
+    expect(data("a").ignored).toEqual([]);
+    expect((await world()).arriving.id).toBe("b");
+    later(1);
+    await send("/api/chats/ch/offstage/news/a", "POST", { action: "skip" });
+    expect(data("a").state).toBe("skipped");
+    expect((await ledger()).actions.map((x: any) => x.what)).toContain("Cersei puts a price on Yvenna's head");
+    expect((await world()).arriving.id).toBe("b");
+  });
+});
+
