@@ -6036,6 +6036,9 @@ export async function castWantsOf(chatId: string): Promise<{ goals: number; ende
     "- If what they want has come to pass in the story: DONE | their name | what they wanted, as listed | how it came about",
     "- If it can no longer happen, or they have plainly given it up: DROPPED | their name | what they wanted, as listed | why",
     "- If they want nothing now, or what they wanted is over: GOAL | their name | what they want now, in a few words | " + HORIZON_PICK.replace(/^how far ahead it looks: /, "") + " | why, from where they stand",
+    // A lasting want is not crowded out by tasks (author's ruling 4, 20 Dec): wanting to belong to someone is not
+    // keeping them safe. Only lifelong, only shown, only one no aim of theirs already is.
+    "- If the story shows a lasting desire of theirs — private, conflicted or reluctantly admitted, even taken back — that is part of who they are and that none of their aims already is, also: GOAL | their name | that desire | lifelong | why. Wanting to belong to someone, or to be someone's, is not the same as a task like keeping them safe. Never for a passing remark.",
     LIFELONG_RULE,
     "A goal is something they would work toward over days — not a feeling, not one act — and their own: a captor has a purpose for his captives, a guard an oath, a prisoner a way out, a schemer a next move. Everyone wants something. Never a goal for the player's character. Nothing else.",
   ].filter(Boolean).join("\n\n");
@@ -6077,7 +6080,10 @@ export async function castWantsOf(chatId: string): Promise<{ goals: number; ende
   const still = active.filter((g) => !ending.has(g.id));
   const wanting = stirGoals(answer, { player, dead, active: still })
     .map((g) => ({ ...g, who: member(g.who)?.name ?? "" }))
-    .filter((g) => g.who && !still.some((x) => x.who === g.who));
+    // One new aim for someone with none; and, beside their tasks, a lifelong desire if they hold no lifelong aim yet
+    // (author's ruling 4, 20 Dec): a person-wide "already has an aim" crowded out who they are. stirGoals has already
+    // refused one alike to an aim they hold.
+    .filter((g) => g.who && (!still.some((x) => x.who === g.who) || (g.horizon === "lifelong" && !still.some((x) => x.who === g.who && x.horizon === "lifelong"))));
   const once = new Set<string>();
   for (const g of wanting) {
     if (once.has(g.who)) continue;

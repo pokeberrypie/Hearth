@@ -392,3 +392,25 @@ describe("an aim is what someone wants, not only what they plan (D-0042)", () =>
     expect(p).toContain("Two wants are one only when they are the same want");
   });
 });
+
+describe("a lasting desire beside a person's tasks (author's ruling 4, 20 Dec)", () => {
+  test("the daily reading may add a lifelong desire to someone who already holds a task; not a second ordinary goal, nor a second lifelong", async () => {
+    seed("story", { offstage_level: "balanced" });
+    db.query("INSERT INTO chronicle (id, chat_id, kind, subject, title, source, visibility, created_at, data) VALUES ('t1', ?, 'agenda', ?, 'keep Yvenna safe until Oldtown', 'offstage', 'private', 3, ?)")
+      .run(CH, A, JSON.stringify({ horizon: "goal" }));
+    wantsAnswer = [`GOAL | ${A} | be someone's one guard, and matter to one person | lifelong | he confessed it, ashamed, and took it back\nGOAL | ${A} | win a tourney | goal | idle`].join("");
+    await castWantsOf(CH);
+    const asked = JSON.stringify(sent.find((b) => JSON.stringify(b.messages).includes("say what each of its people wants"))?.messages ?? "");
+    expect(asked).toContain("Wanting to belong to someone, or to be someone's, is not the same as a task like keeping them safe");
+    const aims = db.query("SELECT title, data FROM chronicle WHERE kind = 'agenda' AND subject = ? AND undone_at IS NULL ORDER BY created_at").all(A) as any[];
+    const titles = aims.map((a) => a.title);
+    expect(titles).toContain("be someone's one guard, and matter to one person");
+    expect(titles).not.toContain("win a tourney");
+    expect(JSON.parse(aims.find((a) => a.title.startsWith("be someone"))!.data).horizon).toBe("lifelong");
+    const before = aims.length;
+    // A second lifelong is not added beside the first.
+    wantsAnswer = `GOAL | ${A} | go home to Old Oak and keep bees | lifelong | x`;
+    await castWantsOf(CH);
+    expect((db.query("SELECT COUNT(*) n FROM chronicle WHERE kind = 'agenda' AND subject = ? AND undone_at IS NULL").get(A) as any).n).toBe(before);
+  });
+});
