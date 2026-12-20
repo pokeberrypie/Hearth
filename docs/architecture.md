@@ -249,6 +249,7 @@ flowchart TB
     - Telling (D-0033): loyalty/spite toward everyone a telling touches (`about`); `retell` writes the teller's own words from his bonds (score and label) to them and to the listener, or SILENT; `via` names whose words he was handed, for the wording only.
     - `offstageBrief` passes the storyteller the talk of unnamed locals whose `at` is the scene's place, alongside what people in the scene know. Spreading onward (told on, carried by letter) stays `gossipDay`'s.
 - `src/offstage.ts` + `offstageTurn` (6420): when a story day turns, people nobody is watching act on their aims. Results are `offstage` entries plus threats and news. News is "settled" by the next reply (`settleNews`) or offered again.
+- **Reading its model (D-0041):** every Offstage-family reader goes through `askOffstage`: asked once; room = the usual, the learned room for that provider+model, or twice the room it last ran out of while thinking (`room_thinking_out`), to 8192; the answer is what it wrote or, for a finished reading, the final `KEY |` lines of its thinking (`finalLines`); `offstage_runs.diagnostics` records each call's reader, finish, source, room and thinking, and the run's acted / chose-nothing / unread.
 - **Tests:** `offstage` (133), `offstagerace`, `whispers`, `world`, `tableworld`, `localknowledge`.
 
 ### 6.5 Recall — `src/recall.ts`

@@ -415,16 +415,25 @@ export function parseAnswer(raw: string): Parsed {
  * that is not. Called only for a reading the model finished; one cut off proves nothing about where it would end.
  */
 export function completedAnswer(thought: string): string {
+  return finalLines(thought, (line) => {
+    const p = parseAnswer(line);
+    return p.noise === 0 && p.dropped.length === 0
+      && (p.none || [p.time, p.events, p.status, p.bonds, p.factions, p.threads, p.scene, p.deaths, p.people, p.standing, p.place, p.who, p.aims].some((x) => x.length));
+  });
+}
+
+/**
+ * The block of whole answer lines a finished reading's thinking ends with (I-W25, D-0040; the Offstage's readers too,
+ * D-0041): read from the end, each line must be one `whole` says is a line of the answer's form, and none may be talk to
+ * itself ("— no wait", "Hmm", "I'll include", a question). Drafts above the block are never read.
+ */
+export function finalLines(thought: string, whole: (line: string) => boolean): string {
   const lines = withoutThinking(String(thought ?? "")).split(/\r?\n/);
   const kept: string[] = [];
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i].trim();
     if (!line) { if (kept.length) break; continue; }
-    const p = parseAnswer(line);
-    const whole = p.noise === 0 && p.dropped.length === 0
-      && (p.none || [p.time, p.events, p.status, p.bonds, p.factions, p.threads, p.scene, p.deaths, p.people, p.standing, p.place, p.who, p.aims].some((x) => x.length));
-    // A line of the form, but talking to itself ("— no wait", "Hmm", "I'll include") is a draft, not an answer.
-    if (!whole || /\b(no wait|hmm|i'll|i will|maybe|actually|skip|let me|should i)\b|\?\s*$/i.test(line)) break;
+    if (!whole(line) || /\b(no wait|hmm|i'll|i will|maybe|actually|skip|let me|should i)\b|\?\s*$/i.test(line)) break;
     kept.unshift(line);
   }
   return kept.join("\n");

@@ -431,6 +431,8 @@ export const ALTER_TABLES: string[] = [
   "ALTER TABLE npcs ADD COLUMN parked INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE chronicle ADD COLUMN swipe INTEGER",
   "ALTER TABLE chronicle ADD COLUMN parked INTEGER NOT NULL DEFAULT 0",
+  // How each of the Offstage's readings ended (D-0041): finish reason, output source, room, thinking, per call.
+  "ALTER TABLE offstage_runs ADD COLUMN diagnostics TEXT NOT NULL DEFAULT ''",
 ];
 
 /** Group chats. A chat keeps its `character_id` as the one it was started
@@ -657,6 +659,7 @@ export const DEFAULTS: Record<string, string> = {
   steward_every: "4",
   steward_ask_days: "7",
   steward_room_learned: "", // what each provider|model has shown the Steward needs (JSON); learned, no control (D-0040).
+  room_thinking_out: "", // background readers: the room a provider|model last ran out of while thinking (JSON); no control (D-0041).
   steward_max_tokens: "", // the Steward's answer room; empty = per model (THINKING_ROOM) or the usual (D-0040). No control.
   /*
    * Who keeps track of how everyone is: "hearth" (the Steward, natively) or

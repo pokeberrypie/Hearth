@@ -1226,57 +1226,88 @@ describe("a thinking model that leaves the answer empty", () => {
     await goal("Cersei Lannister", "stop the wedding");
     reply("");
     const r = await (await send("/api/chats/ch/offstage/run", "POST")).json();
-    expect(r.error).toBe("The Offstage could not be read: Its model sent back an empty answer, twice.");
+    expect(r.error).toBe("The Offstage could not be read: Its model sent back an empty answer.");
     const l = await ledger();
     expect(l.actions).toEqual([]);
-    expect(l.problem).toBe("Its model sent back an empty answer, twice.");
+    expect(l.problem).toBe("Its model sent back an empty answer.");
   });
 
-  /** One answer per asking, in turn: what it said, and what it stopped on. */
-  function answersInTurn(...said: { content: string; finish: string }[]) {
+  /** One answer per asking, in turn: what it said, what it thought, and what it stopped on. */
+  function answersInTurn(...said: { content: string; finish: string; reasoning?: string }[]) {
     globalThis.fetch = (async (_u: any, init: any) => {
       const body = JSON.parse(init.body);
       sent.push(body);
       if (!JSON.stringify(body.messages).includes("You are deciding for:")) return Response.json({ choices: [{ message: { content: "" } }] });
       const next = said.shift() ?? { content: "", finish: "stop" };
-      return Response.json({ choices: [{ message: { content: next.content }, finish_reason: next.finish }] });
+      return Response.json({ choices: [{ message: { content: next.content, reasoning: next.reasoning ?? "" }, finish_reason: next.finish }] });
     }) as any;
   }
+  const decided = () => sent.filter((b) => JSON.stringify(b.messages).includes("You are deciding for:"));
+  const learned = () => JSON.parse(String((db.query("SELECT value FROM settings WHERE key = 'steward_room_learned'").get() as any)?.value || "{}"));
+  const runDiag = () => JSON.parse((db.query("SELECT diagnostics FROM offstage_runs ORDER BY created_at DESC, rowid DESC LIMIT 1").get() as any).diagnostics);
 
-  test("a GLM that thinks through all its room is asked again, let think, with twice the room — and answers", async () => {
+  test("a GLM that thinks through all its room is asked once; its next reading has twice the room, and a room that works is kept (D-0041)", async () => {
     seed();
     setSettings({ model: "z-ai/glm-4.6" });
     await goal("Cersei Lannister", "stop the wedding");
-    answersInTurn({ content: "", finish: "length" }, { content: "CHOOSE | it | x\nACT | writes to the High Septon | easy | social", finish: "stop" });
-    const r = await (await send("/api/chats/ch/offstage/run", "POST")).json();
-    expect(r.acted).toBe(1);
-    const asked = sent.filter((b) => JSON.stringify(b.messages).includes("You are deciding for:"));
-    expect(asked).toHaveLength(2);
-    // First told not to think, in GLM's own words; then let think, with room for it.
-    expect(JSON.stringify(asked[0].messages)).toContain("/nothink");
-    expect(asked[0].reasoning).toEqual({ enabled: false, exclude: true });
-    expect(JSON.stringify(asked[1].messages)).not.toContain("/nothink");
-    expect(asked[1].reasoning).toBeUndefined();
-    expect(asked[1].max_tokens).toBe(asked[0].max_tokens * 2);
-    expect((await ledger()).problem).toBe("");
+    answersInTurn({ content: "", finish: "length", reasoning: "Cersei would… CHOOSE | it | x\nACT | burns the" },
+      { content: "CHOOSE | it | x\nACT | writes to the High Septon | easy | social", finish: "stop" });
+    const first = await (await send("/api/chats/ch/offstage/run", "POST")).json();
+    // Asked once, not again at once — and nothing of the cut-off drafts became an act.
+    expect(decided()).toHaveLength(1);
+    expect(JSON.stringify(decided()[0].messages)).toContain("/nothink");
+    expect(first.acted ?? 0).toBe(0);
+    expect((await ledger()).actions).toEqual([]);
+    expect((await ledger()).problem).toContain("ran out of room while thinking");
+    expect(runDiag()).toMatchObject({ unread: 1 });
+    expect(runDiag().calls.find((c: any) => c.reader === "Cersei Lannister")).toMatchObject({ finish: "length", source: "thinking only", room: 4000 });
+    // The next run: twice the room, and she acts — she was not shut out by the failure.
+    const second = await (await send("/api/chats/ch/offstage/run", "POST")).json();
+    expect(decided()).toHaveLength(2);
+    expect(decided()[1].max_tokens).toBe(8000);
+    expect(second.acted).toBe(1);
+    expect(learned()).toEqual({ "openrouter|z-ai/glm-4.6": 8000 });
   });
 
-  test("out of room both times: said as that, not as an empty answer", async () => {
+  test("out of room with nothing shown: said as that, and the next reading has more room", async () => {
     seed();
     await goal("Cersei Lannister", "stop the wedding");
     answersInTurn({ content: "", finish: "length" }, { content: "", finish: "length" });
     await send("/api/chats/ch/offstage/run", "POST");
-    expect((await ledger()).problem).toContain("ran out of room — it spent it all thinking");
+    expect((await ledger()).problem).toContain("ran out of room (4000 tokens) before writing anything");
+    await send("/api/chats/ch/offstage/run", "POST");
+    expect(decided().map((b) => b.max_tokens)).toEqual([4000, 8000]);
   });
 
-  test("its lines left in its thinking are read from there", async () => {
+  test("a finished reading whose thinking ends in its answer lines is read from there — and only those lines", async () => {
+    seed();
+    await goal("Cersei Lannister", "stop the wedding");
+    answersInTurn({ content: "", finish: "stop",
+      reasoning: "Let me think about Cersei. Maybe ACT | poisons the wine | hard | grave? No.\n\nCHOOSE | it | x\nACT | writes to the High Septon | easy | social" });
+    await send("/api/chats/ch/offstage/run", "POST");
+    const l = await ledger();
+    expect(l.actions.map((a: any) => a.what)).toEqual(["writes to the High Septon"]);
+    expect(l.problem).toBe("");
+    expect(runDiag().calls.find((c: any) => c.reader === "Cersei Lannister")).toMatchObject({ finish: "stop", source: "the final lines of its thinking" });
+  });
+
+  test("a reading with no finish given, or cut off, is never read from its thinking", async () => {
     seed();
     await goal("Cersei Lannister", "stop the wedding");
     reply("", "Let me think about Cersei.\nCHOOSE | it | x\nACT | writes to the High Septon | easy | social");
     await send("/api/chats/ch/offstage/run", "POST");
-    const l = await ledger();
-    expect(l.actions[0].what).toBe("writes to the High Septon");
-    expect(l.problem).toBe("");
+    expect((await ledger()).actions).toEqual([]);
+    expect((await ledger()).problem).toBe("Its model only thought, and wrote no answer.");
+  });
+
+  test("choosing to do nothing is not a failed reading", async () => {
+    seed();
+    await goal("Cersei Lannister", "stop the wedding");
+    answersInTurn({ content: "WANT | to stop the wedding | x\nCHOOSE | nothing | she waits for Robert to sober", finish: "stop" });
+    const r = await (await send("/api/chats/ch/offstage/run", "POST")).json();
+    expect(r.error).toBeUndefined();
+    expect((await ledger()).problem).toBe("");
+    expect(runDiag()).toMatchObject({ unread: 0 });
   });
 
   test("the Steward's failed reading is not the end of those messages: they are read again next time", async () => {
@@ -2130,6 +2161,18 @@ describe("the ripple: what is done offstage is felt where the player's character
     const asked = JSON.stringify(sent.filter((b) => JSON.stringify(b.messages).includes("You trace what people did out of sight")).at(-1));
     expect(asked).toContain("withhold Jaime's horses");
     expect(asked).toContain("with Jaime Lannister");
+  });
+
+  test("a failed tracing leaves the plot to be traced again — not marked done (D-0041)", async () => {
+    court();
+    await goal("Cersei Lannister", "bring Jaime to heel");
+    answers = [PLOT];
+    rippleAnswer = "";
+    const r = await (await send("/api/chats/ch/offstage/run", "POST")).json();
+    expect(r.note).toContain("The ripple could not be read");
+    const plots = db.query("SELECT data FROM chronicle WHERE chat_id = 'ch' AND kind = 'offstage'").all() as any[];
+    expect(plots.length).toBeGreaterThan(0);
+    expect(plots.every((p) => !JSON.parse(p.data || "{}").rippled)).toBe(true);
   });
 
   test("told who is really with her, and where the one who did it is: not every member of the chat at her side", async () => {

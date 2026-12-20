@@ -71,7 +71,7 @@ import { armsFromName, chargeFor, drawArms, normaliseBlazon, uploadProblem, UPLO
 import { alike, BOND_START, BOND_STEP, STATUS_FIELDS, clip, bondsOf, clockOf, factionsOf, threadsOf, live as liveEntries, forBranch, forCarryOn, fallen, DEPENDENT as DEPENDENT_KINDS, messageRefs, normaliseEntry as normaliseChronicleEntry, pending, statusOf, view as chronicleView, type Entry as ChronicleEntry } from "./chronicle";
 import { ACTORS_PER_RUN, OFFSTAGE_SYSTEM, identityOf, levelOf, names as namesIn, offstagePrompt, pressureOf, protectionOf, readDecision,
          resolve as resolveAttempt, saysNothing, daysIn, rule as ruleOn, traceOf, discretionOf, type Discretion, type Agenda, type View } from "./offstage";
-import { DEFAULT_LIMITS, checkAnswer, completedAnswer, fieldOf, findEvidence, groupKey, needsFoldedSystem, storyOnly, stewardRequest, wayOf, withoutSheets, withoutThinking, type Claim, type Passage, type Person } from "./steward";
+import { DEFAULT_LIMITS, checkAnswer, completedAnswer, fieldOf, finalLines, findEvidence, groupKey, needsFoldedSystem, storyOnly, stewardRequest, wayOf, withoutSheets, withoutThinking, type Claim, type Passage, type Person } from "./steward";
 import { unzipSync } from "fflate";
 import { readCard, writeCardPng, toCard } from "./cards";
 import { packIsUsable, readPackManifest, slugId } from "./avatar";
@@ -5852,37 +5852,63 @@ const offstageBusy = held_(new Map<string, number>());
 const OFFSTAGE_STALE_MS = 30 * 60_000;
 
 /**
- * One question to the Offstage's model, answered without streaming — and asked once more if nothing usable came
- * back. Thinking models (GLM above all) do not all obey "don't think": one that thinks anyway can spend all of its
- * room on thinking and never write the answer. So the second asking lets it think, with twice the room, rather
- * than forbidding it again. What it stopped on comes back too, so an empty answer can say why it was empty.
+ * One question to the Offstage's model (and the other background readers that share it: the cast's wants, scene
+ * takes, the ripple, gossip, whereabouts, the census), answered without streaming, under the trustworthy-output rules
+ * of D-0040 (D-0041):
+ * - **Asked once.** No immediate second asking: a reading that ran out of room while thinking earns the *next* reading
+ *   of this provider and model more room (twice, to STEWARD_ROOM_CAP), and a room that then works is kept, the same
+ *   learned room the Steward uses (`learnRoom`). No call is made to find it.
+ * - **Unfinished thinking is never an answer.** The answer is what it wrote (less a half line, if cut off); its thinking
+ *   stands in only when the reading finished and ends in whole lines of the answer's form (`finalLines`), and only if
+ *   the caller can use them. A cut-off reading's drafts never become world events.
+ * - **Said how it ended.** Finish reason, output source, room and tokens go to the run's diagnostics (`metered`).
  */
-async function askOffstage(conn: any, fold: boolean, system: string, prompt: string, usable: (said: string, thought: string) => boolean) {
-  let said = "", thought = "", stop = "";
-  for (const [maxTokens, reasoningEffort] of [[BACKGROUND_TOKENS, "off"], [BACKGROUND_TOKENS * 2, ""]] as const) {
-    said = ""; thought = ""; stop = "";
-    for await (const chunk of generate({
-      ...conn, system: fold ? "" : system,
-      messages: [{ role: "user", content: fold ? `${system}\n\n---\n\n${prompt}` : prompt }],
-      sampling: { temperature: 0.8, maxTokens: answerRoom(maxTokens, system + prompt), topP: 1, minP: 0, repetitionPenalty: 1, frequencyPenalty: 0, presencePenalty: 0, stream: false, reasoningEffort },
-    })) {
-      if (chunk.kind === "text") said += chunk.text;
-      else if (chunk.kind === "reasoning") thought += chunk.text;
-      else if (chunk.kind === "stop") stop = chunk.reason;
-      if (said.length > 6000) break;
-    }
-    // Something it said, or a refusal it will only repeat: not asked again.
-    if (said.trim() || usable(said, thought) || /refus|filter|safety|block/i.test(stop)) break;
+type OffstageAnswer = { said: string; thought: string; stop: string; answer: string; source: string; room: number; cut: boolean; thinking: number };
+const offstageLine = (line: string) => /^\W*(?:[A-Z][A-Z' ]{0,24}[A-Z]|\d+)\s*\|/.test(fielded(line)) || /^\W*NONE\W*$/i.test(line);
+async function askOffstage(conn: any, fold: boolean, system: string, prompt: string, usable: (said: string, thought: string) => boolean,
+  o: { temperature?: number; reader?: string } = {}): Promise<OffstageAnswer> {
+  let said = "", thought = "", stop = "", thinking = 0;
+  const room = answerRoom(Math.max(usualRoom(conn), learnedRoom(conn), thinkingOutRoom(conn)), system + prompt);
+  for await (const chunk of generate({
+    ...conn, system: fold ? "" : system,
+    messages: [{ role: "user", content: fold ? `${system}\n\n---\n\n${prompt}` : prompt }],
+    sampling: { temperature: o.temperature ?? 0.8, maxTokens: room, topP: 1, minP: 0, repetitionPenalty: 1, frequencyPenalty: 0, presencePenalty: 0, stream: false, reasoningEffort: "off" },
+  })) {
+    if (chunk.kind === "text") said += chunk.text;
+    else if (chunk.kind === "reasoning") thought += chunk.text;
+    else if (chunk.kind === "stop") stop = chunk.reason;
+    else if (chunk.kind === "usage") thinking += (chunk as any).thought ?? 0;
+    if (said.length > 6000) break;
   }
-  return { said, thought, stop };
+  const cut = /^(length|max_tokens|max_output_tokens)$/i.test(stop);
+  const finished = !!stop && !cut;
+  let answer = "", source = "none";
+  const wrote = withoutThinking(said).trim();
+  if (wrote) {
+    answer = cut ? wrote.split(/\r?\n/).slice(0, -1).join("\n") : wrote;
+    source = "answer";
+  } else if (thought.trim()) {
+    const tail = finished ? finalLines(thought, offstageLine) : "";
+    if (tail && (usable("", tail) || /^\W*NONE\W*$/i.test(tail))) { answer = tail; source = "the final lines of its thinking"; }
+    else source = "thinking only";
+  }
+  // The room it earns, or keeps: more for the next reading after running out while thinking; what worked, kept.
+  // Cut off with nothing written: its room went on thinking, shown or not (a provider may hide it).
+  if (!answer && cut && !wrote) roomRanOut(conn, room);
+  else if (answer) { learnRoom(conn, room); roomRanOut(conn, 0); }
+  const m = spend.getStore();
+  if (m) m.calls.push({ reader: o.reader ?? "", finish: stop || "not given", source, room, thinking });
+  return { said, thought, stop, answer, source, room, cut, thinking };
 }
 
-/** An answer with nothing usable in it, said as what happened. */
-function emptyAnswer(said: string, stop: string): string {
-  if (said.trim()) return "Its model answered, but not in the lines it was asked for.";
-  if (/length|max_tokens|max_output/i.test(stop)) return "Its model ran out of room — it spent it all thinking and never wrote an answer, even given twice as much. A model that thinks less, or one without thinking, would do better here.";
-  if (/refus|filter|safety|block/i.test(stop)) return `Its model's provider would not answer (${stop}).`;
-  return `Its model sent back an empty answer${stop && stop !== "stop" ? ` (it stopped on: ${stop})` : ""}, twice.`;
+/** An answer with nothing usable in it, said as what happened (D-0041: a failed reading, never a choice to do nothing). */
+function emptyAnswer(a: Pick<OffstageAnswer, "said" | "stop" | "source" | "room" | "cut" | "thinking">): string {
+  if (a.source === "answer") return "Its model answered, but not in the lines it was asked for.";
+  if (a.cut && a.source === "thinking only") return `Its model ran out of room while thinking (${a.thinking || "all"} of ${a.room} tokens) and wrote no answer; its next reading has more room.`;
+  if (a.source === "thinking only") return "Its model only thought, and wrote no answer.";
+  if (/refus|filter|safety|block/i.test(a.stop)) return `Its model's provider would not answer (${a.stop}).`;
+  if (a.cut) return `Its model ran out of room (${a.room} tokens) before writing anything; its next reading has more room.`;
+  return `Its model sent back an empty answer${a.stop && a.stop !== "stop" ? ` (it stopped on: ${a.stop})` : ""}.`;
 }
 
 function offstageRun(chatId: string, o: { manual?: boolean; midday?: boolean } = {}) {
@@ -5897,7 +5923,7 @@ async function offstageRunNow(chatId: string, o: { manual?: boolean; midday?: bo
   const mine = Date.now();
   offstageBusy.set(chatId, mine);
   try {
-    const r: { acted?: number; quiet?: number; threats?: number; goals?: number; note?: string; error?: string; yielded?: boolean; setAside?: boolean } =
+    const r: { acted?: number; quiet?: number; unread?: number; threats?: number; goals?: number; note?: string; error?: string; yielded?: boolean; setAside?: boolean } =
       await offstageTurnOf(chatId, o).catch((e: any) => ({ error: e?.message || "The Offstage stopped partway." }));
     // What was done, traced to where the player's character is: the plots whose effects would reach her, queued to
     // play out in the story.
@@ -5931,22 +5957,25 @@ async function offstageRunNow(chatId: string, o: { manual?: boolean; midday?: bo
  * reading) is metered by running it inside `metered`; every model call made under it adds the usage its provider
  * reported. A reply is not metered here: it keeps its own count on its message.
  */
-const spend = new AsyncLocalStorage<{ tokens: number; read: number }>();
-const metered = <T>(f: () => Promise<T>) => spend.run({ tokens: 0, read: 0 }, f);
+type BackgroundCall = { reader: string; finish: string; source: string; room: number; thinking: number };
+const spend = new AsyncLocalStorage<{ tokens: number; read: number; calls: BackgroundCall[] }>();
+const metered = <T>(f: () => Promise<T>) => spend.run({ tokens: 0, read: 0, calls: [] }, f);
 async function* generate(a: Parameters<typeof providerGenerate>[0]) {
   for await (const chunk of providerGenerate(a)) {
     if (chunk.kind === "usage") { const m = spend.getStore(); if (m) { m.tokens += chunk.tokens || 0; m.read += chunk.read || 0; } }
     yield chunk;
   }
 }
-const spent = () => spend.getStore() ?? { tokens: 0, read: 0 };
+const spent = () => spend.getStore() ?? { tokens: 0, read: 0, calls: [] as BackgroundCall[] };
 
 /** One run, kept: what came of it, or why nothing did — so a still world always says why, even after a restart. */
-function logOffstage(chatId: string, kind: string, r: { acted?: number; quiet?: number; goals?: number; note?: string; error?: string }) {
+function logOffstage(chatId: string, kind: string, r: { acted?: number; quiet?: number; unread?: number; goals?: number; note?: string; error?: string }) {
   try {
     const m = spent();
-    db.query("INSERT INTO offstage_runs (id, chat_id, kind, note, acted, goals, problem, created_at, tokens, read_tokens) VALUES (?,?,?,?,?,?,?,?,?,?)")
-      .run(uid(), chatId, kind, r.note ?? (r.acted || r.quiet ? "" : "Nobody moved."), (r.acted ?? 0) + (r.quiet ?? 0), r.goals ?? 0, r.error ?? "", now(), m.tokens, m.read);
+    // How each of its readings ended (D-0041): finish reason, where the answer came from, the room, the thinking.
+    const diagnostics = JSON.stringify({ acted: r.acted ?? 0, chose_nothing: r.quiet ?? 0, unread: r.unread ?? 0, tokens: m.tokens, read: m.read, calls: m.calls.slice(0, 24) });
+    db.query("INSERT INTO offstage_runs (id, chat_id, kind, note, acted, goals, problem, created_at, tokens, read_tokens, diagnostics) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
+      .run(uid(), chatId, kind, r.note ?? (r.acted || r.quiet ? "" : "Nobody moved."), (r.acted ?? 0) + (r.quiet ?? 0), r.goals ?? 0, r.error ?? "", now(), m.tokens, m.read, diagnostics);
     db.query("DELETE FROM offstage_runs WHERE chat_id = ? AND id NOT IN (SELECT id FROM offstage_runs WHERE chat_id = ? ORDER BY created_at DESC LIMIT 40)").run(chatId, chatId);
   } catch { /* the log is for reading; a run that cannot be logged has still run */ }
 }
@@ -6009,11 +6038,13 @@ export async function castWantsOf(chatId: string): Promise<{ goals: number; ende
     "- If they want nothing now, or what they wanted is over: GOAL | their name | what they want now, in a few words | why, from where they stand",
     "A goal is something they would work toward over days — not a feeling, not one act — and their own: a captor has a purpose for his captives, a guard an oath, a prisoner a way out, a schemer a next move. Everyone wants something. Never a goal for the player's character. Nothing else.",
   ].filter(Boolean).join("\n\n");
-  let said = "", thought = "", stop = "";
+  let asked: OffstageAnswer;
   try {
-    ({ said, thought, stop } = await askOffstage(conn, fold, system, prompt, (_s, th) => /^\W*(GOAL|DONE|DROPPED)\W*\|/im.test(fielded(th))));
+    asked = await askOffstage(conn, fold, system, prompt, (_s, th) => /^\W*(GOAL|DONE|DROPPED)\W*\|/im.test(fielded(th)), { reader: "the cast's wants" });
   } catch (e: any) { return { goals: 0, ended: 0, error: e?.message || "The Offstage could not be reached." }; }
-  const answer = fielded(withoutThinking(said).trim() || thought);
+  // No answer is a failed reading, said as one — never everyone wanting nothing (D-0041).
+  if (!asked.answer.trim()) return { goals: 0, ended: 0, error: emptyAnswer(asked) };
+  const answer = fielded(asked.answer);
   const same = (a: string, b: string) => a.toLowerCase().trim() === b.toLowerCase().trim();
   // A name as the model gives it, to the member it means: whole, or by the part of it that is theirs.
   const member = (name: string) => members.find((m) => same(m.name, name)) ?? members.find((m) => firstMention(name, m.name) >= 0);
@@ -6055,7 +6086,7 @@ export async function castWantsOf(chatId: string): Promise<{ goals: number; ende
   }
   if (movedOn(recent.map((r) => r.id), asOf)) return { goals: 0, ended: 0, note: "The story changed while the cast was being read; nothing was kept." };
   if (add.length) copyChronicle(add, chatId);
-  if (!add.length && !answer.trim()) return { goals: 0, ended: 0, error: emptyAnswer(said, stop) };
+  if (!add.length && !answer.trim()) return { goals: 0, ended: 0, error: emptyAnswer(asked) };
   return { goals: once.size, ended: ending.size };
 }
 
@@ -6140,15 +6171,16 @@ export async function sceneTakes(chatId: string): Promise<{ takes: number; error
     `- AIM | their name | what they now mean to do about it, in a few words | how far ahead it looks: ${HORIZON_WORDS} | why — only when it gives them something new to pursue`,
     "Each from their own personality and where they stand, never a stock reaction: the same moment wounds one, amuses another, is leverage to a third, and means nothing to a fourth. Someone who would not care stays out. Someone set on something already reads it in that light. Nothing for the player's character. Nothing else.",
   ].join("\n\n");
-  let said = "", thought_ = "", stop = "";
+  let asked: OffstageAnswer;
   try {
-    ({ said, thought: thought_, stop } = await askOffstage(conn, fold, system, prompt, (_s, th) => /^\W*(TAKE|FEEL|AIM)\W*\|/im.test(fielded(th))));
+    asked = await askOffstage(conn, fold, system, prompt, (_s, th) => /^\W*(TAKE|FEEL|AIM)\W*\|/im.test(fielded(th)), { reader: "scene takes" });
   } catch (e: any) {
     if (e instanceof YieldedToReply) return { takes: 0 };
     return { takes: 0, error: e?.message || "Story World could not be reached." };
   }
   if (movedOn(recent.map((r) => r.id), asOf)) return { takes: 0 };
-  const answer = fielded(withoutThinking(said).trim() || thought_);
+  if (!asked.answer.trim()) return { takes: 0, error: emptyAnswer(asked) };
+  const answer = fielded(asked.answer);
   const same = (a: string, b: string) => a.toLowerCase().trim() === b.toLowerCase().trim();
   const person = (name: string, among: string[]) => { const n = name.replace(/[*_"]/g, "").trim(); return among.find((p) => same(p, n)) ?? among.find((p) => firstMention(n, p) >= 0); };
   const add: ChronicleEntry[] = [mark(0)];
@@ -6197,7 +6229,7 @@ export async function sceneTakes(chatId: string): Promise<{ takes: number; error
     }
   }
   copyChronicle(add, chatId);
-  if (add.length === 1 && !answer.trim()) return { takes: 0, error: emptyAnswer(said, stop) };
+  if (add.length === 1 && !answer.trim()) return { takes: 0, error: emptyAnswer(asked) };
   return { takes: took.size };
 }
 
@@ -6261,14 +6293,15 @@ async function rippleOf(chatId: string, since: number): Promise<{ landed: number
   ].filter(Boolean).join("\n\n");
   const conn = offstageConnection(s);
   const fold = needsFoldedSystem(conn.model);
-  let said = "", thought = "", stop = "";
+  let asked: OffstageAnswer;
   try {
-    ({ said, thought, stop } = await askOffstage(conn, fold, system, prompt, (_s, th) => /^\W*LANDS?\W*\|/im.test(fielded(th))));
+    asked = await askOffstage(conn, fold, system, prompt, (_s, th) => /^\W*LANDS?\W*\|/im.test(fielded(th)), { reader: "the ripple" });
   } catch (e: any) {
     if (e instanceof YieldedToReply) return { landed: 0, looked: 0 };
     return { landed: 0, looked: plots.length, error: e?.message || "The Offstage could not be reached." };
   }
-  const answer = fielded(withoutThinking(said).trim() || thought);
+  if (!asked.answer.trim()) return { landed: 0, looked: plots.length, error: emptyAnswer(asked) };
+  const answer = fielded(asked.answer);
   let t = now();
   const add: ChronicleEntry[] = [];
   const used = new Set<number>();
@@ -6300,7 +6333,7 @@ async function rippleOf(chatId: string, since: number): Promise<{ landed: number
   // Each plot looked at once, whether or not it reached her: not asked about again every run.
   const mark = db.query("UPDATE chronicle SET data = ? WHERE id = ?");
   for (const e of plots) mark.run(JSON.stringify({ ...dataOf(e), rippled: true }), e.id);
-  if (!add.length && !answer.trim()) return { landed: 0, looked: plots.length, error: emptyAnswer(said, stop) };
+  if (!add.length && !answer.trim()) return { landed: 0, looked: plots.length, error: emptyAnswer(asked) };
   return { landed: add.length, looked: plots.length, again };
 }
 
@@ -6383,11 +6416,12 @@ async function stirOf(chatId: string, news: string[], from: string | null = null
     "Each goal must come from what has happened above — not from anything else going on in the story. Something they can work toward over days: not a feeling, not a single act. Never the player's character, never the dead.",
     "And if what happened, or the story, shows that someone has died who is not listed as dead, one line for each: DEAD | their name. Nothing else.",
   ].filter(Boolean).join("\n\n");
-  let said = "", thought = "", stop = "";
+  let asked: OffstageAnswer;
   try {
-    ({ said, thought, stop } = await askOffstage(conn, fold, system, prompt, (_s, th) => /^\W*(GOAL|DEAD)\W*\|/im.test(fielded(th))));
+    asked = await askOffstage(conn, fold, system, prompt, (_s, th) => /^\W*(GOAL|DEAD)\W*\|/im.test(fielded(th)), { reader: "the stir" });
   } catch (e: any) { return { goals: 0, error: e?.message || "The Offstage could not be reached." }; }
-  const answer = fielded(withoutThinking(said).trim() || thought);
+  if (!asked.answer.trim()) return { goals: 0, error: emptyAnswer(asked) };
+  const answer = fielded(asked.answer);
   // The death it was stirred by swiped away while it read: nothing of it stands.
   if (movedOn([from], asOf)) return { goals: 0, note: "The story changed while the world was answering it; nothing was kept." };
   // Deaths it read, recorded only for a name the story or the news itself uses: a reading cannot kill anyone.
@@ -6405,7 +6439,7 @@ async function stirOf(chatId: string, news: string[], from: string | null = null
   }
   const goals = stirGoals(answer, { player, dead, active });
   if (!goals.length) return died.length ? { goals: 0, note: `Asked whether they are dead: ${died.join(", ")}.` }
-    : { goals: 0, error: emptyAnswer(said, stop) };
+    : /^\W*NONE\W*$/im.test(answer) ? { goals: 0 } : { goals: 0, error: emptyAnswer(asked) };
   let t = t0;
   copyChronicle(goals.map((g) => normaliseChronicleEntry({ id: uid(), kind: "agenda", subject: g.who, title: g.goal, body: g.why,
     source: "offstage", visibility: "private", message_id: from, day: at.day, minute: at.minute, created_at: t++, data: { stirred: news[0]?.slice(0, 200) ?? "" } })), chatId);
@@ -6566,10 +6600,9 @@ async function offstageTurnOf(chatId: string, o: { manual?: boolean; midday?: bo
       lastAim: ended ? { goal: ended.goal, status: ended.status, how: ended.how } : undefined,
       playerAt: (status[player] as any)?.location?.title ?? "", newsWrong };
     const prompt = offstagePrompt(view);
-    let said = "", thought = "", stop = "";
+    let asked: OffstageAnswer;
     try {
-      ({ said, thought, stop } = await askOffstage(conn, fold, OFFSTAGE_SYSTEM, prompt,
-        (_s, th) => !!th.trim() && readable(readDecision(th.slice(-6000)))));
+      asked = await askOffstage(conn, fold, OFFSTAGE_SYSTEM, prompt, (_s, th) => !!th.trim() && readable(readDecision(th)), { reader: person });
     } catch (e: any) {
       // Set aside for a story reply: not a failure, and the day is not spent — it goes again later.
       if (e instanceof YieldedToReply) return { acted, quiet, threats, note: "Set aside for your reply; the world offstage goes again later.", yielded: true };
@@ -6577,12 +6610,13 @@ async function offstageTurnOf(chatId: string, o: { manual?: boolean; midday?: bo
       offstageProblems.set(chatId, error);
       return { acted, quiet, threats, error };
     }
-    let d = readDecision(withoutThinking(said));
-    if (!readable(d) && thought.trim()) d = readDecision(thought.slice(-6000));
+    // Only what it answered, or a finished reading's final lines: never its drafts (D-0041).
+    const d = readDecision(asked.answer);
     // An answer with nothing in it is not somebody having an ordinary day: it is the Offstage failing, and said so.
+    // Nothing of a failed reading is written, so they are not counted as having had their turn: they come first again.
     if (!readable(d)) {
       unread++;
-      offstageProblems.set(chatId, emptyAnswer(said, stop));
+      offstageProblems.set(chatId, emptyAnswer(asked));
       continue;
     }
     const card = cardOf(chatId, person);
@@ -6716,9 +6750,11 @@ async function offstageTurnOf(chatId: string, o: { manual?: boolean; midday?: bo
     if (movedOn([trigger], asOf)) return setAside();
     if (worded.length) copyChronicle(worded.map((k) => knowingEntry(k, base, t++)), chatId);
   }
-  if (unread && !acted && !quiet && !threats) return { acted, quiet, threats, goals: took, error: `The Offstage could not be read: ${offstageProblems.get(chatId)}` };
+  if (unread && !acted && !quiet && !threats) return { acted, quiet, threats, unread, goals: took, error: `The Offstage could not be read: ${offstageProblems.get(chatId)}` };
   if (!unread) offstageProblems.delete(chatId);
-  return { acted, quiet, threats, goals: took };
+  // Some read, some not: the ones not read are said, apart from those who chose to do nothing (D-0041).
+  const missed = unread ? `${unread} could not be read, and go again next time: ${offstageProblems.get(chatId)}` : undefined;
+  return { acted, quiet, threats, unread, goals: took, ...(missed ? { note: missed } : {}) };
 }
 
 /** The Offstage's last failure in each chat, until a run goes through: shown in the ledger, so a still world says why. */
@@ -6778,14 +6814,14 @@ export async function retell(fresh: Knowing[], conn: any, fold: boolean, names: 
     "- slips none: what they know, in their words. a little: one detail drifts as they tell it — a number, a time, a place, who was with whom. badly: it grows as they tell it — exaggerated, a motive guessed at — but still the same event underneath.",
     "- In plain words, the way people talk; no quotation marks.",
   ].filter((l) => l !== null).join("\n");
-  let said = "", thought = "";
+  let asked: OffstageAnswer;
   try {
-    ({ said, thought } = await askOffstage(conn, fold, system, prompt, (_s, th) => /^\W*\d+\W*\|/m.test(fielded(th))));
+    asked = await askOffstage(conn, fold, system, prompt, (_s, th) => /^\W*\d+\W*\|/m.test(fielded(th)), { reader: "retelling" });
   } catch {
     return fresh; // the gossip still happens, in the words it came in
   }
   const out: (Knowing | null)[] = [...fresh];
-  for (const raw of fielded(withoutThinking(said).trim() || thought).split(/\r?\n/)) {
+  for (const raw of fielded(asked.answer).split(/\r?\n/)) {
     const m = /^\W*(\d+)\W*\|\s*(.+)$/.exec(raw.trim());
     const n = m ? Number(m[1]) - 1 : -1;
     const hit = told[n];
@@ -6894,15 +6930,15 @@ async function rateGossip(knowings: Knowing[], entries: ChronicleEntry[], conn: 
     "0: nothing anyone would repeat — ordinary business, a meal, a walk, a duty done.",
     "Who it is about weighs: the great, and the people at the story's centre, make the same thing juicier. Do not flatter the list: most of what happens is 0 or 1.",
   ].filter(Boolean).join("\n");
-  let said = "", thought = "";
+  let asked: OffstageAnswer;
   try {
-    ({ said, thought } = await askOffstage(conn, fold, "You know what people talk about. Only the numbered lines asked for.", prompt,
-      (_s, th) => /^\W*\d+\W*\|\s*[0-3]/m.test(fielded(th))));
+    asked = await askOffstage(conn, fold, "You know what people talk about. Only the numbered lines asked for.", prompt,
+      (_s, th) => /^\W*\d+\W*\|\s*[0-3]/m.test(fielded(th)), { reader: "gossip" });
   } catch {
     return [];
   }
   const out: ChronicleEntry[] = [];
-  for (const raw of fielded(withoutThinking(said).trim() || thought).split(/\r?\n/)) {
+  for (const raw of fielded(asked.answer).split(/\r?\n/)) {
     const m = /^\W*(\d+)\W*\|\s*([0-3])\b\s*(?:\|\s*(.*))?$/.exec(raw.trim());
     const k = m ? list[Number(m[1]) - 1] : undefined;
     if (!k || out.some((e) => dataOf(e).of === k.of)) continue;
@@ -7318,19 +7354,13 @@ async function whoIsHere(chatId: string, conn: ReturnType<typeof offstageConnect
     `The story, latest part:\n\n${[...recent].reverse().map((r: any, i: number, all: any[]) => `${r.name ? `${r.name}: ` : ""}${trimmed(storyOnly(readAs("offstage", r, all.length - 1 - i)))}`).join("\n\n")}`,
     `For each person in the list write one line: HERE | name — if they are physically in the scene with ${player || "the player"} right now — or AWAY | name | where they are, as far as the story or the notes say. The story itself is the surest word, then the latest recap. Nothing else.`,
   ].filter(Boolean).join("\n\n");
-  let said = "", thought = "";
+  let asked: OffstageAnswer;
   try {
-    for await (const chunk of generate({
-      ...conn, system: fold ? "" : system,
-      messages: [{ role: "user", content: fold ? `${system}\n\n---\n\n${prompt}` : prompt }],
-      sampling: { temperature: 0, maxTokens: answerRoom(BACKGROUND_TOKENS, system + prompt), topP: 1, minP: 0, repetitionPenalty: 1, frequencyPenalty: 0, presencePenalty: 0, stream: false, reasoningEffort: "off" },
-    })) {
-      if (chunk.kind === "text") said += chunk.text;
-      else if (chunk.kind === "reasoning") thought += chunk.text;
-      if (said.length > 6000) break;
-    }
+    asked = await askOffstage(conn, fold, system, prompt, (_s, th) => /^\W*(HERE|AWAY)\W*\|/im.test(fielded(th)), { temperature: 0, reader: "who is here" });
   } catch { return null; }
-  const text = fielded(withoutThinking(said).trim() || thought);
+  // No trustworthy answer: the rule stands in, as when it cannot be reached (D-0041).
+  if (!asked.answer.trim()) return null;
+  const text = fielded(asked.answer);
   const here: string[] = [];
   const away: string[] = [];
   let lines = 0;
@@ -8310,6 +8340,24 @@ function learnRoom(conn: Conn, room: number) {
   if (room <= usualRoom(conn) || room <= learnedRoom(conn)) return;
   setSettings({ steward_room_learned: JSON.stringify({ ...learnedRooms(), [roomKey(conn)]: Math.min(STEWARD_ROOM_CAP, room) }) });
 }
+/**
+ * The background readers' own "ran out while thinking" (D-0041): the room of the last reading of this provider and
+ * model that ran out of room while still thinking, doubled for its next reading, to STEWARD_ROOM_CAP; cleared by one that
+ * answers. Kept in the settings (`room_thinking_out`), so a restart does not lose it.
+ */
+function thinkingOutRooms(): Record<string, number> {
+  try { const o = JSON.parse(getSettings().room_thinking_out || "{}"); return o && typeof o === "object" ? o : {}; } catch { return {}; }
+}
+function thinkingOutRoom(conn: Conn): number {
+  const n = Number(thinkingOutRooms()[roomKey(conn)]);
+  return Number.isFinite(n) && n > 0 ? Math.min(STEWARD_ROOM_CAP, Math.floor(n) * 2) : 0;
+}
+function roomRanOut(conn: Conn, room: number) {
+  const all = thinkingOutRooms();
+  if (!room && !(roomKey(conn) in all)) return;
+  if (room) all[roomKey(conn)] = room; else delete all[roomKey(conn)];
+  setSettings({ room_thinking_out: JSON.stringify(all) });
+}
 function roomAfterThinkingOut(chatId: string, conn: Conn): number {
   const last = db.query(`SELECT model, diagnostics FROM steward_runs WHERE chat_id = ? AND problem NOT LIKE '${SET_ASIDE}%' ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(chatId) as any;
   if (!last || last.model !== conn.model) return 0;
@@ -8748,15 +8796,15 @@ export async function censusTurn(chatId: string): Promise<{ found: number; read:
   const cast = (db.query("SELECT name FROM npcs WHERE chat_id = ? AND parked = 0").all(chatId) as any[]).map((r) => r.name);
   const known = [...roomNames, ...cast];
   const conn = stewardConnection(s);
-  let said = "", thought = "", stop = "";
+  let asked: OffstageAnswer;
   try {
-    ({ said, thought, stop } = await askOffstage(conn, needsFoldedSystem(conn.model), CENSUS_SYSTEM, censusPrompt(fresh, known, player),
-      (x, th) => /PERSON\s*\||^\W*NONE\W*$/im.test(x + th)));
+    asked = await askOffstage(conn, needsFoldedSystem(conn.model), CENSUS_SYSTEM, censusPrompt(fresh, known, player),
+      (x, th) => /PERSON\s*\||^\W*NONE\W*$/im.test(x + th), { reader: "the census" });
   } catch (e: any) {
     return { found: 0, read: 0, problem: e?.message || "Story World could not be reached." };
   }
-  const answer = fielded(withoutThinking(said).trim() || thought);
-  if (!answer.trim()) return { found: 0, read: 0, problem: emptyAnswer(said, stop) };
+  const answer = fielded(asked.answer);
+  if (!answer.trim()) return { found: 0, read: 0, problem: emptyAnswer(asked) };
   const found = readCensus(answer, fresh, known, player);
   let t = now();
   const add = db.query("INSERT INTO npcs (id, chat_id, name, brief, avatar, created_at, source, message_id, seen, character_id) VALUES (?,?,?,?,?,?,?,?,?,?)");

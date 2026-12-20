@@ -1346,6 +1346,7 @@ Everything else that looks like a menu is a sheet or dialog (chat options, the `
 | `steward_every` | `4` | yes | set from app.js |
 | `steward_ask_days` | `7` | yes | set from app.js |
 | `steward_room_learned` | `` | yes | learned, no control (D-0040) |
+| `room_thinking_out` | `` | yes | learned, no control (D-0041) |
 | `steward_max_tokens` | `` | yes | no control (D-0040) |
 | `tracker_source` | `hearth` | yes | set from app.js |
 | `heraldry_contrast` | `1` | yes | set from app.js |
