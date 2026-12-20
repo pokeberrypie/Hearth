@@ -52,7 +52,10 @@ function seed() {
   setSettings({ provider: "openrouter", key_openrouter: "sk-proxy", model: "test/model" });
 }
 
-const inspect = async () => (await (await ask("/api/chats/t1/inspect", json({ mode: "reply", content: "" }))).json()) as any;
+/** The inspector's answer, with `system` read as everything sent in order: a SillyTavern preset puts its prompts in
+ * messages of their own (D-0052), so the sent text is the system prompt and every message. */
+const asSent = (r: any) => ({ ...r, system: [String(r.system ?? ""), ...(r.messages ?? []).map((m: any) => m.content)].join("\n\n") });
+const inspect = async () => asSent((await (await ask("/api/chats/t1/inspect", json({ mode: "reply", content: "" }))).json()) as any);
 
 const realFetch = globalThis.fetch;
 afterAll(() => { globalThis.fetch = realFetch; });
@@ -163,7 +166,7 @@ describe("Continue in a new chat (requirement 2, 20 Dec)", () => {
     const carried = db.query("SELECT st_vars, swipe_index FROM messages WHERE chat_id = ?").get(id) as any;
     expect(takeVars(carried)).toMatchObject({ n: 2, conflict: "off", status: "on" });
     // Its first reply counts on from there, as the old chat's next one would have.
-    const next = (await (await ask(`/api/chats/${id}/inspect`, json({ mode: "reply", content: "" }))).json()) as any;
+    const next = asSent((await (await ask(`/api/chats/${id}/inspect`, json({ mode: "reply", content: "" }))).json()) as any);
     expect(next.system).toContain("Turn 3 for Arwyn.");
   });
 

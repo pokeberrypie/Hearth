@@ -164,8 +164,10 @@ sequenceDiagram
 - **Recognition** (`stKind`, `presets.ts`): *original* means `data.st` exists; *recognised* means there is no `st` but the blocks need the engine; otherwise *none*. It is derived and never stored. Consumers: the tracker count (`fromSt`), `engineOn`, `GET /presets` (`st_kind`), and the Story World slider (`keepWhich`).
 - **`stCheck`** runs the enabled blocks once on an empty store and adds the file's unhonoured settings. Its consumers are the import result (`checks`), `GET /presets/:id/compat`, and Generation › SillyTavern compatibility (`paintKept`).
 - **`POST /presets/:id/original`** sets `data.st` from a matching file and leaves the blocks and sampling alone.
+- **Layout** (D-0052, `src/stlayout.ts`): when the active preset's `stKind` is not "none" (and no table preset is on), `assembleWith` builds SillyTavern's message list instead of one system string. The prompts before the transcript are each their own message with their role (`headMsgs`); the card parts are sent raw through the file's format strings (`layoutSettings`), the examples as `[Example Chat]` plus `example_user`/`example_assistant` system messages, then Hearth's own system text as one system message, `[Start a new Chat]`, and the transcript (Hearth's "(begin the scene)" opener dropped; `withNames` per `names_behavior`; `send_if_empty`). In-chat prompts (`injection_position` 1, from the kept file only) are spliced at their depth by `injectAtDepth`, before Hearth's lore and notes splices. The prompts after the transcript keep their roles; the post-history goes where the list puts it. `squash` applies if the file asks. `system` is then "". Inspect returns `layout` and `messages`. Hearth's own presets, and table presets, are laid out exactly as before.
+- **Wires** (`providers.ts`): OpenAI-style requests take the list as is (system turns and `name`). `forAnthropic` moves the leading system turns into the system prompt, sends later ones as user turns, joins same-role neighbours and opens on a user turn; it changes nothing when there are no system turns. `forResponses` drops names.
 
-**Tests:** `presetmarkers`, `promptorder`, `planblocks`, `regex`, `sliders`, `stmacro` (differential), `stpreset`.
+**Tests:** `presetmarkers`, `promptorder`, `planblocks`, `regex`, `sliders`, `stmacro` (differential), `stpreset`, `stlayout` (differential against recorded upstream requests).
 
 ---
 
@@ -323,6 +325,7 @@ Reads `/chats/:id/chronicle` and related routes; shows time, events, statuses, b
 
 ## 10 · Connections and models
 - Settings keys hold provider, model, keys (`KEY_FIELDS`), sampling defaults and per-feature toggles.
+- **System turns** reach each provider in its own shape: see section 4, *Wires* (D-0052).
 - **Background systems use the primary connection today.** Per-system models with a central overview are approved (ruling 10); Phase 4.
 
 ---

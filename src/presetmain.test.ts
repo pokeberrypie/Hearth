@@ -95,6 +95,9 @@ function seed(card: { system_prompt?: string; post_history?: string } = {}) {
 
 const inspect = async () => (await (await ask("/api/chats/t1/inspect", json({ mode: "reply", content: "" }))).json()) as any;
 const section = (r: any, label: string) => r.sections.find((s: any) => s.label === label);
+/** Everything that is sent, in order: the system prompt and every message (a SillyTavern preset's layout puts its
+ * prompts in messages of their own, D-0052). */
+const sentText = (r: any) => [String(r.system ?? ""), ...(r.messages ?? []).map((m: any) => m.content)].join("\n\n");
 
 describe("an imported preset, in the prompt", () => {
   beforeEach(() => seed());
@@ -103,9 +106,10 @@ describe("an imported preset, in the prompt", () => {
     await usePreset(ST());
     const r = await inspect();
     expect(section(r, "Framing")).toMatchObject({ content: "PRESET MAIN: write Arwyn.", from: "preset" });
-    expect(r.system).not.toContain("collaborative roleplay");
+    expect(sentText(r)).not.toContain("collaborative roleplay");
     // The preset lists the framing before the character, and that order is kept.
-    expect(r.system.indexOf("PRESET MAIN")).toBeLessThan(r.system.indexOf("Lady of Old Oak."));
+    expect(sentText(r).indexOf("PRESET MAIN")).toBeGreaterThan(-1);
+    expect(sentText(r).indexOf("PRESET MAIN")).toBeLessThan(sentText(r).indexOf("Lady of Old Oak."));
   });
 
   test("sends its Post-History Instructions after the conversation", async () => {
@@ -191,9 +195,10 @@ describe("the request that goes out", () => {
     const system = sent.messages.filter((m: any) => m.role === "system").map((m: any) => m.content).join("\n");
     expect(system).toContain("PRESET MAIN: write Arwyn.");
     expect(system).not.toContain("collaborative roleplay");
+    // Last of all, as SillyTavern sends it: a system message of its own, as written (D-0052).
     const last = sent.messages[sent.messages.length - 1];
-    expect(last.role).toBe("user");
-    expect(last.content).toContain("[PRESET PHI: never speak for Wren.]");
+    expect(last).toEqual({ role: "system", content: "PRESET PHI: never speak for Wren." });
+    expect(sent.messages.findIndex((m: any) => m.content.includes("Well?"))).toBe(sent.messages.length - 2);
   });
 });
 
@@ -204,7 +209,7 @@ describe("always-sent blocks a preset leaves out (I-D14)", () => {
     db.query("UPDATE personas SET description = 'A wandering scribe.' WHERE id = 'p1'").run();
     await usePreset(ST());
     const r = await inspect();
-    const at = (s: string) => r.system.indexOf(s);
+    const at = (s: string) => sentText(r).indexOf(s);
     expect(at("PRESET MAIN")).toBeGreaterThan(-1);
     // The preset's own order (framing, then the card) stands; personality and persona follow, not lead.
     expect(at("PRESET MAIN")).toBeLessThan(at("Lady of Old Oak."));

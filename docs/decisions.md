@@ -480,3 +480,15 @@ The bar asks about one development at a time (`invitationOf`): due, not let in, 
 - Rewriting a Hearth copy from the original file, which would lose the author's changes.
 - Evaluating typed text for presets that do not use the engine (it would change what plain Hearth users send).
 - Reproducing upstream's repeated evaluations: the format strings, the named fields, the prompt manager's dry run.
+
+### D-0052 · A SillyTavern preset is sent in SillyTavern's layout · Implementation (author's requirement 6 of 20 Dec; I-W28)
+**Context.** Hearth folded every preset into one system prompt plus user/assistant turns. A SillyTavern preset is written for its prompt manager: each prompt its own message with its role, in-chat prompts at a depth, examples and separators, names, squashing. Folded, a user-role or assistant-role prompt and an in-chat prompt lose their meaning.
+
+**Decision.**
+- The layout follows `stKind`: a SillyTavern preset (kept file or recognised) is laid out as upstream lays it out; Hearth's own presets and table presets keep Hearth's layout unchanged. No setting: the system can tell (5b).
+- Upstream's layout is established by recording what the pinned SillyTavern 1.20.1 actually sends (probe `s_layout`, four variants: base, squash, names 1, names 2) and comparing message for message (`src/stlayout.fixtures.json`, `src/stlayout.test.ts`). Independent implementation, no upstream source.
+- Hearth's native systems keep their places: Story World, recall and the scene line go after the transcript as before; Hearth's system text is one system message before `[Start a new Chat]`; lore and notes still splice at their depths.
+- In-chat depth and preset-level settings come only from the kept original file (requirement 1's split); a Hearth copy without it is laid out by its list with no injections.
+- Provider wires: system turns go as they are where the wire takes them; Anthropic gets them folded (leading ones into the system prompt, later ones as user turns, opening on a user turn).
+
+**Deviations, recorded.** Hearth drops its "(begin the scene)" opener in this layout except on Anthropic, which needs a user turn first. The continue and impersonate nudges, World Info positions beyond before/after, and the group nudge are not yet upstream's (group: Hearth's own is kept).

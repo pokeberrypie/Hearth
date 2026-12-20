@@ -86,6 +86,7 @@ import {
   toSillyTavernPreset, type PresetData, type PromptBlock,
 } from "./presets";
 import { needsEngine, renderBlocks, renderCard, cardNeedsEngine, type CardFields, baseVars, withTake, stValues } from "./stpreset";
+import { exampleMessages, injectAtDepth, injectionsOf, layoutSettings, squash, withNames, wiFormatted, type StMessage, type StRole } from "./stlayout";
 import { evaluate as evaluateMacros, usesMacros, type Vars, type Warning as StWarning } from "./stmacro";
 import { TABLE_PRESET, tablePresetOn } from "./tablepreset";
 import { WRITE_SYSTEM, looksWritten, parseWritten, writePrompt } from "./campaignwrite";
@@ -3639,7 +3640,8 @@ export type Assembled = {
   system: string;
   /** Whose sheet this chat plays with, in tabletop mode. Null without one. */
   playerId: string | null;
-  messages: { role: "user" | "assistant"; content: string }[];
+  /** With a SillyTavern preset, system messages and names appear among them (D-0052); otherwise user and assistant. */
+  messages: { role: "user" | "assistant" | "system"; content: string; name?: string }[];
   /** Seeds the reply for Continue. Providers append it, so it is not in messages. */
   prefill?: string;
   sections: { label: string; content: string; chars: number }[];
@@ -3976,26 +3978,67 @@ function assembleWith(
     on.splice(0, on.length, ...r.blocks);
     st = { locals: r.locals, globals: r.globals, warnings: [...cardSt.warnings, ...r.warnings] };
   }
+  /*
+   * A SillyTavern preset's own layout (requirement 6, D-0052): every prompt its own message with its own role, the
+   * card's fields as written (through the file's formats), example dialogue and "[Start a new Chat]" as upstream sends
+   * them, in-chat prompts at their depth, squash and names as the file says. Hearth's own parts (Story World, the
+   * table, the notes, the steer, dice) keep their places. A Hearth preset is laid out as it always was.
+   */
+  const stPreset = tablePresetOn(getSettings()) ? null : readActivePreset();
+  const stLay = stKind(stPreset) !== "none";
+  const lay = layoutSettings(stPreset?.st);
+  const inj = stLay ? injectionsOf(stPreset?.st) : new Map<string, { depth: number; order: number }>();
+  const injected = on.filter((b) => !b.marker && inj.has(b.id));
+  const laid = injected.length ? on.filter((b) => !injected.includes(b)) : on;
   // A hand-made list need not mention the transcript at all; there the role is
   // the seam instead, which is the simpler thing to reason about.
-  const seam = on.findIndex((b) => b.marker === "chatHistory");
-  const head = seam === -1 ? on.filter((b) => b.role === "system") : on.slice(0, seam);
-  const after = seam === -1 ? on.filter((b) => b.role !== "system") : on.slice(seam + 1);
+  const seam = laid.findIndex((b) => b.marker === "chatHistory");
+  const head = seam === -1 ? laid.filter((b) => b.role === "system") : laid.slice(0, seam);
+  const after = seam === -1 ? laid.filter((b) => b.role !== "system") : laid.slice(seam + 1);
 
   const pieces: string[] = [];
+  /** The head as messages, in the SillyTavern layout; empty otherwise, when `pieces` is the system prompt. */
+  const headMsgs: StMessage[] = [];
+  const putHead = (role: string, text: string, extra: Partial<StMessage> = {}) => {
+    if (stLay) headMsgs.push({ role: (role === "user" || role === "assistant" ? role : "system") as StRole, content: text, ...extra });
+    else pieces.push(text);
+  };
+  /** A card part as SillyTavern sends it: the field alone, through the file's format, without Hearth's heading. */
+  const fmt = (format: string, key: string, value: string) => value?.trim()
+    ? evaluateMacros(format, { locals: {}, globals: {}, values: { ...stValues(char, me, history, s, mode), [key]: value.trim() }, pickKey: `${chat.id}:fmt`, lastMessageAt: null }).text.trim()
+    : "";
+  const stPart = (marker: string): string => {
+    const m = (t: string | undefined) => macros(t ?? "", char.name, me.name).trim();
+    switch (marker) {
+      case "charDescription": {
+        const t = parts.charDescription ?? "";
+        const h = `# ${char.name}\n`;
+        return (t.startsWith(h) ? t.slice(h.length) : t).replace(/^\n+/, "");
+      }
+      case "charPersonality": return fmt(lay.personalityFormat, "personality", m(char.personality));
+      case "scenario": return fmt(lay.scenarioFormat, "scenario", m(groupScenario || char.scenario));
+      case "personaDescription": return m(me.description);
+      case "worldInfoBefore": return wiFormatted(lay.wiFormat, lore.beforeChar);
+      case "worldInfoAfter": return wiFormatted(lay.wiFormat, lore.afterChar);
+      default: return (parts as Record<string, string>)[marker] ?? "";
+    }
+  };
   let notePlaced = false;
   // Hearth's optional markers a preset placed before the transcript: a hold for each, filled once the part is built.
   const hearthPlaced = new Set<string>();
   for (const b of head) {
     if (b.marker === "chatHistory") continue;
     if ((HEARTH_MARKERS as readonly string[]).includes(b.marker ?? "")) {
-      if (!hearthPlaced.has(b.marker!)) { hearthPlaced.add(b.marker!); pieces.push(`\u0000${b.marker}\u0000`); }
+      if (!hearthPlaced.has(b.marker!)) { hearthPlaced.add(b.marker!); putHead("system", `\u0000${b.marker}\u0000`); }
       continue;
     }
-    if (b.marker === "jailbreak") continue;            // handled after the history
+    if (b.marker === "jailbreak") {                    // handled after the history; where the list puts it, laid out
+      if (stLay) putHead(b.role, "\u0000tail\u0000");
+      continue;
+    }
     if (b.marker === "authorsNote") {
       if (noteText && noteDepth === 0) {
-        pieces.push(`# Standing notes\n${noteText}`);
+        putHead("system", `# Standing notes\n${noteText}`);
         note("Author's notes", noteText);
       }
       notePlaced = true;
@@ -4004,22 +4047,35 @@ function assembleWith(
     // The framing is the preset's text, the card's, or Hearth's own: mainOf decides, as SillyTavern would.
     if (b.marker === "main") {
       const f = mainOf(char, me.name, b.content, cardMay.main);
-      if (f.text) { pieces.push(f.text); note(PART_LABEL.main, f.text, f.from); }
+      if (f.text) { putHead(b.role, f.text); note(PART_LABEL.main, f.text, f.from); }
+      continue;
+    }
+    if (b.marker === "dialogueExamples" && stLay) {
+      const ex = exampleMessages(macros(char.mes_example ?? "", char.name, me.name), char.name, me.name, lay.newExampleChat);
+      for (const x of ex) headMsgs.push(x);
+      if (ex.length) note(PART_LABEL.dialogueExamples ?? "Example dialogue", ex.map((x) => x.content).join("\n"));
       continue;
     }
     if (b.marker) {
-      const t = (parts as Record<string, string>)[b.marker] ?? "";
-      if (t) { pieces.push(t); note(PART_LABEL[b.marker] ?? b.marker, t); }
+      const t = stLay ? stPart(b.marker) : (parts as Record<string, string>)[b.marker] ?? "";
+      if (t) { putHead(b.role, t); note(PART_LABEL[b.marker] ?? b.marker, t); }
       continue;
     }
     const t = macros(b.content, char.name, me.name).trim();
-    if (t) { pieces.push(`# ${b.name}\n${t}`); note(`Preset block — ${b.name}`, t); }
+    if (t) { putHead(b.role, stLay ? t : `# ${b.name}\n${t}`); note(`Preset block — ${b.name}${stLay && b.role !== "system" ? `, as ${b.role}` : ""}`, t); }
   }
   let system = pieces.join("\n\n");
   /** A Hearth part into the place the preset gave it, if it gave one; false leaves it to the default placement. */
   const placeHearth = (marker: string, text: string, label: string): boolean => {
-    if (!hearthPlaced.has(marker) || !system.includes(`\u0000${marker}\u0000`)) return false;
-    system = system.replace(`\u0000${marker}\u0000`, () => text);
+    if (!hearthPlaced.has(marker)) return false;
+    if (stLay) {
+      const m = headMsgs.find((x) => x.content === `\u0000${marker}\u0000`);
+      if (!m) return false;
+      m.content = text;
+    } else {
+      if (!system.includes(`\u0000${marker}\u0000`)) return false;
+      system = system.replace(`\u0000${marker}\u0000`, () => text);
+    }
     note(`${label} (where the preset put it)`, text);
     return true;
   };
@@ -4138,10 +4194,28 @@ function assembleWith(
     : windowOf(history, historyBudget(chat.id, s), null, 1);
   windows.set(chat.id, win.from);
   const historyTokens = win.kept.reduce((n, m) => n + estimateTokens(m.content) + 4, 0);
-  const messages = buildMessages(
+  const messages: StMessage[] = buildMessages(
     win.kept, char, me.name, Number.MAX_SAFE_INTEGER, others.length > 0, manyHands);
+  // Upstream opens on the greeting itself after "[Start a new Chat]"; Hearth's opening nudge is its own layout's.
+  // (An Anthropic request, which must open on a user turn, gets one back in forAnthropic.)
+  if (stLay && win.kept.length && messages[0]?.role === "user" && messages[0].content === "(begin the scene)") messages.shift();
+  // The file's names on the transcript, where Hearth's own labels for a group or a shared table are not already there.
+  if (stLay && !others.length && !manyHands && lay.names) {
+    const who = win.kept.map((h: any) => (h.role === "user" ? me.name : h.name?.trim() || char.name));
+    messages.splice(0, messages.length, ...withNames(messages, who, lay.names));
+  }
   if (mode === "silent" && messages[messages.length - 1]?.role === "assistant") {
     messages.push({ role: "user", content: `(${me.name} says nothing.)` });
+  } else if (stLay && lay.sendIfEmpty && mode === "reply" && messages[messages.length - 1]?.role === "assistant") {
+    // The file's line for a turn sent with nothing typed (send_if_empty).
+    messages.push({ role: "user", content: macros(lay.sendIfEmpty, char.name, me.name) });
+    note("Sent for an empty turn", lay.sendIfEmpty);
+  }
+  // The file's in-chat prompts, at their depth, as upstream places them; before Hearth's own depth-placed lore and notes.
+  if (injected.length) {
+    const items = injected.map((b) => ({ id: b.id, ...inj.get(b.id)!, role: (b.role as StRole) ?? "system", content: macros(b.content, char.name, me.name).trim() }));
+    messages.splice(0, messages.length, ...injectAtDepth(messages, items));
+    for (const x of items) if (x.content) note(`Preset block — ${injected.find((b) => b.id === x.id)!.name}, in the chat ${x.depth} back, as ${x.role}`, x.content);
   }
   // Depth-positioned lore is spliced into the transcript itself, so it reads as
   // recent context rather than as a standing brief.
@@ -4156,17 +4230,6 @@ function assembleWith(
     note(`Author's notes, ${noteDepth} back`, noteText);
   }
 
-  // Blocks the preset put after the transcript become turns of their own.
-  // There is no system role mid-conversation, so those arrive as user turns.
-  for (const b of after) {
-    if (b.marker && b.marker !== "jailbreak") continue;
-    if (b.marker === "jailbreak") continue;
-    const t = macros(b.content, char.name, me.name).trim();
-    if (!t) continue;
-    messages.push({ role: b.role === "assistant" ? "assistant" : "user", content: t });
-    note(`Preset block — ${b.name}, as ${b.role}`, t);
-  }
-
   // Post-history instructions land last, where they hold most sway. A preset
   // that lists `jailbreak` and turns it off is asking for them to be dropped.
   const suppressTail =
@@ -4175,10 +4238,39 @@ function assembleWith(
   const after_ = suppressTail ? { text: "", from: "" as FromWhere }
     : postHistoryOf(char, me.name, on.find((b) => b.marker === "jailbreak")?.content ?? "", cardMay.jailbreak);
   const tail = after_.text;
-  if (tail) {
-    const last = messages[messages.length - 1];
-    if (last?.role === "user") last.content += `\n\n[${tail}]`;
-    else messages.push({ role: "user", content: `[${tail}]` });
+  let tailPlaced = false;
+  if (stLay && tail) {
+    // Where the list put it, before the transcript: as its own message there.
+    const m = headMsgs.find((x) => x.content === "\u0000tail\u0000");
+    if (m) { m.content = tail; tailPlaced = true; note("Instructions after the history (where the preset put it)", tail, after_.from); }
+  }
+
+  // Blocks the preset put after the transcript become turns of their own. In Hearth's layout there is no system
+  // role mid-conversation, so those arrive as user turns; in a SillyTavern preset's, each keeps its role, and the
+  // post-history instructions keep their place among them.
+  for (const b of after) {
+    if (b.marker === "jailbreak") {
+      if (stLay && tail && !tailPlaced) {
+        messages.push({ role: (b.role as StRole) ?? "system", content: tail });
+        tailPlaced = true;
+        note("Instructions after the history", tail, after_.from);
+      }
+      continue;
+    }
+    if (b.marker) continue;
+    const t = macros(b.content, char.name, me.name).trim();
+    if (!t) continue;
+    messages.push({ role: stLay ? (b.role as StRole) : b.role === "assistant" ? "assistant" : "user", content: t });
+    note(`Preset block — ${b.name}, as ${b.role}`, t);
+  }
+
+  if (tail && !tailPlaced) {
+    if (stLay) messages.push({ role: "system", content: tail });
+    else {
+      const last = messages[messages.length - 1];
+      if (last?.role === "user") last.content += `\n\n[${tail}]`;
+      else messages.push({ role: "user", content: `[${tail}]` });
+    }
     note("Instructions after the history", tail, after_.from);
   }
 
@@ -4419,9 +4511,26 @@ ${DICE_BRIEF}` : DICE_BRIEF;
   note("Conversation", messages.map((m) => `${m.role}: ${m.content}`).join("\n\n"));
   if (prefill) note("Continuing this reply", prefill);
 
+  // The SillyTavern layout, put together: the head's messages, Hearth's own system text after them, the file's
+  // "[Start a new Chat]", then the conversation as built above; squashed if the file says so.
+  let sent: StMessage[] = messages;
+  let systemOut = system.replace(/\n*\u0000hearth[A-Za-z]+\u0000\n*/g, "\n\n").replace(/^\n+|\n+$/g, "");
+  if (stLay) {
+    const headOut = headMsgs.filter((x) => !/^\u0000(hearth[A-Za-z]+|tail)\u0000$/.test(x.content) && x.content.trim());
+    sent = [
+      ...headOut,
+      ...(systemOut ? [{ role: "system" as const, content: systemOut }] : []),
+      ...(lay.newChat ? [{ role: "system" as const, content: macros(lay.newChat, char.name, me.name), keep: true }] : []),
+      ...messages,
+    ];
+    if (lay.squash) sent = squash(sent);
+    sent = sent.map(({ keep: _k, ...m }) => m);
+    systemOut = "";
+  }
+
   return {
     // A hold whose part was empty this turn leaves nothing behind, not even a blank line.
-    system: system.replace(/\n*\u0000hearth[A-Za-z]+\u0000\n*/g, "\n\n").replace(/^\n+|\n+$/g, ""), messages, prefill, sections,
+    system: systemOut, messages: sent, prefill, sections,
     /** Whose sheet this chat plays with; see resolveChecks in generate. */
     playerId: me.id,
     lore: active.map((a) => ({
@@ -4498,6 +4607,9 @@ api.post("/chats/:id/inspect", async (c) => {
     sections: a.sections, lore: a.lore, remembered: a.remembered,
     // What a SillyTavern preset's macros could not do here; null when the preset has none to evaluate.
     compat: a.st ? a.st.warnings : null,
+    // A SillyTavern preset is sent in its own layout, message by message (D-0052); the messages show it.
+    layout: a.messages.some((m) => m.role === "system") ? "sillytavern" : "hearth",
+    messages: a.messages,
     turns: a.messages.length,
     chars,
     estTokens: Math.round(chars / 4),

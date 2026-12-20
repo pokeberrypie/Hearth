@@ -1,0 +1,417 @@
+{
+ "_about": "Requests the pinned SillyTavern 1.20.1 (commit 591f1eb) sent to the recorder for the prompt-manager layout probe (scratchpad s_layout.cjs, 20 Dec 2026). Recorded behaviour only; no upstream code. Each variant: the messages of the second generation (role, name, content).",
+ "variants": {
+  "base": [
+   {
+    "role": "system",
+    "content": "MAIN"
+   },
+   {
+    "role": "user",
+    "content": "USERPROMPT"
+   },
+   {
+    "role": "system",
+    "content": "PERSONA"
+   },
+   {
+    "role": "system",
+    "content": "DESC"
+   },
+   {
+    "role": "system",
+    "content": "PERS"
+   },
+   {
+    "role": "system",
+    "content": "SCEN"
+   },
+   {
+    "role": "assistant",
+    "content": "ASSTPROMPT"
+   },
+   {
+    "role": "system",
+    "content": "NSFW"
+   },
+   {
+    "role": "system",
+    "content": "[Example Chat]"
+   },
+   {
+    "role": "system",
+    "name": "example_user",
+    "content": "EXU1"
+   },
+   {
+    "role": "system",
+    "name": "example_assistant",
+    "content": "EXC1"
+   },
+   {
+    "role": "system",
+    "content": "[Example Chat]"
+   },
+   {
+    "role": "system",
+    "name": "example_assistant",
+    "content": "EXC2"
+   },
+   {
+    "role": "system",
+    "content": "[Start a new Chat]"
+   },
+   {
+    "role": "system",
+    "content": "DEPTH9"
+   },
+   {
+    "role": "assistant",
+    "content": "GREET User g=1"
+   },
+   {
+    "role": "user",
+    "content": "first user"
+   },
+   {
+    "role": "assistant",
+    "content": "REPLY"
+   },
+   {
+    "role": "system",
+    "content": "DEPTH1SYS-B"
+   },
+   {
+    "role": "user",
+    "content": "DEPTH1USER"
+   },
+   {
+    "role": "system",
+    "content": "DEPTH1SYS"
+   },
+   {
+    "role": "user",
+    "content": "second user"
+   },
+   {
+    "role": "system",
+    "content": "DEPTH0"
+   },
+   {
+    "role": "user",
+    "content": "AFTERHIST"
+   },
+   {
+    "role": "system",
+    "content": "JB"
+   }
+  ],
+  "squash": [
+   {
+    "role": "system",
+    "content": "MAIN"
+   },
+   {
+    "role": "user",
+    "content": "USERPROMPT"
+   },
+   {
+    "role": "system",
+    "content": "PERSONA\nDESC\nPERS\nSCEN"
+   },
+   {
+    "role": "assistant",
+    "content": "ASSTPROMPT"
+   },
+   {
+    "role": "system",
+    "content": "NSFW"
+   },
+   {
+    "role": "system",
+    "content": "[Example Chat]"
+   },
+   {
+    "role": "system",
+    "name": "example_user",
+    "content": "EXU1"
+   },
+   {
+    "role": "system",
+    "name": "example_assistant",
+    "content": "EXC1"
+   },
+   {
+    "role": "system",
+    "content": "[Example Chat]"
+   },
+   {
+    "role": "system",
+    "name": "example_assistant",
+    "content": "EXC2"
+   },
+   {
+    "role": "system",
+    "content": "[Start a new Chat]"
+   },
+   {
+    "role": "system",
+    "content": "DEPTH9"
+   },
+   {
+    "role": "assistant",
+    "content": "GREET User g=1"
+   },
+   {
+    "role": "user",
+    "content": "first user"
+   },
+   {
+    "role": "assistant",
+    "content": "REPLY"
+   },
+   {
+    "role": "system",
+    "content": "DEPTH1SYS-B"
+   },
+   {
+    "role": "user",
+    "content": "DEPTH1USER"
+   },
+   {
+    "role": "system",
+    "content": "DEPTH1SYS"
+   },
+   {
+    "role": "user",
+    "content": "second user"
+   },
+   {
+    "role": "system",
+    "content": "DEPTH0"
+   },
+   {
+    "role": "user",
+    "content": "AFTERHIST"
+   },
+   {
+    "role": "system",
+    "content": "JB"
+   }
+  ],
+  "names1": [
+   {
+    "role": "system",
+    "content": "MAIN"
+   },
+   {
+    "role": "user",
+    "content": "USERPROMPT"
+   },
+   {
+    "role": "system",
+    "content": "PERSONA"
+   },
+   {
+    "role": "system",
+    "content": "DESC"
+   },
+   {
+    "role": "system",
+    "content": "PERS"
+   },
+   {
+    "role": "system",
+    "content": "SCEN"
+   },
+   {
+    "role": "assistant",
+    "content": "ASSTPROMPT"
+   },
+   {
+    "role": "system",
+    "content": "NSFW"
+   },
+   {
+    "role": "system",
+    "content": "[Example Chat]"
+   },
+   {
+    "role": "system",
+    "name": "example_user",
+    "content": "EXU1"
+   },
+   {
+    "role": "system",
+    "name": "example_assistant",
+    "content": "EXC1"
+   },
+   {
+    "role": "system",
+    "content": "[Example Chat]"
+   },
+   {
+    "role": "system",
+    "name": "example_assistant",
+    "content": "EXC2"
+   },
+   {
+    "role": "system",
+    "content": "[Start a new Chat]"
+   },
+   {
+    "role": "system",
+    "content": "DEPTH9"
+   },
+   {
+    "role": "assistant",
+    "name": "Arwyn",
+    "content": "GREET User g=1"
+   },
+   {
+    "role": "user",
+    "name": "User",
+    "content": "first user"
+   },
+   {
+    "role": "assistant",
+    "name": "Arwyn",
+    "content": "REPLY"
+   },
+   {
+    "role": "system",
+    "content": "DEPTH1SYS-B"
+   },
+   {
+    "role": "user",
+    "content": "DEPTH1USER"
+   },
+   {
+    "role": "system",
+    "content": "DEPTH1SYS"
+   },
+   {
+    "role": "user",
+    "name": "User",
+    "content": "second user"
+   },
+   {
+    "role": "system",
+    "content": "DEPTH0"
+   },
+   {
+    "role": "user",
+    "content": "AFTERHIST"
+   },
+   {
+    "role": "system",
+    "content": "JB"
+   }
+  ],
+  "names2": [
+   {
+    "role": "system",
+    "content": "MAIN"
+   },
+   {
+    "role": "user",
+    "content": "USERPROMPT"
+   },
+   {
+    "role": "system",
+    "content": "PERSONA"
+   },
+   {
+    "role": "system",
+    "content": "DESC"
+   },
+   {
+    "role": "system",
+    "content": "PERS"
+   },
+   {
+    "role": "system",
+    "content": "SCEN"
+   },
+   {
+    "role": "assistant",
+    "content": "ASSTPROMPT"
+   },
+   {
+    "role": "system",
+    "content": "NSFW"
+   },
+   {
+    "role": "system",
+    "content": "[Example Chat]"
+   },
+   {
+    "role": "system",
+    "name": "example_user",
+    "content": "EXU1"
+   },
+   {
+    "role": "system",
+    "name": "example_assistant",
+    "content": "EXC1"
+   },
+   {
+    "role": "system",
+    "content": "[Example Chat]"
+   },
+   {
+    "role": "system",
+    "name": "example_assistant",
+    "content": "EXC2"
+   },
+   {
+    "role": "system",
+    "content": "[Start a new Chat]"
+   },
+   {
+    "role": "system",
+    "content": "DEPTH9"
+   },
+   {
+    "role": "assistant",
+    "content": "Arwyn: GREET User g=1"
+   },
+   {
+    "role": "user",
+    "content": "User: first user"
+   },
+   {
+    "role": "assistant",
+    "content": "Arwyn: REPLY"
+   },
+   {
+    "role": "system",
+    "content": "DEPTH1SYS-B"
+   },
+   {
+    "role": "user",
+    "content": "DEPTH1USER"
+   },
+   {
+    "role": "system",
+    "content": "DEPTH1SYS"
+   },
+   {
+    "role": "user",
+    "content": "User: second user"
+   },
+   {
+    "role": "system",
+    "content": "DEPTH0"
+   },
+   {
+    "role": "user",
+    "content": "AFTERHIST"
+   },
+   {
+    "role": "system",
+    "content": "JB"
+   }
+  ]
+ }
+}

@@ -94,9 +94,17 @@ Hearth evaluates each once per take, the same principle as the per-take store.
 - Messages typed by guests in Together.
 - Swiping to an alternate greeting later (each alternate is evaluated at chat creation instead).
 
+## Step 4 · Requirement 6, the prompt manager's layout (20 Dec) — implemented locally, tested (D-0052)
+
+- **Reference.** Probe `s_layout` recorded upstream's request for one preset and chat in four variants (base 25 messages, squash 22, names 1 and names 2, 25 each). Hearth's request for the same preset and chat matches all four exactly, in role, name and text (`src/stlayout.test.ts`, kind: unit/route, differential). Generate sends what inspect shows.
+- **Upstream layout, as recorded:** each prompt its own message with its role; card fields raw through the format strings; `[Example Chat]` and `example_user`/`example_assistant` system messages; `[Start a new Chat]` before the transcript, which opens on the greeting; in-chat prompts at their depth (high order first; within an order system, user, assistant, same-role ones joined by a newline; past the start, to the top); the prompts after the transcript in list order; squash merges consecutive unnamed system messages and skips empty ones, never the separators.
+- **Hearth's native systems** keep their places (Story World after the transcript, Hearth's system text before `[Start a new Chat]`, lore and notes at their depths).
+- **Checked on DEUS** (disposable library, pid 5230, commit bc7658d + this change, uncommitted tree; inspect only, no model call): 288 messages in upstream's layout, the system prompt empty.
+- **Not yet upstream's (later phases):** the continue and impersonate nudges; World Info positions other than before/after; the group nudge (Hearth's own is kept). Anthropic gets a user opener and folded system turns because its API requires it.
+
 ## Remaining phases: author's requirements (20 Dec)
 
-Recorded on approving the macro engine. **1–5 implemented locally and tested (Step 3); 6 in progress.**
+Recorded on approving the macro engine. **1–5 implemented locally and tested (Step 3); 6 implemented locally and tested (Step 4).**
 
 1. **Hearth-exported presets recognised as SillyTavern-compatible** without losing their customisations. Separate what can be recovered from the Hearth file (block text, order, enabled states, roles, sampling) from what needs the original SillyTavern file (injection position and depth, prompt-level `forbid_overrides`, preset-level fields such as `new_chat_prompt`, `names_behavior`, squash and format strings), and say which is which in the interface.
 2. **"Continue in a new chat" keeps the macro variables** of the story it continues.

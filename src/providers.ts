@@ -1,5 +1,36 @@
 import { held_ } from "./memory";
-export type ChatMessage = { role: "user" | "assistant"; content: string };
+/**
+ * A turn of the conversation. System turns and names appear only in a SillyTavern preset's layout (D-0052); each wire
+ * sends them as it can (see forAnthropic and forResponses).
+ */
+export type ChatMessage = { role: "user" | "assistant" | "system"; content: string; name?: string };
+
+/**
+ * For Anthropic, which has one system prompt and no names: the system turns before the conversation join it, later
+ * ones become user turns, and turns of the same role that end up next to each other are joined.
+ */
+export function forAnthropic(system: string, messages: ChatMessage[]): { system: string; messages: { role: "user" | "assistant"; content: string }[] } {
+  const lead: string[] = system ? [system] : [];
+  let i = 0;
+  while (i < messages.length && messages[i].role === "system") lead.push(messages[i++].content);
+  const out: { role: "user" | "assistant"; content: string }[] = [];
+  // Only a SillyTavern layout has system turns; Hearth's own is sent exactly as it always was.
+  const merge = messages.some((x) => x.role === "system");
+  for (const m of messages.slice(i)) {
+    const role = m.role === "assistant" ? "assistant" : "user";
+    const last = out[out.length - 1];
+    if (merge && last && last.role === role) last.content += `\n\n${m.content}`;
+    else out.push({ role, content: m.content });
+  }
+  // Anthropic's messages must open on a user turn; a SillyTavern layout can open on the greeting.
+  if (merge && (!out.length || out[0].role === "assistant")) out.unshift({ role: "user", content: "(begin the scene)" });
+  return { system: lead.filter(Boolean).join("\n\n"), messages: out };
+}
+
+/** For the Responses API: its input takes system turns as they are, but no names. */
+export function forResponses(messages: ChatMessage[]): { role: string; content: string }[] {
+  return messages.map(({ role, content }) => ({ role, content }));
+}
 
 export type Sampling = {
   temperature: number;
@@ -659,7 +690,7 @@ async function callResponses(a: GenerateArgs, base: string) {
     stream: s.stream,
     ...(a.system ? { instructions: a.system } : {}),
     input: [
-      ...a.messages,
+      ...forResponses(a.messages),
       ...(a.prefill ? [{ role: "assistant", content: a.prefill }] : []),
     ],
     temperature: s.temperature,
@@ -688,16 +719,17 @@ const ANTHROPIC_THINKING: Record<string, number> = {
 
 async function callAnthropic(a: GenerateArgs, base: string) {
   const s = a.sampling;
+  const shaped = forAnthropic(a.system ?? "", a.messages);
   // Anthropic supports temperature and top_p only. min_p and the repetition
   // penalties have no equivalent, so they are dropped rather than faked.
   const body: Record<string, unknown> = {
     model: a.model,
     stream: s.stream,
-    ...(a.system ? { system: a.system } : {}),
+    ...(shaped.system ? { system: shaped.system } : {}),
     temperature: Math.min(s.temperature, 1),
     top_p: s.topP,
     max_tokens: s.maxTokens,
-    messages: [...a.messages, ...(a.prefill ? [{ role: "assistant", content: a.prefill }] : [])],
+    messages: [...shaped.messages, ...(a.prefill ? [{ role: "assistant", content: a.prefill }] : [])],
   };
 
   /**

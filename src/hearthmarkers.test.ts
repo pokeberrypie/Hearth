@@ -44,8 +44,15 @@ beforeEach(() => {
   setSettings({ mode: "story", story_world: "1", provider: "openrouter", key_openrouter: "sk-proxy", model: "test/model" });
 });
 const inspect = async () => (await (await ask("/api/chats/t1/inspect", json({ mode: "reply", content: "" }))).json()) as any;
+/** Everything sent before the conversation: the system prompt, or, in a SillyTavern preset's layout (D-0052), the
+ * system messages that lead the request. */
+const beforeText = (r: any) => {
+  const lead: string[] = [String(r.system ?? "")];
+  for (const m of r.messages ?? []) { if (m.role !== "system") break; lead.push(m.content); }
+  return lead.join("\n\n");
+};
 const where = (r: any) => {
-  const inSystem = String(r.system ?? "").includes("Where the scene is: the gate of Bitterbridge");
+  const inSystem = beforeText(r).includes("Where the scene is: the gate of Bitterbridge");
   // The inspector's sections say where each part went: "Story World" after the transcript, or "(where the preset put it)".
   const afterTranscript = r.sections.some((x: any) => x.label === "Story World" && String(x.text ?? x.content ?? "").includes("Where the scene is"));
   return { inSystem, afterTranscript };
@@ -64,7 +71,7 @@ describe("Hearth's markers", () => {
     await usePreset(ST({ on: true, where: "before" }));
     const r = await inspect();
     expect(where(r)).toEqual({ inSystem: true, afterTranscript: false });
-    const sys = String(r.system);
+    const sys = beforeText(r);
     expect(sys.indexOf("Lady of Old Oak.")).toBeLessThan(sys.indexOf("Where the scene is"));
     expect(sys).not.toContain("\u0000");
   });
@@ -77,7 +84,7 @@ describe("Hearth's markers", () => {
   test("an empty part leaves no trace where it was placed", async () => {
     setSettings({ story_world: "0" });
     await usePreset(ST({ on: true, where: "before" }));
-    const sys = String((await inspect()).system);
+    const sys = beforeText(await inspect());
     expect(sys).not.toContain("\u0000");
     expect(sys).not.toMatch(/\n{3,}/);
   });
