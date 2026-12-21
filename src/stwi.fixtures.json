@@ -1,0 +1,421 @@
+{
+ "reference": "SillyTavern 1.20.1 (591f1eb), probe s_wi, 21 Dec: one book at every position, at-depth roles and orders, keyed entries, an author's note at depth 1; the request after the first and the second user message",
+ "variants": {
+  "base": [
+   [
+    {
+     "role": "system",
+     "content": "MAIN"
+    },
+    {
+     "role": "system",
+     "content": "WI-BEFORE-100\nWI-BEFORE-200"
+    },
+    {
+     "role": "system",
+     "content": "DESC"
+    },
+    {
+     "role": "system",
+     "content": "WI-KEY-FIRST\nWI-AFTER"
+    },
+    {
+     "role": "system",
+     "content": "[Example Chat]"
+    },
+    {
+     "role": "system",
+     "content": "[Example Chat]"
+    },
+    {
+     "role": "system",
+     "name": "example_assistant",
+     "content": "EXC1"
+    },
+    {
+     "role": "system",
+     "content": "[Example Chat]"
+    },
+    {
+     "role": "system",
+     "content": "[Start a new Chat]"
+    },
+    {
+     "role": "assistant",
+     "content": "GREET User g=1"
+    },
+    {
+     "role": "user",
+     "content": "WI-D1-USER"
+    },
+    {
+     "role": "system",
+     "content": "WI-ANTOP\nAUTHNOTE\nWI-ANBOT\nWI-D1-SYS-50\nWI-D1-SYS\nWI-D1-SYS-200"
+    },
+    {
+     "role": "user",
+     "content": "first user"
+    },
+    {
+     "role": "assistant",
+     "content": "WI-D0-ASST"
+    },
+    {
+     "role": "system",
+     "content": "JB"
+    }
+   ],
+   [
+    {
+     "role": "system",
+     "content": "MAIN"
+    },
+    {
+     "role": "system",
+     "content": "WI-BEFORE-100\nWI-BEFORE-200"
+    },
+    {
+     "role": "system",
+     "content": "DESC"
+    },
+    {
+     "role": "system",
+     "content": "WI-AFTER"
+    },
+    {
+     "role": "system",
+     "content": "[Example Chat]"
+    },
+    {
+     "role": "system",
+     "content": "[Example Chat]"
+    },
+    {
+     "role": "system",
+     "name": "example_assistant",
+     "content": "EXC1"
+    },
+    {
+     "role": "system",
+     "content": "[Example Chat]"
+    },
+    {
+     "role": "system",
+     "content": "[Start a new Chat]"
+    },
+    {
+     "role": "assistant",
+     "content": "GREET User g=1"
+    },
+    {
+     "role": "user",
+     "content": "first user"
+    },
+    {
+     "role": "assistant",
+     "content": "REPLY"
+    },
+    {
+     "role": "user",
+     "content": "WI-D1-USER"
+    },
+    {
+     "role": "system",
+     "content": "WI-ANTOP\nAUTHNOTE\nWI-ANBOT\nWI-D1-SYS-50\nWI-D1-SYS\nWI-D1-SYS-200"
+    },
+    {
+     "role": "user",
+     "content": "second user"
+    },
+    {
+     "role": "assistant",
+     "content": "WI-D0-ASST"
+    },
+    {
+     "role": "system",
+     "content": "JB"
+    }
+   ]
+  ],
+  "roles": [
+   [
+    {
+     "role": "system",
+     "content": "MAIN"
+    },
+    {
+     "role": "system",
+     "content": "WI-BEFORE-100\nWI-BEFORE-200"
+    },
+    {
+     "role": "system",
+     "content": "DESC"
+    },
+    {
+     "role": "system",
+     "content": "WI-KEY-FIRST\nWI-AFTER"
+    },
+    {
+     "role": "system",
+     "content": "[Example Chat]"
+    },
+    {
+     "role": "system",
+     "content": "[Example Chat]"
+    },
+    {
+     "role": "system",
+     "name": "example_assistant",
+     "content": "EXC1"
+    },
+    {
+     "role": "system",
+     "content": "[Example Chat]"
+    },
+    {
+     "role": "system",
+     "content": "[Start a new Chat]"
+    },
+    {
+     "role": "assistant",
+     "content": "GREET User g=1"
+    },
+    {
+     "role": "assistant",
+     "content": "P-D1-ASST\nWI-D1-ASST"
+    },
+    {
+     "role": "user",
+     "content": "P-D1-USER\nWI-D1-USER"
+    },
+    {
+     "role": "system",
+     "content": "P-D1-SYS\nWI-ANTOP\nAUTHNOTE\nWI-ANBOT\nWI-D1-SYS-50\nWI-D1-SYS\nWI-D1-SYS-200"
+    },
+    {
+     "role": "user",
+     "content": "first user"
+    },
+    {
+     "role": "assistant",
+     "content": "WI-D0-ASST"
+    },
+    {
+     "role": "system",
+     "content": "JB"
+    }
+   ],
+   [
+    {
+     "role": "system",
+     "content": "MAIN"
+    },
+    {
+     "role": "system",
+     "content": "WI-BEFORE-100\nWI-BEFORE-200"
+    },
+    {
+     "role": "system",
+     "content": "DESC"
+    },
+    {
+     "role": "system",
+     "content": "WI-AFTER"
+    },
+    {
+     "role": "system",
+     "content": "[Example Chat]"
+    },
+    {
+     "role": "system",
+     "content": "[Example Chat]"
+    },
+    {
+     "role": "system",
+     "name": "example_assistant",
+     "content": "EXC1"
+    },
+    {
+     "role": "system",
+     "content": "[Example Chat]"
+    },
+    {
+     "role": "system",
+     "content": "[Start a new Chat]"
+    },
+    {
+     "role": "assistant",
+     "content": "GREET User g=1"
+    },
+    {
+     "role": "user",
+     "content": "first user"
+    },
+    {
+     "role": "assistant",
+     "content": "REPLY"
+    },
+    {
+     "role": "assistant",
+     "content": "P-D1-ASST\nWI-D1-ASST"
+    },
+    {
+     "role": "user",
+     "content": "P-D1-USER\nWI-D1-USER"
+    },
+    {
+     "role": "system",
+     "content": "P-D1-SYS\nWI-ANTOP\nAUTHNOTE\nWI-ANBOT\nWI-D1-SYS-50\nWI-D1-SYS\nWI-D1-SYS-200"
+    },
+    {
+     "role": "user",
+     "content": "second user"
+    },
+    {
+     "role": "assistant",
+     "content": "WI-D0-ASST"
+    },
+    {
+     "role": "system",
+     "content": "JB"
+    }
+   ]
+  ],
+  "tie": [
+   [
+    {
+     "role": "system",
+     "content": "MAIN"
+    },
+    {
+     "role": "system",
+     "content": "WI-BEFORE-KEY-16\nWI-BEFORE-100\nWI-BEFORE-200"
+    },
+    {
+     "role": "system",
+     "content": "DESC"
+    },
+    {
+     "role": "system",
+     "content": "WI-AFTER-CONST-15\nWI-KEY-FIRST\nWI-AFTER"
+    },
+    {
+     "role": "system",
+     "content": "[Example Chat]"
+    },
+    {
+     "role": "system",
+     "content": "[Example Chat]"
+    },
+    {
+     "role": "system",
+     "name": "example_assistant",
+     "content": "EXC1"
+    },
+    {
+     "role": "system",
+     "content": "[Example Chat]"
+    },
+    {
+     "role": "system",
+     "content": "[Start a new Chat]"
+    },
+    {
+     "role": "assistant",
+     "content": "GREET User g=1"
+    },
+    {
+     "role": "user",
+     "content": "WI-D1-USER"
+    },
+    {
+     "role": "system",
+     "content": "WI-ANTOP\nAUTHNOTE\nWI-ANBOT\nWI-D1-SYS-50\nWI-D1-SYS\nWI-D1-SYS-200"
+    },
+    {
+     "role": "user",
+     "content": "first user"
+    },
+    {
+     "role": "assistant",
+     "content": "WI-D0-ASST"
+    },
+    {
+     "role": "system",
+     "content": "JB"
+    }
+   ],
+   [
+    {
+     "role": "system",
+     "content": "MAIN"
+    },
+    {
+     "role": "system",
+     "content": "WI-BEFORE-100\nWI-BEFORE-200"
+    },
+    {
+     "role": "system",
+     "content": "DESC"
+    },
+    {
+     "role": "system",
+     "content": "WI-AFTER-CONST-15\nWI-AFTER"
+    },
+    {
+     "role": "system",
+     "content": "[Example Chat]"
+    },
+    {
+     "role": "system",
+     "content": "[Example Chat]"
+    },
+    {
+     "role": "system",
+     "name": "example_assistant",
+     "content": "EXC1"
+    },
+    {
+     "role": "system",
+     "content": "[Example Chat]"
+    },
+    {
+     "role": "system",
+     "content": "[Start a new Chat]"
+    },
+    {
+     "role": "assistant",
+     "content": "GREET User g=1"
+    },
+    {
+     "role": "user",
+     "content": "first user"
+    },
+    {
+     "role": "assistant",
+     "content": "REPLY"
+    },
+    {
+     "role": "user",
+     "content": "WI-D1-USER"
+    },
+    {
+     "role": "system",
+     "content": "WI-ANTOP\nAUTHNOTE\nWI-ANBOT\nWI-D1-SYS-50\nWI-D1-SYS\nWI-D1-SYS-200"
+    },
+    {
+     "role": "user",
+     "content": "second user"
+    },
+    {
+     "role": "assistant",
+     "content": "WI-D0-ASST"
+    },
+    {
+     "role": "system",
+     "content": "JB"
+    }
+   ]
+  ]
+ }
+}

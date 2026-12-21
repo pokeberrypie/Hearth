@@ -80,7 +80,7 @@ import { readZip, planBackup, eachZipEntry, SCRUB_SECRETS, SECRET_FILES, type En
 import { listDir, collect, places, isWanted } from "./localfs";
 import { audioKind, playlistOf, rangeOf, titleOf } from "./music";
 import { A_PERSON, NOT_A_PERSON, CANDOUR_MARK, nonPeople } from "./persons";
-import { normaliseBook, normaliseEntry, activate, place, stampEntries, recencyOf, toCharacterBook, supersedeNotes, restoreNotes, type LoreEntry } from "./lore";
+import { normaliseBook, normaliseEntry, activate, place, placeSt, stPositionOf, roleNumber, stUnhonoured, stampEntries, recencyOf, toCharacterBook, supersedeNotes, restoreNotes, type LoreEntry } from "./lore";
 import {
   PRESET_FIELDS, DEFAULT_BLOCKS, HEARTH_MARKERS, fromHearth, fromSillyTavern, isHearthPreset, keptOnly, normaliseBlocks, stKind, stCheck,
   toSillyTavernPreset, type PresetData, type PromptBlock,
@@ -2097,7 +2097,8 @@ api.post("/chats/:id/generate", async (c) => {
         if (mode === "impersonate") {
           send({ done: true, impersonated: full, ...stats });
         } else if (mode === "continue" && continuingId) {
-          const joined = (a.prefill ?? "") + full;
+          // A SillyTavern preset joins the continuation with its own postfix (D-0053); Hearth's own adds nothing.
+          const joined = (a.continueFrom ?? a.prefill ?? "") + (a.continueJoin ?? "") + full;
           db.query("UPDATE messages SET content = ?, ms = ?, tokens = ? WHERE id = ?")
             .run(joined, ms, tokens, continuingId);
           keepStVars(a, continuingId);
@@ -3644,6 +3645,9 @@ export type Assembled = {
   messages: { role: "user" | "assistant" | "system"; content: string; name?: string }[];
   /** Seeds the reply for Continue. Providers append it, so it is not in messages. */
   prefill?: string;
+  /** Continue in a SillyTavern layout: the message being continued, and what joins it to the continuation. */
+  continueFrom?: string;
+  continueJoin?: string;
   sections: { label: string; content: string; chars: number }[];
   lore: { id: string; comment: string; keys: string[]; via: string; position: string; chars: number }[];
   remembered: ReturnType<typeof recall> | null;
@@ -3867,6 +3871,8 @@ function assembleWith(
     maxChars: Number(s.lore_budget),
   });
   const lore = place(active);
+  // The same entries as a SillyTavern preset's layout places them (D-0054); Hearth's own layout uses `lore`.
+  const loreSt = placeSt(active);
   parts.worldInfoBefore = lore.beforeChar;
   parts.worldInfoAfter = lore.afterChar ? `# What is known\n${lore.afterChar}` : "";
 
@@ -3879,6 +3885,10 @@ function assembleWith(
   const noteDepth = Number.isFinite(+chat.note_depth)
     ? Math.max(0, Math.min(20, Math.trunc(+chat.note_depth)))
     : 0;
+  // In a SillyTavern layout, entries at the author's note's top and bottom (positions 2, 3) wrap it, a newline
+  // between each, as upstream sends them: even an empty note is then the pair.
+  const noteWrapped = loreSt.noteTop.length || loreSt.noteBottom.length
+    ? [...loreSt.noteTop, noteText, ...loreSt.noteBottom].join("\n") : noteText;
 
   /**
    * The active preset's block list decides the order of the whole prompt, not
@@ -4018,8 +4028,8 @@ function assembleWith(
       case "charPersonality": return fmt(lay.personalityFormat, "personality", m(char.personality));
       case "scenario": return fmt(lay.scenarioFormat, "scenario", m(groupScenario || char.scenario));
       case "personaDescription": return m(me.description);
-      case "worldInfoBefore": return wiFormatted(lay.wiFormat, lore.beforeChar);
-      case "worldInfoAfter": return wiFormatted(lay.wiFormat, lore.afterChar);
+      case "worldInfoBefore": return wiFormatted(lay.wiFormat, loreSt.before);
+      case "worldInfoAfter": return wiFormatted(lay.wiFormat, loreSt.after);
       default: return (parts as Record<string, string>)[marker] ?? "";
     }
   };
@@ -4037,9 +4047,9 @@ function assembleWith(
       continue;
     }
     if (b.marker === "authorsNote") {
-      if (noteText && noteDepth === 0) {
-        putHead("system", `# Standing notes\n${noteText}`);
-        note("Author's notes", noteText);
+      if (stLay ? noteWrapped && noteDepth === 0 : noteText && noteDepth === 0) {
+        putHead("system", stLay ? noteWrapped : `# Standing notes\n${noteText}`);
+        note("Author's notes", stLay ? noteWrapped : noteText);
       }
       notePlaced = true;
       continue;
@@ -4051,7 +4061,9 @@ function assembleWith(
       continue;
     }
     if (b.marker === "dialogueExamples" && stLay) {
-      const ex = exampleMessages(macros(char.mes_example ?? "", char.name, me.name), char.name, me.name, lay.newExampleChat);
+      // Entries at the examples' top and bottom (positions 5, 6) are example blocks of their own, as upstream adds them.
+      const blocks = [...loreSt.examplesTop.map((t) => `<START>\n${t}`), char.mes_example ?? "", ...loreSt.examplesBottom.map((t) => `<START>\n${t}`)];
+      const ex = exampleMessages(macros(blocks.filter((t) => t.trim()).join("\n"), char.name, me.name), char.name, me.name, lay.newExampleChat);
       for (const x of ex) headMsgs.push(x);
       if (ex.length) note(PART_LABEL.dialogueExamples ?? "Example dialogue", ex.map((x) => x.content).join("\n"));
       continue;
@@ -4088,7 +4100,7 @@ function assembleWith(
     system += `\n\n# ${me.name} has said nothing\n${silent}`;
     note("Silent turn", silent);
   }
-  if (mode === "impersonate") {
+  if (mode === "impersonate" && !stLay) {
     const imp = `You are writing for ${me.name} in a roleplay with ${char.name}. ` +
       `Write only ${me.name}'s next turn — their dialogue, actions and thoughts. Never write for ${char.name}.`;
     system = `${imp}\n\n${system}`;
@@ -4096,8 +4108,8 @@ function assembleWith(
   }
 
   // A preset with no authorsNote marker still gets its note, at the end.
-  if (noteText && noteDepth === 0 && !notePlaced) {
-    system += `\n\n# Standing notes\n${noteText}`;
+  if ((stLay ? noteWrapped : noteText) && noteDepth === 0 && !notePlaced) {
+    system += stLay ? `\n\n${noteWrapped}` : `\n\n# Standing notes\n${noteText}`;
     note("Author's notes", noteText);
   }
 
@@ -4212,19 +4224,29 @@ function assembleWith(
     note("Sent for an empty turn", lay.sendIfEmpty);
   }
   // The file's in-chat prompts, at their depth, as upstream places them; before Hearth's own depth-placed lore and notes.
-  if (injected.length) {
+  // In a SillyTavern layout the author's note and at-depth lore join them, as upstream's (reference, 21 Dec): at a
+  // depth, one message per role, the prompts' text first, then the note, then the lore, lowest order first.
+  if (stLay) {
     const items = injected.map((b) => ({ id: b.id, ...inj.get(b.id)!, role: (b.role as StRole) ?? "system", content: macros(b.content, char.name, me.name).trim() }));
-    messages.splice(0, messages.length, ...injectAtDepth(messages, items));
     for (const x of items) if (x.content) note(`Preset block — ${injected.find((b) => b.id === x.id)!.name}, in the chat ${x.depth} back, as ${x.role}`, x.content);
+    if (noteWrapped && noteDepth > 0) {
+      items.push({ id: "\u0000note", depth: noteDepth, order: 100, role: "system", content: noteWrapped });
+      note(`Author's notes, ${noteDepth} back`, noteWrapped);
+    }
+    for (const [i, x] of loreSt.atDepth.entries()) {
+      items.push({ id: `\u0000lore${i}`, depth: x.depth, order: 100, role: x.role as StRole, content: macros(x.content, char.name, me.name) });
+      note(`Lore in the conversation, ${x.depth} back, as ${x.role}`, x.content);
+    }
+    messages.splice(0, messages.length, ...injectAtDepth(messages, items));
   }
   // Depth-positioned lore is spliced into the transcript itself, so it reads as
   // recent context rather than as a standing brief.
-  for (const item of lore.atDepth) {
+  if (!stLay) for (const item of lore.atDepth) {
     const at = Math.max(0, messages.length - Math.max(1, item.depth));
     messages.splice(at, 0, { role: "user", content: `[${item.content}]` });
     note(`Lore in the conversation, ${item.depth} back`, item.content);
   }
-  if (noteText && noteDepth > 0) {
+  if (!stLay && noteText && noteDepth > 0) {
     const at = Math.max(0, messages.length - noteDepth);
     messages.splice(at, 0, { role: "user", content: `[${noteText}]` });
     note(`Author's notes, ${noteDepth} back`, noteText);
@@ -4514,6 +4536,7 @@ ${DICE_BRIEF}` : DICE_BRIEF;
   // The SillyTavern layout, put together: the head's messages, Hearth's own system text after them, the file's
   // "[Start a new Chat]", then the conversation as built above; squashed if the file says so.
   let sent: StMessage[] = messages;
+  const continueFrom = mode === "continue" ? prefill : undefined;
   let systemOut = system.replace(/\n*\u0000hearth[A-Za-z]+\u0000\n*/g, "\n\n").replace(/^\n+|\n+$/g, "");
   if (stLay) {
     const headOut = headMsgs.filter((x) => !/^\u0000(hearth[A-Za-z]+|tail)\u0000$/.test(x.content) && x.content.trim());
@@ -4523,6 +4546,24 @@ ${DICE_BRIEF}` : DICE_BRIEF;
       ...(lay.newChat ? [{ role: "system" as const, content: macros(lay.newChat, char.name, me.name), keep: true }] : []),
       ...messages,
     ];
+    // Continue and impersonate as upstream sends them (reference, 21 Dec): the message being continued after
+    // everything else, then the nudge, or as the last turn alone when the file continues by prefill; the
+    // impersonation instruction last. Both through the macros, with the continued message as the last one.
+    const nudge = (text: string) => evaluateMacros(text, { locals: st?.locals ?? {}, globals: st?.globals ?? {},
+      values: stValues(char, me, continueFrom !== undefined ? [...history, { role: "assistant", content: continueFrom }] : history, s, mode),
+      pickKey: `${chat.id}:nudge`, lastMessageAt: null }).text.trim();
+    if (continueFrom !== undefined && !lay.continuePrefill) {
+      sent.push({ role: "assistant", content: continueFrom });
+      // {{lastChatMessage}} is the continue nudge's own (it is no macro elsewhere upstream): the message continued.
+      const n = nudge(lay.continueNudge.replace(/\{\{lastChatMessage\}\}/gi, () => continueFrom));
+      if (n) sent.push({ role: "system", content: n });
+      note("SillyTavern continue nudge", n);
+    }
+    if (mode === "impersonate") {
+      const n = nudge(lay.impersonation);
+      if (n) sent.push({ role: "system", content: n });
+      note("SillyTavern impersonation prompt", n);
+    }
     if (lay.squash) sent = squash(sent);
     sent = sent.map(({ keep: _k, ...m }) => m);
     systemOut = "";
@@ -4530,7 +4571,8 @@ ${DICE_BRIEF}` : DICE_BRIEF;
 
   return {
     // A hold whose part was empty this turn leaves nothing behind, not even a blank line.
-    system: systemOut, messages: sent, prefill, sections,
+    system: systemOut, messages: sent, prefill: stLay && continueFrom !== undefined && !lay.continuePrefill ? undefined : prefill, sections,
+    ...(stLay && continueFrom !== undefined ? { continueFrom, continueJoin: lay.continuePostfix } : {}),
     /** Whose sheet this chat plays with; see resolveChecks in generate. */
     playerId: me.id,
     lore: active.map((a) => ({
@@ -4769,20 +4811,21 @@ api.get("/presets/:id/export", (c) => {
 api.get("/lorebooks/:id/export", (c) => {
   const b = db.query("SELECT * FROM lorebooks WHERE id = ?").get(c.req.param("id")) as any;
   if (!b) return c.json({ error: "Lorebook not found." }, 404);
-  let entries: any[] = [];
-  try { entries = JSON.parse(b.entries || "[]"); } catch {}
+  const entries = readEntries(b);
 
-  // Written back in SillyTavern's shape so the file is portable.
+  // Written back in SillyTavern's shape so the file is portable: with its exact position, the role and the fields
+  // Hearth keeps without using (D-0054), so a SillyTavern book comes back as it went in.
   const ST_LOGIC: Record<string, number> = { and_any: 0, not_all: 1, not_any: 2, and_all: 3 };
-  const ST_POS: Record<string, number> = { before_char: 0, after_char: 1, at_depth: 4 };
   const out: Record<string, any> = {};
   entries.forEach((e, i) => {
     out[String(i)] = {
+      ...(e.st ?? {}),
+      ...(e.role ? { role: roleNumber(e) } : {}),
       uid: i, key: e.keys ?? [], keysecondary: e.secondary ?? [],
       comment: e.comment ?? "", content: e.content ?? "",
       constant: !!e.constant, selective: !!(e.secondary?.length),
       selectiveLogic: ST_LOGIC[e.logic] ?? 0,
-      order: e.order ?? 100, position: ST_POS[e.position] ?? 1, depth: e.depth ?? 4,
+      order: e.order ?? 100, position: stPositionOf(e), depth: e.depth ?? 4,
       probability: e.probability ?? 100, useProbability: true,
       disable: !e.enabled, caseSensitive: !!e.caseSensitive,
       matchWholeWords: !!e.wholeWords, scanDepth: e.scanDepth,
@@ -9658,13 +9701,14 @@ api.get("/lorebooks", (c) => {
 api.post("/lorebooks", async (c) => {
   const b = await c.req.json();
   const id = uid();
+  // Whatever shape the book came in — SillyTavern's entries keyed by number, a list, Hearth's own export:
+  // normaliseBook reads them all, and anything else as nothing. Narrowed to lists only, every SillyTavern book
+  // came in empty.
+  const entries = normaliseBook(b.entries ?? []);
   db.query("INSERT INTO lorebooks (id, name, entries, created_at, world) VALUES (?,?,?,?,?)")
-    .run(id, text(b.name, "New lorebook").trim() || "New lorebook",
-         // Whatever shape the book came in — SillyTavern's entries keyed by number, a list, Hearth's own export:
-         // normaliseBook reads them all, and anything else as nothing. Narrowed to lists only, every SillyTavern book
-         // came in empty.
-         JSON.stringify(normaliseBook(b.entries ?? [])), now(), currentWorld());
-  return c.json({ id });
+    .run(id, text(b.name, "New lorebook").trim() || "New lorebook", JSON.stringify(entries), now(), currentWorld());
+  // What the file asks of SillyTavern that Hearth keeps but does not do, for the import's notice.
+  return c.json({ id, unhonoured: stUnhonoured(entries) });
 });
 
 /** Every book that is not on this shelf, for the picker that moves them. */

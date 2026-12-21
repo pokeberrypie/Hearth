@@ -22,6 +22,13 @@ export type StLayoutSettings = {
   /** 0 none, 1 a `name` field, 2 "Name: " in the text (upstream's names_behavior; -1, "default", is 0 here). */
   names: number;
   sendIfEmpty: string;
+  /** Continue: the nudge after the message being continued, or (continuePrefill) that message as the last turn and no nudge. */
+  continueNudge: string;
+  continuePrefill: boolean;
+  /** What joins the continued message and its continuation. */
+  continuePostfix: string;
+  /** Impersonate: the instruction sent last, as a system message. */
+  impersonation: string;
 };
 
 export function layoutSettings(st: Record<string, unknown> | null | undefined): StLayoutSettings {
@@ -36,6 +43,11 @@ export function layoutSettings(st: Record<string, unknown> | null | undefined): 
     squash: s.squash_system_messages === true,
     names: [1, 2].includes(Number(s.names_behavior)) ? Number(s.names_behavior) : 0,
     sendIfEmpty: str(s.send_if_empty, ""),
+    continueNudge: str(s.continue_nudge_prompt, "[Continue your last message without repeating its original content.]"),
+    continuePrefill: s.continue_prefill === true,
+    continuePostfix: str(s.continue_postfix, " "),
+    impersonation: str(s.impersonation_prompt,
+      "[Write your next reply from the point of view of {{user}}, using the chat history so far as a guideline for the writing style of {{user}}. Write 1 reply only in internet RP style. Don't write as {{char}} or system. Don't describe actions of {{char}}.]"),
   };
 }
 
@@ -84,7 +96,7 @@ export function injectAtDepth(history: StMessage[], items: Injection[]): StMessa
 /**
  * Example dialogue as upstream sends it: each `<START>` block is the separator followed by one system message per
  * line, named example_user or example_assistant, the speaker's prefix taken off. Lines that belong to neither speaker
- * continue the line before them.
+ * continue the line before them; with none before them, they are dropped.
  */
 export function exampleMessages(text: string, charName: string, userName: string, separator: string): StMessage[] {
   const out: StMessage[] = [];
@@ -101,10 +113,9 @@ export function exampleMessages(text: string, charName: string, userName: string
         out.push(cur);
       } else if (cur) {
         cur.content += `\n${line}`;
-      } else if (line.trim()) {
-        cur = { role: "system", name: "example_assistant", content: line };
-        out.push(cur);
       }
+      // A line before any speaker's is dropped, as upstream drops it: a World Info entry at the examples' top or
+      // bottom that is not written as dialogue leaves only its separator (reference, 21 Dec).
     }
   }
   for (const m of out) m.content = m.content.trim();

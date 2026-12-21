@@ -385,10 +385,10 @@ export function stCheck(data: PresetData): StCheck {
     out.limits.push("This is a Hearth copy of a SillyTavern preset. What is listed under \u201conly in the original file\u201d is not in it; attach the original file to add it.");
   }
   const st = (data.st ?? {}) as Record<string, any>;
-  const prompts: any[] = Array.isArray(st.prompts) ? st.prompts : [];
-  const inChat = prompts.filter((p) => Number(p?.injection_position) === 1 && on.some((b) => b.id === String(p.identifier)));
-  if (inChat.length) {
-    out.limits.push(`${inChat.length} prompt${inChat.length === 1 ? " is" : "s are"} set to go inside the chat at a depth (${inChat.slice(0, 4).map((p) => p.name || p.identifier).join(", ")}${inChat.length > 4 ? ", \u2026" : ""}); Hearth sends ${inChat.length === 1 ? "it" : "them"} in list order instead.`);
+  // In-chat prompts are placed at their depth since D-0052; what the file has that Hearth still does not send:
+  const pre = ["assistant_prefill", "assistant_impersonation"].filter((k) => typeof st[k] === "string" && st[k].trim());
+  if (pre.length) {
+    out.limits.push("The file\u2019s Claude prefill (the text a Claude reply or impersonation is made to start with) is not sent; Hearth continues a reply by its own prefill.");
   }
   return out;
 }

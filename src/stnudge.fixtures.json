@@ -1,0 +1,337 @@
+{
+ "reference": "SillyTavern 1.20.1 (591f1eb), probe s_nudge, 21 Dec: the request each generation sent, and the chat after it",
+ "variants": {
+  "cont": {
+   "messages": [
+    {
+     "role": "system",
+     "content": "MAIN"
+    },
+    {
+     "role": "system",
+     "content": "DESC"
+    },
+    {
+     "role": "system",
+     "content": "[Start a new Chat]"
+    },
+    {
+     "role": "assistant",
+     "content": "GREET User g=1"
+    },
+    {
+     "role": "user",
+     "content": "first user"
+    },
+    {
+     "role": "system",
+     "content": "JB"
+    },
+    {
+     "role": "assistant",
+     "content": "REPLY"
+    },
+    {
+     "role": "system",
+     "content": "[NUDGE Arwyn: REPLY]"
+    }
+   ],
+   "chat": [
+    "GREET User g=1",
+    "first user",
+    "REPLY REPLY"
+   ],
+   "input": ""
+  },
+  "contdef": {
+   "messages": [
+    {
+     "role": "system",
+     "content": "MAIN"
+    },
+    {
+     "role": "system",
+     "content": "DESC"
+    },
+    {
+     "role": "system",
+     "content": "[Start a new Chat]"
+    },
+    {
+     "role": "assistant",
+     "content": "GREET User g=1"
+    },
+    {
+     "role": "user",
+     "content": "first user"
+    },
+    {
+     "role": "system",
+     "content": "JB"
+    },
+    {
+     "role": "assistant",
+     "content": "REPLY"
+    },
+    {
+     "role": "system",
+     "content": "[Continue your last message without repeating its original content.]"
+    }
+   ],
+   "chat": [
+    "GREET User g=1",
+    "first user",
+    "REPLY REPLY"
+   ],
+   "input": ""
+  },
+  "contpre": {
+   "messages": [
+    {
+     "role": "system",
+     "content": "MAIN"
+    },
+    {
+     "role": "system",
+     "content": "DESC"
+    },
+    {
+     "role": "system",
+     "content": "[Start a new Chat]"
+    },
+    {
+     "role": "assistant",
+     "content": "GREET User g=1"
+    },
+    {
+     "role": "user",
+     "content": "first user"
+    },
+    {
+     "role": "system",
+     "content": "JB"
+    },
+    {
+     "role": "assistant",
+     "content": "REPLY"
+    }
+   ],
+   "chat": [
+    "GREET User g=1",
+    "first user",
+    "REPLY REPLY"
+   ],
+   "input": ""
+  },
+  "imp": {
+   "messages": [
+    {
+     "role": "system",
+     "content": "MAIN"
+    },
+    {
+     "role": "system",
+     "content": "DESC"
+    },
+    {
+     "role": "system",
+     "content": "[Start a new Chat]"
+    },
+    {
+     "role": "assistant",
+     "content": "GREET User g=1"
+    },
+    {
+     "role": "user",
+     "content": "first user"
+    },
+    {
+     "role": "assistant",
+     "content": "REPLY"
+    },
+    {
+     "role": "system",
+     "content": "JB"
+    },
+    {
+     "role": "system",
+     "content": "[IMP as User]"
+    }
+   ],
+   "chat": [
+    "GREET User g=1",
+    "first user",
+    "REPLY"
+   ],
+   "input": "REPLY"
+  },
+  "impdef": {
+   "messages": [
+    {
+     "role": "system",
+     "content": "MAIN"
+    },
+    {
+     "role": "system",
+     "content": "DESC"
+    },
+    {
+     "role": "system",
+     "content": "[Start a new Chat]"
+    },
+    {
+     "role": "assistant",
+     "content": "GREET User g=1"
+    },
+    {
+     "role": "user",
+     "content": "first user"
+    },
+    {
+     "role": "assistant",
+     "content": "REPLY"
+    },
+    {
+     "role": "system",
+     "content": "JB"
+    },
+    {
+     "role": "system",
+     "content": "[Write your next reply from the point of view of User, using the chat history so far as a guideline for the writing style of User. Write 1 reply only in internet RP style. Don't write as Arwyn or system. Don't describe actions of Arwyn.]"
+    }
+   ],
+   "chat": [
+    "GREET User g=1",
+    "first user",
+    "REPLY"
+   ],
+   "input": "REPLY"
+  },
+  "post1": {
+   "messages": [
+    {
+     "role": "system",
+     "content": "MAIN"
+    },
+    {
+     "role": "system",
+     "content": "DESC"
+    },
+    {
+     "role": "system",
+     "content": "[Start a new Chat]"
+    },
+    {
+     "role": "assistant",
+     "content": "GREET User g=1"
+    },
+    {
+     "role": "user",
+     "content": "first user"
+    },
+    {
+     "role": "system",
+     "content": "JB"
+    },
+    {
+     "role": "assistant",
+     "content": "REPLY"
+    },
+    {
+     "role": "system",
+     "content": "[NUDGE Arwyn: REPLY]"
+    }
+   ],
+   "chat": [
+    "GREET User g=1",
+    "first user",
+    "REPLYREPLY"
+   ],
+   "input": ""
+  },
+  "post2": {
+   "messages": [
+    {
+     "role": "system",
+     "content": "MAIN"
+    },
+    {
+     "role": "system",
+     "content": "DESC"
+    },
+    {
+     "role": "system",
+     "content": "[Start a new Chat]"
+    },
+    {
+     "role": "assistant",
+     "content": "GREET User g=1"
+    },
+    {
+     "role": "user",
+     "content": "first user"
+    },
+    {
+     "role": "system",
+     "content": "JB"
+    },
+    {
+     "role": "assistant",
+     "content": "REPLY"
+    },
+    {
+     "role": "system",
+     "content": "[NUDGE Arwyn: REPLY]"
+    }
+   ],
+   "chat": [
+    "GREET User g=1",
+    "first user",
+    "REPLY\nREPLY"
+   ],
+   "input": ""
+  },
+  "post3": {
+   "messages": [
+    {
+     "role": "system",
+     "content": "MAIN"
+    },
+    {
+     "role": "system",
+     "content": "DESC"
+    },
+    {
+     "role": "system",
+     "content": "[Start a new Chat]"
+    },
+    {
+     "role": "assistant",
+     "content": "GREET User g=1"
+    },
+    {
+     "role": "user",
+     "content": "first user"
+    },
+    {
+     "role": "system",
+     "content": "JB"
+    },
+    {
+     "role": "assistant",
+     "content": "REPLY"
+    },
+    {
+     "role": "system",
+     "content": "[NUDGE Arwyn: REPLY]"
+    }
+   ],
+   "chat": [
+    "GREET User g=1",
+    "first user",
+    "REPLY\n\nREPLY"
+   ],
+   "input": ""
+  }
+ }
+}

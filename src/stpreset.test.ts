@@ -281,7 +281,7 @@ describe("recognising SillyTavern presets, and saying what they cannot do (requi
     { id: "chatHistory", name: "Chat History", role: "system", content: "", enabled: true, marker: "chatHistory" },
   ];
   const ORIGINAL = {
-    temperature: 1.2, top_k: 40, new_chat_prompt: "[Begin]",
+    temperature: 1.2, top_k: 40, new_chat_prompt: "[Begin]", assistant_prefill: "Sure,",
     prompts: [
       { identifier: "a1b2", name: "Switches", role: "system", content: "{{.conflict = on}}", injection_position: 0 },
       { identifier: "c3d4", name: "Conflict", role: "system", content: "{{if .conflict}}Track it.{{/if}}", injection_position: 1, injection_depth: 2 },
@@ -317,13 +317,14 @@ describe("recognising SillyTavern presets, and saying what they cannot do (requi
     expect((await importFile({ hearth_preset: 1, name: "Plain", blocks: [] })).checks).toEqual([]);
   });
 
-  test("the preset's settings give the same check; an original file's in-chat prompts are named as a limit", async () => {
+  test("the preset's settings give the same check; in-chat prompts are no longer a limit (D-0052), a Claude prefill is", async () => {
     await importFile(ORIGINAL, "orig.json");
     const id = (await presets()).find((p) => p.name === "orig").id;
     const c = (await (await ask(`/api/presets/${id}/compat`)).json()) as any;
     expect(c.kind).toBe("original");
     expect(c.warnings.map((w: any) => w.macro)).toContain("{{nosuchmacro}}");
-    expect(c.limits.join(" ")).toContain("1 prompt is set to go inside the chat at a depth (Conflict)");
+    expect(c.limits.join(" ")).not.toContain("inside the chat");
+    expect(c.limits.join(" ")).toContain("Claude prefill");
     expect(c.needsOriginal).toEqual([]);
   });
 

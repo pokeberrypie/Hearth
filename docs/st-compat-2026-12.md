@@ -102,6 +102,21 @@ Hearth evaluates each once per take, the same principle as the per-take store.
 - **Checked on DEUS** (disposable library, pid 5230, commit bc7658d + this change, uncommitted tree; inspect only, no model call): 288 messages in upstream's layout, the system prompt empty.
 - **Not yet upstream's (later phases):** the continue and impersonate nudges; World Info positions other than before/after; the group nudge (Hearth's own is kept). Anthropic gets a user opener and folded system turns because its API requires it.
 
+## Step 5 · Continue and impersonate (21 Dec) — implemented locally, tested (D-0053)
+
+- **Reference, probe `s_nudge`:** continue with the file's nudge and with the default, by prefill, three postfixes; impersonate with the file's prompt and with the default. All eight requests and the chat text after them match exactly (`src/stnudge.test.ts`, unit/route, differential).
+- **Upstream, as recorded:** the continued message goes after the post-history, then the nudge as a system message; by prefill, the message is last and there is no nudge; the continuation is joined with the postfix either way. Impersonate: the history, the post-history, then the impersonation prompt; the result goes to the input box.
+- **Not established:** Claude's `assistant_prefill` and `assistant_impersonation`. The reference's Claude source, pointed at the recorder through its reverse proxy, never sent a request; not built from assumption. Named in the preset's check.
+
+## Step 6 · World Info (21 Dec) — implemented locally, tested (D-0054)
+
+- **Reference, probe `s_wi`:** a book with an entry at every position, at-depth roles and orders, keyed entries and an author's note; with in-chat prompts at the same depth; with ties of order. All six requests match exactly (`src/stwi.test.ts`).
+- **Upstream, as recorded:** entries at a position joined by a newline, lowest order first, ties higher uid first; positions 2/3 wrap the author's note; 5/6 are example blocks (text not written as dialogue leaves only a separator); at a depth, one message per role in the order assistant, user, system, each the in-chat prompts, then the author's note, then the entries; World Info and the note sit in the order-100 group whatever their own order.
+- **Coexistence:** one activation for both layouts; Hearth's layout unchanged; the same entry text through two books sent once; Story World's records are not lore in the narrator's prompt.
+- **Round trip:** a SillyTavern book exports with every position, role and unmodelled field (sticky, groups…) as it came in.
+- **Kept, not acted on, said at import:** inclusion groups, timed effects, character filters, card and persona matching, generation triggers, vector matching, delay until recursion, outlets.
+- **Fixed on the way:** an example line before any speaker's was sent as the character's; upstream drops it.
+
 ## Remaining phases: author's requirements (20 Dec)
 
 Recorded on approving the macro engine. **1–5 implemented locally and tested (Step 3); 6 implemented locally and tested (Step 4).**

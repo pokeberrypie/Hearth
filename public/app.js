@@ -5000,20 +5000,24 @@ $("#loreImport").onchange = async (e) => {
   const files = [...e.target.files];
   e.target.value = "";
   let n = 0;
+  const unhonoured = new Set();
   for (const f of files) {
     try {
       const json = JSON.parse(await f.text());
-      await api("/lorebooks", {
+      const r = await api("/lorebooks", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ name: json.name ?? f.name.replace(/\.json$/i, ""), entries: json }),
       });
+      for (const u of r?.unhonoured ?? []) unhonoured.add(u);
       n++;
     } catch {}
   }
   // Said, and the shelf drawn again. The hint this wrote to is gone from the page, and writing to it threw before
-  // the shelf was redrawn: the books came in, and did not show until something else drew it.
-  const said = n ? `Brought in ${n} lorebook${n > 1 ? "s" : ""}.` : "Nothing readable in those files.";
+  // the shelf was redrawn: the books came in, and did not show until something else drew it. What a SillyTavern
+  // book asks that Hearth keeps but does not do is said with it (D-0054).
+  const said = (n ? `Brought in ${n} lorebook${n > 1 ? "s" : ""}.` : "Nothing readable in those files.") +
+    (unhonoured.size ? ` Kept, but not acted on in Hearth: ${[...unhonoured].join("; ")}.` : "");
   const hint = $("#loreHint");
   if (hint) hint.textContent = said; else toast(said);
   refreshLore();

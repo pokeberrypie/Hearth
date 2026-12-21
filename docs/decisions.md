@@ -492,3 +492,21 @@ The bar asks about one development at a time (`invitationOf`): due, not let in, 
 - Provider wires: system turns go as they are where the wire takes them; Anthropic gets them folded (leading ones into the system prompt, later ones as user turns, opening on a user turn).
 
 **Deviations, recorded.** Hearth drops its "(begin the scene)" opener in this layout except on Anthropic, which needs a user turn first. The continue and impersonate nudges, World Info positions beyond before/after, and the group nudge are not yet upstream's (group: Hearth's own is kept).
+
+### D-0053 · Continue and impersonate with a SillyTavern preset follow the file · Implementation (author, 21 Dec; I-W28)
+**Context.** Hearth continued every reply by prefill and impersonated with its own instruction. A SillyTavern file has its own continue nudge, a choice of continuing by prefill, the text that joins a continuation (`continue_postfix`), and an impersonation prompt.
+
+**Decision.** In a SillyTavern layout these follow the file, as the pinned reference sends them (probe `s_nudge`, eight variants, all matched exactly: `src/stnudge.test.ts`). The file's instruction replaces Hearth's own for impersonation, because it is the same instruction from the preset the user chose; Hearth's own presets are unchanged. `{{lastChatMessage}}` is the nudge's own substitution, as upstream (it is not a macro elsewhere).
+
+**Not honoured, recorded.** The Claude-only `assistant_prefill` and `assistant_impersonation`: the reference's Claude path never sent a request through the recorder, so upstream's behaviour was not established; Hearth does not build it from assumption. `stCheck` names it when a file has one.
+
+### D-0054 · World Info placed as SillyTavern places it, beside Hearth's own lore · Implementation (author, 21 Dec; I-W28)
+**Context.** Hearth folded positions 2, 3, 5 and 6 into at_depth, dropped an at-depth entry's role, joined entries with blank lines, and exported only before/after/depth, losing a SillyTavern book's other fields.
+
+**Decision.**
+- One book, two layouts: with a SillyTavern preset, `placeSt` places the activated entries as the reference does (probe `s_wi`, three variants by two requests, all matched: `src/stwi.test.ts`); Hearth's own presets keep `place`. Activation is shared, so an entry is chosen once whichever layout sends it.
+- An entry keeps what Hearth cannot express (`stPosition`, `role`, `st`) and exports it; a move in Hearth's editor wins over the kept position.
+- No duplicate injection: the same words through two books are sent once; within a book, the author's repeats stand. Story World's own records do not enter the narrator's prompt as lore, so there is nothing to merge with.
+- Activation features Hearth does not have are kept and named at import (`stUnhonoured`), not imitated.
+
+**Deviations, recorded.** Scan depth is Hearth's own setting (upstream's is a global World Info setting, default 2); upstream's budget semantics and recursion limits are not matched; the features listed by `stUnhonoured` are not acted on.
