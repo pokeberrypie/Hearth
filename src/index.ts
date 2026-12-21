@@ -6589,7 +6589,7 @@ async function rippleOf(chatId: string, since: number): Promise<{ landed: number
     `What was done out of sight:\n${plots.map((e, i) => `${i + 1}. ${e.subject}${whereabouts(e.subject ?? "")}: ${e.title}${dataOf(e).outcome === "failed" ? " (it failed)" : ""}${dataOf(e).fact ? ` — so now: ${dataOf(e).fact}` : ""}`).join("\n")}`,
     `For each of these whose effects would truly reach ${player || "the player's character"} where she is — an order that changes how she is kept, a visitor, a letter, money or men that arrive or stop, someone near her who now acts differently because of it, a decree read out, a debt called in — one line:`,
     "LANDS | its number | how it is first felt where she is, as it would begin in a scene: what happens, who does it, what changes — never who was secretly behind it | in how many days",
-    `Only what is still to come: nothing the story above already shows happening. Follow real routes: who carries it, how far, how long. What someone did happens where they are; for someone whose whereabouts are unknown, or who is only known to live somewhere, it happened there, not near her. Someone far from her, or not known to be near, does not appear at her side: what they did reaches her by a rider, a letter, a rumour, or someone already near her — and only as fast as that could travel. Leave out what could not reach her, or would not yet. At most ${most + 2}. Nothing else.`,
+    `Only what is still to come: nothing the story above already shows happening. Follow real routes: who carries it, how far, how long. What someone did happens where they are; for someone whose whereabouts are unknown, or who is only known to live somewhere, it happened there, not near her. Someone far from her, or not known to be near, does not appear at her side: what they did reaches her by a rider, a letter, a rumour, or someone already near her — and only as fast as that could travel. A letter or message carries what its writer put in it, in their tone: never make an ordinary one a threat. Leave out what could not reach her, or would not yet. At most ${most + 2}. Nothing else.`,
   ].filter(Boolean).join("\n\n");
   const conn = offstageConnection(s);
   const fold = needsFoldedSystem(conn.model);
@@ -6980,8 +6980,11 @@ async function offstageTurnOf(chatId: string, o: { manual?: boolean; midday?: bo
           day: at.day, by: [person], ...(isRole(r.witness.who) && where ? { at: where } : {}) }, base, t++));
       }
     }
+    // Word of it, if any goes, is written under this id, and what is now true says so (I-W26): a fact that is only
+    // the word in transit — "a letter is on its way to her" — stops being true when that word arrives (see settleNews).
+    const newsId = uid();
     if (r.fact && outcome === "succeeded") {
-      add.push(normaliseChronicleEntry({ ...base, visibility: "hidden", id: uid(), kind: "consequence", title: r.fact, created_at: t++ }));
+      add.push(normaliseChronicleEntry({ ...base, visibility: "hidden", id: uid(), kind: "consequence", title: r.fact, created_at: t++, ...(r.news ? { data: { via: newsId } } : {}) }));
     }
     if (r.threat) {
       // What the narrator is handed, with no name behind it: "Someone sends a hired knife…". Who sent it is the
@@ -7000,15 +7003,19 @@ async function offstageTurnOf(chatId: string, o: { manual?: boolean; midday?: bo
       // the one doing it happens to want: Varys wanting to know Jaime's plans does not make word of his spies a
       // scene played out in front of her.
       const touches = near.some((n) => meansPerson(`${r.act} ${word.told}`, n));
+      // Only what is aimed at the player's character arrives as a scene (I-W26): what lands on the people with them
+      // still comes, whatever the dial, but as word of it — a letter, talk, a change they notice — not as an
+      // encounter forced into the scene they are in.
+      const atPlayer = !!player && meansPerson(`${r.act} ${word.told}`, player);
       const dial = Math.max(0, Math.min(100, Number(s.news_reach ?? 50)));
       const already = liveEntries(entries).some((e) => e.kind === "news" && (dataOf(e).state === "travelling" || (dataOf(e).state === "arrived" && (e.day ?? 0) >= at.day - 7))
         && sameNews(e.title, word.told));
       if (!already && (touches || newsChance() * 100 < dial)) {
-        add.push(normaliseChronicleEntry({ ...base, id: uid(), kind: "news", subject: person, title: word.told, body: word.how, created_at: t++,
+        add.push(normaliseChronicleEntry({ ...base, id: newsId, kind: "news", subject: person, title: word.told, body: word.how, created_at: t++,
           // What touches the player's character or their people does not arrive as talk: it happens to them, a
           // scene in the story. The rest is word of it, heard.
-          data: { due: at.day + word.days, state: "travelling", tries: 0, touches, mode: touches ? "scene" : "word", garbled: newsWrong && !touches,
-            ...(touches && playerPlace(chatId, entries) ? { at: playerPlace(chatId, entries) } : {}) } }));
+          data: { due: at.day + word.days, state: "travelling", tries: 0, touches, mode: atPlayer ? "scene" : "word", garbled: newsWrong && !touches,
+            ...(atPlayer && playerPlace(chatId, entries) ? { at: playerPlace(chatId, entries) } : {}) } }));
       }
     }
     // Finished: only if it worked. A goal is not achieved by trying.
@@ -7824,7 +7831,8 @@ function offstageBrief(chatId: string, entries: ChronicleEntry[], played = ""): 
   const live = liveEntries(entries);
   const day = clockOf(calendarOf(chatId), entries).day;
   // A "fact" of a word or two ("Word") is a model's answer broken off, not something true in the world.
-  const facts = live.filter((e) => e.kind === "consequence" && e.title.trim().split(/\s+/).length >= 3).slice(-6).map((e) => e.title);
+  // What has been overtaken is kept in the ledger but no longer said to be true (I-W26; see settleNews).
+  const facts = live.filter((e) => e.kind === "consequence" && !dataOf(e).retired && e.title.trim().split(/\s+/).length >= 3).slice(-6).map((e) => e.title);
   const hooks = live.filter((e) => e.kind === "hook" && (dataOf(e).until ?? day) >= day).slice(-4).map((e) => e.title);
   const threat = threatToPlay(entries);
   const out: string[] = [];
@@ -7872,18 +7880,20 @@ function offstageBrief(chatId: string, entries: ChronicleEntry[], played = ""): 
     // nor tell anyone else of them (D-0038).
     const apart = !!played && !here.has(played);
     if (played) here.add(played);
-    const drives = agendasOf(entries).filter((g) => g.status === "active" && here.has(g.who)).slice(0, 8);
+    // One aim said twice in other words is one aim (I-W26): listed twice, it read as twice the push.
+    const drives = agendasOf(entries).filter((g) => g.status === "active" && here.has(g.who))
+      .filter((g, i, all) => !all.slice(0, i).some((o) => o.who === g.who && alike(o.goal, g.goal))).slice(0, 8);
     if (drives.length) {
       // Each aim is its holder's alone (I-W8): in a group, nobody acts on another's. Written as "X's aim: …", which reads
       // whether the aim was given as "to watch the column" or "Watch the column" (I-W10).
       const several = new Set(drives.map((g) => g.who)).size > 1;
-      out.push(`What drives ${apart ? `${played}, who is speaking now${here.size > 1 ? ", and the people in the scene" : ""}` : "the people in the scene"} — their own aims, which the player's character does not know${several ? ". Each is known only to the one who holds it: nobody else here knows it, and nobody acts on another's — it is for you to play through its holder" : ""}. They pursue them: when there is an opening, they take a step toward what they want — ask, push, steer, bargain, slip away, scheme — rather than wait on the player. Let it show in what they do and say; never state it in the telling, and never have them confess it unless the moment truly draws it out: ${drives.map((g) => `${g.who}'s ${aimKind((g as any).horizon)}${several ? ", theirs alone" : ""}: ${g.goal.replace(/^\s*(?:to\s+)?/i, "").replace(/\.$/, "")}${g.why ? ` (${g.why})` : ""}`).join("; ")}.`);
+      out.push(`What drives ${apart ? `${played}, who is speaking now${here.size > 1 ? ", and the people in the scene" : ""}` : "the people in the scene"} — their own aims, which the player's character does not know${several ? ". Each is known only to the one who holds it: nobody else here knows it, and nobody acts on another's — it is for you to play through its holder" : ""}. They are theirs to pursue as they would: when a moment suits them, they may take a step toward what they want — ask, push, steer, bargain, slip away, scheme — without waiting on the player; or they may wait, watch, reconsider, keep it hidden, or simply go about their day. An aim need not show in every reply. Let it show in what they do and say; never state it in the telling, and never have them confess it unless the moment truly draws it out: ${drives.map((g) => `${g.who}'s ${aimKind((g as any).horizon)}${several ? ", theirs alone" : ""}: ${g.goal.replace(/^\s*(?:to\s+)?/i, "").replace(/\.$/, "")}${g.why ? ` (${g.why})` : ""}`).join("; ")}.`);
     }
     // What they made of what has happened here: the latest take of each, while it is fresh.
     const takes = new Map<string, string>();
     for (const e of liveEntries(entries)) if (e.kind === "take" && e.subject && here.has(e.subject) && (e.day ?? day) >= day - 2) takes.set(e.subject, e.title);
     if (takes.size) {
-      out.push(`What the people here have privately made of what has happened in this scene — what they think, suspect, resent or intend. The player's character does not know it${takes.size > 1 ? ", and each person's is theirs alone: the others here do not know it" : ""}. It should colour how they act now, and they should act on it when the moment allows; never state it in the telling: ${[...takes].slice(-6).map(([who, take]) => `${who}: ${take}`).join("; ")}.`);
+      out.push(`What the people here have privately made of what has happened in this scene — what they think, suspect, resent or intend. The player's character does not know it${takes.size > 1 ? ", and each person's is theirs alone: the others here do not know it" : ""}. It should colour how they act now; they may act on it when it suits them, or keep it to themselves for now; never state it in the telling: ${[...takes].slice(-6).map(([who, take]) => `${who}: ${take}`).join("; ")}.`);
     }
   }
   if (facts.length) {
@@ -7897,11 +7907,11 @@ function offstageBrief(chatId: string, entries: ChronicleEntry[], played = ""): 
   // Pressed once it has waited: told plainly that this reply is the one.
   const pressed = news ? Number(dataOf(news).tries ?? 0) >= NEWS_PRESS[dataOf(news).mode === "scene" ? "scene" : "word"] : false;
   if (news && dataOf(news).mode === "scene") {
-    out.push(`${pressed ? "This has waited long enough: open this reply with it. " : ""}Play this out now, as something happening where the player's character is (${news.body || "it comes to them"}): ${news.title}. Begin it in the scene and let it unfold; never decide what the player's character does, says or feels.`);
+    out.push(`${pressed ? "This has waited long enough: open this reply with it. " : ""}Play this out now, as something happening where the player's character is (${news.body || "it comes to them"}): ${news.title}. A letter or message in it says what it was written to say, in its own tone. Begin it in the scene and let it unfold; never decide what the player's character does, says or feels.`);
   } else if (news) {
     out.push(pressed
-      ? `News reaches the player's character, and it has waited long enough — bring it in during this reply, the way it would arrive (${news.body || "word of it"}): ${news.title}. This is what they hear, which may not be the whole truth; never decide what they make of it, or what they do.`
-      : `News reaches the player's character — bring it into the story within the next few replies, the way it would arrive (${news.body || "word of it"}), at a natural moment, never in the middle of a conversation: ${news.title}. This is what they hear, which may not be the whole truth; never decide what they make of it, or what they do.`);
+      ? `News reaches the player's character, and it has waited long enough — bring it in during this reply, the way it would arrive (${news.body || "word of it"}): ${news.title}. A letter or message says what it was written to say, in its own tone. This is what they hear, which may not be the whole truth; never decide what they make of it, or what they do.`
+      : `News reaches the player's character — bring it into the story within the next few replies, the way it would arrive (${news.body || "word of it"}), at a natural moment, never in the middle of a conversation: ${news.title}. A letter or message says what it was written to say, in its own tone. This is what they hear, which may not be the whole truth; never decide what they make of it, or what they do.`);
   }
   if (threat) {
     out.push(getSettings().mode === "tabletop"
@@ -8135,10 +8145,20 @@ function settleNews(chatId: string, reply: string, by = "", started = Infinity) 
   // Brought in, it is brought in once: the same event queued again — a plotter keeping at one scheme day after
   // day — has been played too, and is not played over.
   if (arrived) {
+    // What was only true while it was on its way stops being said to be (I-W26): "a letter is on its way to her" is
+    // over once she has it. Kept in the ledger, marked; a fact of what was done — an arrest, a decree — stands.
+    for (const f of liveEntries(entries).filter((e) => e.kind === "consequence" && dataOf(e).via === news.id && !dataOf(e).retired && factInTransit(e.title))) {
+      db.query("UPDATE chronicle SET data = ? WHERE id = ?").run(JSON.stringify({ ...dataOf(f), retired: news.id }), f.id);
+    }
     for (const twin of liveEntries(entries).filter((e) => e.kind === "news" && e.id !== news.id && dataOf(e).state === "travelling" && sameNews(e.title, news.title))) {
       db.query("UPDATE chronicle SET data = ? WHERE id = ?").run(JSON.stringify({ ...dataOf(twin), state: "arrived", by, twin: news.id }), twin.id);
     }
   }
+}
+
+/** Whether a fact is only something on its way: a letter en route, riders sent, word being carried. */
+export function factInTransit(fact: string): boolean {
+  return /\b(?:on (?:its|their|his|her) way|en route|in transit|being (?:carried|brought|sent)|(?:has|have) been (?:sent|dispatched)|(?:is|are) (?:riding|travell?ing|sailing|heading|bound) (?:for|to|toward|towards)|(?:sets?|set) out (?:for|to|toward|towards)|(?:is|are) coming)\b/i.test(fact);
 }
 
 /** The ledger: goals, what people did, what reached the narrator. For the author, who sees it only when they unseal it. */
@@ -8156,7 +8176,7 @@ api.get("/chats/:id/offstage", (c) => {
     actions: live.filter((e) => e.kind === "offstage").reverse().slice(0, 60)
       .map((e) => ({ id: e.id, who: e.subject, what: e.title, why: e.body, when: when(e), ...dataOf(e) })),
     told: {
-      facts: live.filter((e) => e.kind === "consequence").reverse().slice(0, 20).map((e) => ({ id: e.id, text: e.title, when: when(e) })),
+      facts: live.filter((e) => e.kind === "consequence").reverse().slice(0, 20).map((e) => ({ id: e.id, text: e.title, when: when(e), ...(dataOf(e).retired ? { overtaken: true } : {}) })),
       hooks: live.filter((e) => e.kind === "hook").reverse().slice(0, 20).map((e) => ({ id: e.id, text: e.title, when: when(e) })),
     },
     discretion: discretions(entries, db.query("SELECT * FROM chats WHERE id = ?").get(chatId)),

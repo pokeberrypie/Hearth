@@ -517,3 +517,11 @@ The bar asks about one development at a time (`invitationOf`): due, not let in, 
 - The group nudge is **kept, not sent** until upstream's placement is recorded (I-W31). Honouring it is compatible with Hearth's speaker selection (the speaker is chosen first; the nudge names them), so the obstacle is evidence, not design. Nothing in the file is discarded.
 - Provider transformations are accepted where a wire cannot carry the request (st-compat, *Provider transformations*). They apply at the wire only; `/inspect` shows the request before them.
 - Evaluating card fields and formats once per canonical take is an accepted compatibility deviation.
+
+### D-0056 · Four pacing repairs inside the existing Offstage path · Implementation (author, 21 Dec; I-W26)
+**Decision.** Pacing neutrality, not a passive world; no new calls, cooldowns, settings or subsystem.
+- **Correspondence keeps its meaning.** The Offstage, the ripple trace and the three news lines say a letter or message carries what its writer put in it, in their tone; "partly wrong" news distorts talk, never a letter's words.
+- **A transit fact retires on arrival.** A consequence written with news carries `data.via` (the news id). When `settleNews` marks that news arrived, a linked fact that reads as *on its way* (`factInTransit`) is marked `retired`; it leaves "True in the world now" and stays in the ledger (`overtaken`). Facts of what was done (an arrest, a decree) are never retired by arrival.
+- **Aims and private takes inform; they do not demand.** The lines now allow waiting, watching, reconsidering, concealment and ordinary life; an aim held twice in other words is told once.
+- **Introduction is separate from activity.** Only an act or word aimed at the player's character becomes a scene. What lands on the people with them still comes whatever the news dial (`touches`), as word. Ripple LANDS lines are unchanged: that trace exists to say how something is felt in her scene.
+**Rejected here.** Cooldowns, a per-day cap on news, a pacing setting.

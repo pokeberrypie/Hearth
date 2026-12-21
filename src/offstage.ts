@@ -151,7 +151,8 @@ export const OFFSTAGE_SYSTEM = [
   `- Each goal listed says how far ahead it looks. ${LIFELONG_RULE}`,
   "- DONE only when what they do today, if it works, finishes one of the goals listed for them — the thing itself achieved, not a step toward it.",
   "- REACHES only when what they do, if it works, would be talked of or felt beyond the room — an arrest, a decree, a death, a marriage, a march, a bounty, a fall from favour. Leave it out for what stays quiet. What they would hear is only what a messenger or a stranger could know: never who was secretly behind it. The days are how long it would take to travel to where the player's character is.",
-  "- When what they do lands on the player's character or the people with them — sent after them, aimed at their name, their home, their marriage, their friends — REACHES is the thing itself arriving where they are, as it would begin in a scene: riders at the gate, a letter of summons, a host who has heard and greets them coldly. Its days are until it gets there. Never say how the player's character answers it.",
+  "- When what they do is aimed at the player's character themselves — sent after them, aimed at their name, their home, their marriage — REACHES is the thing itself arriving where they are, as it would begin in a scene: riders at the gate, a letter of summons, a host who has heard and greets them coldly. Its days are until it gets there. When it lands on someone close to them instead, REACHES is how word of it would reach them. Never say how the player's character answers it.",
+  "- A letter, note or message carries what its writer put in it, in their tone: a courteous note stays courteous, a cold one cold, a mocking one mocking. Never turn an ordinary message into a threat, or a threat into a courtesy.",
 ].join("\n");
 
 /**
@@ -189,7 +190,7 @@ export function offstagePrompt(v: View): string {
     v.plan?.length ? `For you, not for them — the author's plan for scenes ahead, which ${v.who} knows nothing of. Do not steer them toward it; their own wants come first. Only say, with a PLAN line, if what they do bears on one:\n${v.plan.map((p) => `${p.n}. ${p.title}${p.about ? ` — ${p.about}` : ""}`).join("\n")}` : "",
     v.discretion && v.discretion !== "ordinary" && `By nature they are ${v.discretion}${v.discretion === "careless" ? " — they leave traces and talk too much" : v.discretion === "masterful" ? " — they plan for being watched and rarely leave a trace" : " — they cover themselves"}.`,
     `The player's character is ${v.player || "the player"}${v.playerAt ? `, now ${/^(?:at|in|on|by|near|inside|outside|with|seated|standing|sitting|lying|kept|held|riding|walking|on|aboard|beside|before|under)\b/i.test(v.playerAt) ? "" : "at "}${v.playerAt}` : ""}: someone ${v.who} may act toward, never someone they decide for.`,
-    v.newsWrong ? "If you write a REACHES line, make what they would hear partly wrong: exaggerated, a detail mistaken, or laid at the wrong door (never the player's character's)." : "",
+    v.newsWrong ? "If you write a REACHES line, make what they would hear partly wrong: exaggerated, a detail mistaken, or laid at the wrong door (never the player's character's) — talk, never the words of a letter itself." : "",
     "Write the lines now.",
   ].filter(Boolean).join("\n\n");
 }

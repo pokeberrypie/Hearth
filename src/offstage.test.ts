@@ -11,7 +11,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:tes
 import { daysIn, identityOf, names, pressureOf, readDecision, resolve, rule, saysNothing, traceOf } from "./offstage";
 import { db, setSettings, wipe } from "./test-support";
 
-const { app, offstageTurn, forgetPresence, unnamed } = await import("./index");
+const { app, offstageTurn, forgetPresence, unnamed, factInTransit } = await import("./index");
 
 const HOME = { incoming: { socket: { remoteAddress: "127.0.0.1" } } };
 const ask = (path: string, init: RequestInit = {}) => app.fetch(new Request(`http://home.test${path}`, init), HOME);
@@ -1907,6 +1907,43 @@ describe("what is done offstage reaches the story", () => {
     expect(word?.mode).toBe("word");
   });
 
+  // I-W26, repair 4: what lands on the people with her comes to her as word of it, not as an encounter in her scene.
+  test("what lands on someone with her still comes, whatever the dial, but as word — only what is aimed at her is a scene", async () => {
+    court("0");
+    await plotting();
+    answers = ["CHOOSE | it | x\nACT | Cersei writes to Jaime Lannister ordering him home to the Rock | easy | none\nREACHES | a raven | a letter in Cersei's hand bids Jaime Lannister come home to the Rock | 2"];
+    await send("/api/chats/ch/offstage/run", "POST");
+    const [n] = await coming();
+    expect([n.mode, n.touches]).toEqual(["word", true]);
+  });
+
+  // I-W26, repairs 1 and 2: a letter says what it says; what was only true on the way stops being said once it arrives.
+  test("only a fact of something on its way is the kind that arrives", () => {
+    for (const f of ["a note from the queen is on its way to Yvenna", "riders are bound for Oldtown", "a letter has been sent north"]) expect(factInTransit(f)).toBe(true);
+    for (const f of ["Ser Gregor is under arrest", "the small council has a new Master of Coin"]) expect(factInTransit(f)).toBe(false);
+  });
+
+  test("a fact that was the letter on its way is retired when the letter arrives, and kept in the ledger", async () => {
+    court("0");
+    await plotting();
+    answers = ["CHOOSE | it | x\nACT | Cersei writes Yvenna Hightower a courteous note asking after her health | easy | none\nFACT | a note from the queen is on its way to Yvenna\nREACHES | a rider | a rider brings Yvenna a courteous note from the queen asking after her health | 1"];
+    await send("/api/chats/ch/offstage/run", "POST");
+    expect(decided() ? JSON.stringify(decided().messages) : "").toContain("a courteous note stays courteous");
+    const [n] = await coming();
+    expect(n.mode).toBe("scene");
+    expect(await narrator()).toContain("a note from the queen is on its way");
+    later(1);
+    await letIn();
+    expect(await narrator()).toContain("says what it was written to say, in its own tone");
+    story = "A rider brings Yvenna a courteous note from the queen, asking after her health.";
+    await (await send("/api/chats/ch/generate", "POST", { mode: "reply", content: "We rest." })).text();
+    story = "The court is quiet.";
+    expect((await coming())[0].state).toBe("arrived");
+    expect(await narrator()).not.toContain("a note from the queen is on its way");
+    const facts = (await ledger()).told.facts;
+    expect(facts).toEqual([expect.objectContaining({ text: "a note from the queen is on its way to Yvenna", overtaken: true })]);
+  });
+
   test("the same event is queued once, and played once", async () => {
     court();
     await plotting();
@@ -2075,6 +2112,21 @@ describe("everyone at the table wants something", () => {
     expect(told).toContain("Locke's aim: deliver both captives to Lord Bolton for the best price");
     expect(told).toContain("never state it in the telling");
     expect(told).not.toContain("win back his aunt's favour");
+  });
+
+  // I-W26, repair 3: an aim informs; it does not demand a step every reply. And one aim said twice is said once.
+  test("an aim is told as theirs to pursue or to wait on, and an aim held twice in other words is told once", async () => {
+    table();
+    castAnswer = "GOAL | Locke | deliver both captives to Lord Bolton for the best price | the gold";
+    await send("/api/chats/ch/offstage/run", "POST");
+    db.query("INSERT INTO chronicle (id, chat_id, kind, subject, title, source, visibility, data, created_at) VALUES ('dup', 'ch', 'agenda', 'Locke', 'Deliver both captives to Lord Bolton, for the best price.', 'offstage', 'private', '{}', ?)").run(Date.now());
+    const told = await narrator();
+    // Both are held in the ledger; the story is told the one.
+    expect((await ledger()).goals.filter((g: any) => g.who === "Locke" && g.status === "active")).toHaveLength(2);
+    expect(told).toContain("Locke's aim: deliver both captives to Lord Bolton for the best price");
+    expect(told).not.toContain("Lord Bolton, for the best price");
+    expect(told).toContain("or they may wait, watch, reconsider, keep it hidden, or simply go about their day");
+    expect(told).not.toContain("rather than wait on the player");
   });
 
   test("an aim the story has finished is ended, and they are given the next", async () => {
