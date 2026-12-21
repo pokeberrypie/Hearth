@@ -1,0 +1,145 @@
+{
+ "reference": "SillyTavern 1.20.1 (591f1eb), probe s_trigger, 21 Dec: prompts limited by injection_trigger; requests for normal, continue, swipe, impersonate",
+ "requests": {
+  "normal": [
+   {
+    "role": "system",
+    "content": "MAIN"
+   },
+   {
+    "role": "system",
+    "content": "TRIG-NORMAL"
+   },
+   {
+    "role": "system",
+    "content": "DESC"
+   },
+   {
+    "role": "system",
+    "content": "[Start a new Chat]"
+   },
+   {
+    "role": "assistant",
+    "content": "GREET User g=1"
+   },
+   {
+    "role": "user",
+    "content": "first user"
+   },
+   {
+    "role": "system",
+    "content": "JB"
+   }
+  ],
+  "continue": [
+   {
+    "role": "system",
+    "content": "MAIN"
+   },
+   {
+    "role": "system",
+    "content": "TRIG-CONTINUE"
+   },
+   {
+    "role": "system",
+    "content": "DESC"
+   },
+   {
+    "role": "system",
+    "content": "[Start a new Chat]"
+   },
+   {
+    "role": "assistant",
+    "content": "GREET User g=1"
+   },
+   {
+    "role": "user",
+    "content": "first user"
+   },
+   {
+    "role": "system",
+    "content": "TRIG-CONTINUE-DEPTH"
+   },
+   {
+    "role": "system",
+    "content": "JB"
+   },
+   {
+    "role": "assistant",
+    "content": "REPLY"
+   },
+   {
+    "role": "system",
+    "content": "[NUDGE]"
+   }
+  ],
+  "swipe": [
+   {
+    "role": "system",
+    "content": "MAIN"
+   },
+   {
+    "role": "system",
+    "content": "TRIG-SWIPE"
+   },
+   {
+    "role": "system",
+    "content": "DESC"
+   },
+   {
+    "role": "system",
+    "content": "[Start a new Chat]"
+   },
+   {
+    "role": "assistant",
+    "content": "GREET User g=1"
+   },
+   {
+    "role": "user",
+    "content": "first user"
+   },
+   {
+    "role": "system",
+    "content": "JB"
+   }
+  ],
+  "impersonate": [
+   {
+    "role": "system",
+    "content": "MAIN"
+   },
+   {
+    "role": "system",
+    "content": "TRIG-IMP"
+   },
+   {
+    "role": "system",
+    "content": "DESC"
+   },
+   {
+    "role": "system",
+    "content": "[Start a new Chat]"
+   },
+   {
+    "role": "assistant",
+    "content": "GREET User g=1"
+   },
+   {
+    "role": "user",
+    "content": "first user"
+   },
+   {
+    "role": "assistant",
+    "content": "REPLY"
+   },
+   {
+    "role": "system",
+    "content": "JB"
+   },
+   {
+    "role": "system",
+    "content": "[IMP]"
+   }
+  ]
+ }
+}

@@ -151,3 +151,17 @@ export function wiFormatted(format: string, text: string): string {
   if (!text) return "";
   return format.includes("{0}") ? format.replace("{0}", text) : text;
 }
+
+/**
+ * The file's generation-type limits (`injection_trigger`), by prompt: a prompt with a non-empty list is sent only for
+ * those types, in the list or in the chat alike (reference, probe s_trigger, 21 Dec).
+ */
+export function triggersOf(st: Record<string, unknown> | null | undefined): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  const prompts = Array.isArray((st as any)?.prompts) ? ((st as any).prompts as any[]) : [];
+  for (const p of prompts) {
+    const t = Array.isArray(p?.injection_trigger) ? p.injection_trigger.filter((x: unknown) => typeof x === "string") : [];
+    if (t.length) out.set(String(p.identifier), t);
+  }
+  return out;
+}

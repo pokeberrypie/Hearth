@@ -82,12 +82,12 @@ Inside a card field, the card macros (`{{description}}`, `{{personality}}`, `{{p
 - "Continue in a new chat" carries them over.
 - **Global variables** (`{{$x}}`, `setglobalvar`) belong to no chat. They are never rolled back, as in SillyTavern.
 
-**Approved-style deviations, recorded.** Upstream evaluates some text more than once per generation, so a counter there advances more than once a turn:
+**Compatibility deviation (accepted by the author, 21 Dec): evaluation frequency.** Upstream evaluates some text more than once per generation, so a counter there advances more than once a turn:
 - scenario and personality again, for their format strings;
 - a card field again wherever a prompt names it;
 - the whole prompt again after each generation, in the prompt manager's token-count dry run.
 
-Hearth evaluates each once per take, the same principle as the per-take store.
+Hearth evaluates each once per canonical take, the same principle as the per-take store. **This is a deviation, not a match:** a preset whose macros have side effects (`{{incvar}}`, `{{setvar}}` counting turns, `{{roll}}` stored in a variable) in a card field or format string ends a turn with different variable values from upstream's. The author accepted it on 21 Dec as preferable to imitating dry runs; it is listed under *Deviations* below.
 
 **Out of scope here:**
 - Group greetings: upstream evaluates only message 0.
@@ -117,9 +117,70 @@ Hearth evaluates each once per take, the same principle as the per-take store.
 - **Kept, not acted on, said at import:** inclusion groups, timed effects, character filters, card and persona matching, generation triggers, vector matching, delay until recursion, outlets.
 - **Fixed on the way:** an example line before any speaker's was sent as the character's; upstream drops it.
 
+## Step 7 · Triggers, real presets and round trips (21 Dec) — implemented locally, tested (D-0055)
+
+- **`injection_trigger`** (probe `s_trigger`): a prompt with a list of generation types is sent only for them, in the list or in the chat. Normal, continue, swipe and impersonate requests all match (`src/sttrigger.test.ts`). Hearth's modes map as reply/silent → normal, swipe, continue, impersonate.
+- **A real preset, not only synthetic ones:** SillyTavern's bundled Default chat-completion preset (1.20.1), loaded unchanged into both with a full card (description, personality, scenario, examples) and persona: the request matches exactly (scratchpad differential; not committed, since the file and its prompt texts are SillyTavern's content). It is the only chat-completion preset SillyTavern bundles. **The author's DEUS file was not available in the sandbox** (only Hearth's copy without the original), so a DEUS differential needs the file.
+- **Round trips** (`src/sttrip.test.ts`): a file with every preset-level setting and sampling field set exports as itself (prompts with placement, triggers and override locks; order; settings); re-importing the export, Hearth's own format, and a Hearth copy given its original file back each send exactly the original's request, generation parameters included.
+- **Generation parameters sent** (code + stubbed requests): temperature, top P, response length, frequency and presence penalties, min P, repetition penalty, streaming, reasoning effort. **Kept and exported but not sent:** top K, top A, seed, logit bias (I-W32).
+
+## Provider transformations (accepted, 21 Dec)
+
+Where an API cannot carry SillyTavern's request as it is, Hearth reshapes it at the wire (`providers.ts`), and only there; what `/inspect` shows is the request before reshaping.
+
+| Wire | What changes | Why |
+|---|---|---|
+| OpenAI-compatible chat completions (OpenRouter, NanoGPT, custom, local) | Nothing: system turns, roles and `name` as laid out. | The format SillyTavern's request is made in. |
+| OpenAI Responses | `name` dropped (with `names_behavior` 1 the names are lost; 2 keeps them in the text). | The Responses input has no name field. |
+| Anthropic | Leading system messages become the system prompt; later ones are sent as user turns; consecutive same-role turns are joined with a blank line; a user turn "(begin the scene)" opens a conversation that starts with the greeting; `name` dropped. Temperature and top P are not sent while extended thinking is on. | Messages carry only user and assistant turns, must start with a user turn and alternate; thinking forbids those samplers. SillyTavern's own Claude conversion is similar but was not recorded (its Claude path could not be driven through the recorder), so this is Hearth's reading, not a match. |
+
+## Deviations (all recorded; none hidden)
+
+1. **Evaluation frequency:** once per canonical take, not repeatedly in dry runs (accepted 21 Dec; see Step 3).
+2. **Malformed templates:** 18 recorded differences, all malformed nesting; pinned, not pursued (Step 1).
+3. **Provider transformations** above.
+4. **Claude prefill** (`assistant_prefill`, `assistant_impersonation`) not sent; upstream's behaviour not recorded (Step 5).
+5. **World Info:** scan depth is Hearth's setting; budget and recursion limits are Hearth's; inclusion groups, timed effects, filters, card matching, generation triggers, vectors, outlets kept but not acted on, said at import (Step 6).
+6. **Sampling:** top K, top A, seed and logit bias not sent (I-W32).
+7. **Groups:** the file's group nudge and `new_group_chat_prompt` are kept, not sent; Hearth's group framing is used (I-W31).
+
+## Reconciliation against the original proposal (21 Dec)
+
+Every item of `proposal-st-presets-2026-12.md`, not only the six follow-up requirements:
+
+| Proposal item | Status | Evidence |
+|---|---|---|
+| §1 one to one for the preset's parts, Hearth's additions kept as additions | **Met where recorded**: requests match the reference for every recorded case; Hearth's additions keep their places | `stlayout`, `stnudge`, `stwi`, `sttrigger`, `sttrip` tests; Default preset differential |
+| §2 macros | **Done** (Step 1–3) | `stmacro` differential, 1,253 of 1,271 exact |
+| §2 `injection_position` / `depth` / `order` | **Done** (D-0052) | `stlayout` |
+| §2 `injection_trigger` | **Done** (D-0055) | `sttrigger` |
+| §2 `names_behavior`, `squash_system_messages`, `send_if_empty`, `*_format`, `new_chat_prompt`, `new_example_chat_prompt` | **Done** (D-0052) | `stlayout` |
+| §2 `new_group_chat_prompt`, `group_nudge_prompt` | **Open** (I-W31): kept and exported, not sent; reference group generation not recordable in this harness | — |
+| §2 `continue_nudge_prompt`, `continue_prefill`, `continue_postfix`, `impersonation_prompt` | **Done** (D-0053) | `stnudge` |
+| §2 `assistant_prefill`, `assistant_impersonation` | **Not done** (Claude only; upstream not recorded); named in the preset check | — |
+| §2 `use_sysprompt` | **Not applicable**: a Claude-source setting for whether the main prompt goes in the system field; Hearth's Anthropic wire always uses it (table above). Kept and exported | `sttrip` |
+| §2 sampling, context, streaming, reasoning | **Done** for the common fields; top K, top A, seed, logit bias **open** (I-W32) | `sttrip`; stubbed requests |
+| §3 macro groups (syntax, identity, chat, variables, random, time, environment) | **Done**; extension macros evaluate as upstream without the extension, and are reported | `stmacro` |
+| §4.1 independent implementation (MIT) | **Kept**: behaviour observed, no source copied; reference content not committed | — |
+| §4.2 differential testing against a pinned reference | **Done**, frozen into `bun test` | fixtures `st*.fixtures.json` |
+| §4.2 fixtures: the author's preset | **Partial**: rendering checked on DEUS by inspect; no reference differential (original file not in the sandbox) | I-W28 |
+| §4.2 fixtures: SillyTavern's bundled presets | **Done**: Default (the only bundled chat-completion preset) matches exactly | Step 7 |
+| §4.2 fixtures: popular community presets | **Not done**: none in the sandbox; needs files from the author or approval to download | — |
+| §4.2 fixtures: one per macro | **Done** | `stmacro` |
+| §4.3 phase 1 chat variables per take, swipe and branch | **Done** (`messages.st_vars`) | `stmacro`, `stpreset` |
+| §4.3 phase 2 card overrides (`forbid_overrides`) | **Done** (D-0017) | `presetmain` |
+| §4.3 phase 3 generation types | **Done** except Claude prefill | `stnudge`, `sttrigger` |
+| §4.3 phase 4 World Info positions and depths | **Done**, with activation features kept but not acted on | `stwi` |
+| §4.4 Hearth markers stay as additions; `tracker_keep` off by default for SillyTavern presets | **Done** (`tracker_keep_st`, default all) | D-0049 |
+| §5 limits: extensions, STscript, text completion | **As proposed**: out of scope; text-completion presets not taken on | — |
+| §5 group nudges listed after diffs | **Open** (I-W31) | — |
+| §6 tests: unit, route, differential, regression ("presets without macros byte-identical") | **Done** for Hearth's own presets (unchanged layout, tested). A SillyTavern file without macros now uses the SillyTavern layout, as intended by §1 | full suite |
+
+**Not established, and not claimed:** compatibility with every preset. The recorded cases cover the features above; a preset that combines them differently, uses group chats, Claude prefill or the unsent sampling fields, or relies on activation features Hearth does not act on, may differ. Each such difference would be found the same way: record it in the reference, freeze it, fix it.
+
 ## Remaining phases: author's requirements (20 Dec)
 
-Recorded on approving the macro engine. **1–5 implemented locally and tested (Step 3); 6 implemented locally and tested (Step 4).**
+Recorded on approving the macro engine. **1–5 implemented locally and tested (Step 3); 6 implemented locally and tested (Step 4). Further stages of 21 Dec: Steps 5–7; reconciliation and deviations below them.**
 
 1. **Hearth-exported presets recognised as SillyTavern-compatible** without losing their customisations. Separate what can be recovered from the Hearth file (block text, order, enabled states, roles, sampling) from what needs the original SillyTavern file (injection position and depth, prompt-level `forbid_overrides`, preset-level fields such as `new_chat_prompt`, `names_behavior`, squash and format strings), and say which is which in the interface.
 2. **"Continue in a new chat" keeps the macro variables** of the story it continues.

@@ -76,7 +76,7 @@ export function renderBlocks<B extends StBlock>(
 }
 
 /** Which SillyTavern generation type a Hearth mode is, for `{{lastGenerationType}}`. */
-const GENERATION: Record<string, string> = { reply: "normal", swipe: "swipe", continue: "continue", impersonate: "impersonate", silent: "normal" };
+export const GENERATION: Record<string, string> = { reply: "normal", swipe: "swipe", continue: "continue", impersonate: "impersonate", silent: "normal" };
 
 /**
  * The context macros' values from Hearth's own data. Character fields are given as written (SillyTavern substitutes

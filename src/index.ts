@@ -85,8 +85,8 @@ import {
   PRESET_FIELDS, DEFAULT_BLOCKS, HEARTH_MARKERS, fromHearth, fromSillyTavern, isHearthPreset, keptOnly, normaliseBlocks, stKind, stCheck,
   toSillyTavernPreset, type PresetData, type PromptBlock,
 } from "./presets";
-import { needsEngine, renderBlocks, renderCard, cardNeedsEngine, type CardFields, baseVars, withTake, stValues } from "./stpreset";
-import { exampleMessages, injectAtDepth, injectionsOf, layoutSettings, squash, withNames, wiFormatted, type StMessage, type StRole } from "./stlayout";
+import { needsEngine, renderBlocks, renderCard, cardNeedsEngine, type CardFields, baseVars, withTake, stValues, GENERATION } from "./stpreset";
+import { triggersOf, exampleMessages, injectAtDepth, injectionsOf, layoutSettings, squash, withNames, wiFormatted, type StMessage, type StRole } from "./stlayout";
 import { evaluate as evaluateMacros, usesMacros, type Vars, type Warning as StWarning } from "./stmacro";
 import { TABLE_PRESET, tablePresetOn } from "./tablepreset";
 import { WRITE_SYSTEM, looksWritten, parseWritten, writePrompt } from "./campaignwrite";
@@ -3970,7 +3970,10 @@ function assembleWith(
   );
   // Each one missing goes where the default order puts it among what the preset kept — after the nearest block that
   // comes before it, else before the nearest that comes after — not all of them in front of everything (I-D14).
-  const on = listed.filter((b) => b.enabled);
+  // A SillyTavern prompt limited to some generation types (`injection_trigger`) is left out of the others (D-0055).
+  const triggers = tablePresetOn(getSettings()) ? new Map<string, string[]>() : triggersOf(readActivePreset()?.st);
+  const genType = GENERATION[mode] ?? "normal";
+  const on = listed.filter((b) => b.enabled && !(triggers.get(b.id) && !triggers.get(b.id)!.includes(genType)));
   const order = DEFAULT_BLOCKS.map((b) => b.marker);
   for (const f of forced) {
     const at = order.indexOf(f.marker);

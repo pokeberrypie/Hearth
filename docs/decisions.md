@@ -510,3 +510,10 @@ The bar asks about one development at a time (`invitationOf`): due, not let in, 
 - Activation features Hearth does not have are kept and named at import (`stUnhonoured`), not imitated.
 
 **Deviations, recorded.** Scan depth is Hearth's own setting (upstream's is a global World Info setting, default 2); upstream's budget semantics and recursion limits are not matched; the features listed by `stUnhonoured` are not acted on.
+
+### D-0055 · Generation-type triggers honoured; group nudge kept, not imitated · Implementation (author, 21 Dec; I-W28, I-W31)
+**Decision.**
+- `injection_trigger` limits a prompt to its generation types, in the list and in the chat, as recorded (probe `s_trigger`); the prompt is left out before rendering, so its macros do not run for other types.
+- The group nudge is **kept, not sent** until upstream's placement is recorded (I-W31). Honouring it is compatible with Hearth's speaker selection (the speaker is chosen first; the nudge names them), so the obstacle is evidence, not design. Nothing in the file is discarded.
+- Provider transformations are accepted where a wire cannot carry the request (st-compat, *Provider transformations*). They apply at the wire only; `/inspect` shows the request before them.
+- Evaluating card fields and formats once per canonical take is an accepted compatibility deviation.
