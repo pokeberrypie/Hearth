@@ -383,7 +383,7 @@ export function placeSt(active: Activated[]) {
 export function stUnhonoured(entries: LoreEntry[]): string[] {
   const uses: [string, (s: Record<string, any>) => boolean][] = [
     ["inclusion groups", (s) => typeof s.group === "string" && s.group.trim() !== ""],
-    ["timed effects (sticky, cooldown, delay)", (s) => [s.sticky, s.cooldown, s.delay].some((v) => Number(v) > 0)],
+    ["timed effects: sticky, cooldown or delay", (s) => [s.sticky, s.cooldown, s.delay].some((v) => Number(v) > 0)],
     ["character or tag filters", (s) => !!s.characterFilter && ((s.characterFilter.names?.length ?? 0) + (s.characterFilter.tags?.length ?? 0)) > 0],
     ["matching against the card or persona", (s) => ["matchPersonaDescription", "matchCharacterDescription", "matchCharacterPersonality",
       "matchCharacterDepthPrompt", "matchScenario", "matchCreatorNotes"].some((k) => s[k] === true)],

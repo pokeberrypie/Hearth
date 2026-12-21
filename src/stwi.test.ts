@@ -137,7 +137,7 @@ describe("what Hearth keeps but does not do is said at import", () => {
     const book = BOOK("base");
     (book.entries as any)[0].group = "weather"; (book.entries as any)[1].group = "weather"; (book.entries as any)[2].sticky = 3;
     const r = (await (await ask("/api/lorebooks", json({ name: "g", entries: book }))).json()) as any;
-    expect(r.unhonoured).toEqual(["inclusion groups (2 entries)", "timed effects (sticky, cooldown, delay) (1 entry)"]);
+    expect(r.unhonoured).toEqual(["inclusion groups (2 entries)", "timed effects: sticky, cooldown or delay (1 entry)"]);
     const plain = (await (await ask("/api/lorebooks", json({ name: "p", entries: BOOK("base") }))).json()) as any;
     expect(plain.unhonoured).toEqual([]);
   });
