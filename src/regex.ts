@@ -168,13 +168,32 @@ export function toSillyTavern(s: RegexScript): Record<string, unknown> {
 }
 
 /** What `{{char}}` and `{{user}}` stand for, wherever a script runs. */
-export type Names = { char?: string; user?: string };
+export type Names = {
+  char?: string; user?: string;
+  /**
+   * SillyTavern's macro engine, where it is in use for the chat: the find pattern of a script that asks for it, and
+   * every replacement, go through it as upstream's do (D-0057). Without it only {{char}} and {{user}} are filled.
+   */
+  macro?: (text: string) => string;
+};
+
+/** Whether a script's find or replacement needs the macro engine, beyond {{char}}, {{user}} and {{match}}. */
+export function scriptUsesMacros(s: Pick<RegexScript, "find" | "replace" | "substitute">): boolean {
+  const beyond = (t: string) => /\{\{(?!\s*(?:char|user|match)\s*\}\})/i.test(t);
+  return (!!s.substitute && beyond(s.find)) || beyond(s.replace);
+}
 
 const escapeRe = (v: string) => v.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
 
 /** The find pattern with names filled in, as SillyTavern's substituteRegex asks. */
 export function findWith(s: Pick<RegexScript, "find" | "substitute">, names: Names = {}): string {
   if (!s.substitute) return s.find;
+  if (names.macro) {
+    // Raw: the pattern as evaluated. Escaped: each macro's value made literal, the pattern around it kept.
+    return s.substitute === SUBSTITUTE.escaped
+      ? s.find.replace(/\{\{(?:(?!\{\{|\}\})[\s\S])*\}\}/g, (m) => escapeRe(names.macro!(m)))
+      : names.macro(s.find);
+  }
   const fill = (v: string | undefined) => (s.substitute === SUBSTITUTE.escaped ? escapeRe(v ?? "") : v ?? "");
   return s.find
     .replace(/\{\{char\}\}/gi, fill(names.char))
@@ -241,7 +260,7 @@ export function runScript(text: string, s: RegexScript, names: Names = {}): stri
     return text.replace(re, (...args) => {
       const groups = args.slice(0, -2).map((g) => (typeof g === "string" ? clean(g) : ""));
       const whole = groups[0] ?? "";
-      return s.replace
+      const out = s.replace
         .replace(/\{\{match\}\}/gi, whole)
         // SillyTavern fills names into the replacement whatever substituteRegex says.
         .replace(/\{\{char\}\}/gi, () => names.char ?? "{{char}}")
@@ -250,6 +269,8 @@ export function runScript(text: string, s: RegexScript, names: Names = {}): stri
         // because the group text has had `trim` applied and the platform would
         // otherwise substitute the untrimmed original.
         .replace(/\$(\d)/g, (_, d) => groups[Number(d)] ?? "");
+      // Then the rest of its macros, as upstream evaluates a replacement once the match is in it.
+      return names.macro ? names.macro(out) : out;
     });
   } catch {
     // A pathological pattern is a bug in the script, not a reason to lose the

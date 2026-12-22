@@ -124,6 +124,10 @@ Hearth evaluates each once per canonical take, the same principle as the per-tak
 - **Round trips** (`src/sttrip.test.ts`): a file with every preset-level setting and sampling field set exports as itself (prompts with placement, triggers and override locks; order; settings); re-importing the export, Hearth's own format, and a Hearth copy given its original file back each send exactly the original's request, generation parameters included.
 - **Generation parameters sent** (code + stubbed requests): temperature, top P, response length, frequency and presence penalties, min P, repetition penalty, streaming, reasoning effort. **Kept and exported but not sent:** top K, top A, seed, logit bias (I-W32).
 
+## Step 8 · Regex scripts and the macro engine (22 Dec) — implemented, tested (D-0057, I-W34)
+
+Found on the author's phone with DEUS V5: the tripwire display script fired on every reply. Prompt- and display-side scripts now go through the engine as upstream's do; differential against probe `s_regex`. Deviations (run count, display-side variables) in D-0057.
+
 ## Provider transformations (accepted, 21 Dec)
 
 Where an API cannot carry SillyTavern's request as it is, Hearth reshapes it at the wire (`providers.ts`), and only there; what `/inspect` shows is the request before reshaping.

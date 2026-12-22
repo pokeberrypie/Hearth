@@ -525,3 +525,10 @@ The bar asks about one development at a time (`invitationOf`): due, not let in, 
 - **Aims and private takes inform; they do not demand.** The lines now allow waiting, watching, reconsidering, concealment and ordinary life; an aim held twice in other words is told once.
 - **Introduction is separate from activity.** Only an act or word aimed at the player's character becomes a scene. What lands on the people with them still comes whatever the news dial (`touches`), as word. Ripple LANDS lines are unchanged: that trace exists to say how something is felt in her scene.
 **Rejected here.** Cooldowns, a per-day cap on news, a pacing setting.
+
+### D-0057 · Regex scripts run through the macro engine · Implementation (author, 22 Dec; I-W34)
+**Decision.** Where the macro engine is in use for a chat, regex scripts are evaluated as upstream evaluates them (probe `s_regex`, `src/stregex.test.ts`):
+- Prompt side: a find with `substituteRegex` 1 is evaluated raw, 2 with each macro's value escaped; every replacement is evaluated after `{{match}}` and `$n`; scripts run on the chat's variables before the preset's prompts, so a script's `setvar` is read by them in the same request and stored with the take; a variable a prompt sets reaches scripts on the next request.
+- Display side: the server evaluates macro-using display scripts for the chat (`GET /chats/:id/spells`) on copies of its variables; the page uses those. Drawing never changes variables.
+**Deviations, recorded.** Upstream runs prompt-side scripts more than once per generation (an `{{incvar}}` in one advanced 1→4→5→7 over two replies); Hearth runs them once. Upstream's display scripts can set variables while drawing; Hearth's cannot (no DEUS V5 display script does). `{{random}}` in a display replacement is drawn once per refresh, not per message.
+**Why.** DEUS V5's 44 macro-gated scripts were silently inert, prompt-side `{{setvar}}` text could reach the model raw, and its "macro engine off" tripwire matched every reply (author's phone, build 209).

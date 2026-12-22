@@ -1,0 +1,80 @@
+{
+ "reference": "SillyTavern 1.20.1 (591f1eb), probe s_regex, 22 Dec: regex scripts with the macro engine (find raw/escaped/none, replacement macros, setvar before the preset prompts, display tripwire)",
+ "requests": [
+  [
+   {
+    "role": "system",
+    "content": "MAIN seen=[yes] dot=[yes] "
+   },
+   {
+    "role": "system",
+    "content": "DESC"
+   },
+   {
+    "role": "system",
+    "content": "[Start a new Chat]"
+   },
+   {
+    "role": "assistant",
+    "content": "GREET User g=1"
+   },
+   {
+    "role": "user",
+    "content": "user [A] [B on User $&] [E ] [C] axb"
+   },
+   {
+    "role": "system",
+    "content": "JB seen=[yes]"
+   }
+  ],
+  [
+   {
+    "role": "system",
+    "content": "MAIN seen=[yes] dot=[yes] "
+   },
+   {
+    "role": "system",
+    "content": "DESC"
+   },
+   {
+    "role": "system",
+    "content": "[Start a new Chat]"
+   },
+   {
+    "role": "assistant",
+    "content": "GREET User g=1"
+   },
+   {
+    "role": "user",
+    "content": "user [A] [B on User $&] [E E1] [C] axb"
+   },
+   {
+    "role": "assistant",
+    "content": "REPLY"
+   },
+   {
+    "role": "user",
+    "content": "user second [B on User $&]"
+   },
+   {
+    "role": "system",
+    "content": "JB seen=[yes]"
+   }
+  ]
+ ],
+ "shown": [
+  "<p>GREET User g=1</p>",
+  "<p>user TOKA TOKB TOKE a.b axb</p>",
+  "<p>SHOWN-on</p>",
+  "<p>user second TOKB</p>",
+  "<p>SHOWN-on</p>"
+ ],
+ "vars": {
+  "g": "1",
+  "flag": "on",
+  "pat": "a.b",
+  "seen": "yes",
+  "early": "E1",
+  "shown": "1"
+ }
+}

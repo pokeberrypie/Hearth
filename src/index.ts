@@ -95,6 +95,7 @@ import { CAMPAIGNS, campaignById, campaignForPrompt, dreamCampaign, normaliseCam
 import {
   PLACEMENT, RUNS_HERE, applies, applyScripts, applyForSystem, compileError, matchesOf, normaliseScript, runScript,
   toSillyTavern as scriptToSillyTavern, type RegexScript, type BackgroundSystem,
+  scriptUsesMacros, findWith,
 } from "./regex";
 
 const DATA = process.env.DATA_DIR ?? "./data";
@@ -3815,6 +3816,8 @@ function assembleWith(
   // order, on the variables the take before this one left, whenever the preset or the card uses the engine. What they
   // set is where the preset's prompts start from below; nothing is stored here.
   let groupScenario: string = chat.is_group && chat.scenario?.trim() ? chat.scenario : "";
+  const scripts = liveScripts().filter((r) => r.active);
+  const scriptsNeedEngine = scripts.some((r) => r.enabled && r.prompt && scriptUsesMacros(r));
   let cardSt: ReturnType<typeof renderCard> | null = null;
   const lastAt = history.filter((h) => h.id).at(-1)?.created_at;
   {
@@ -3823,7 +3826,7 @@ function assembleWith(
       personality: char.personality, persona: me.description, scenario: groupScenario || char.scenario,
       post_history: char.post_history, creator_notes: (char as any).creator_notes,
     };
-    if (needsEngine(allBlocks().filter((b) => b.enabled)) || cardNeedsEngine(fields)) {
+    if (needsEngine(allBlocks().filter((b) => b.enabled)) || cardNeedsEngine(fields) || scriptsNeedEngine) {
       let globals: Vars = {};
       try { globals = JSON.parse(getSettings().st_globals || "{}") ?? {}; } catch {}
       cardSt = renderCard(fields, { locals: baseVars(history), globals }, stValues(char, me, history, s, mode),
@@ -3835,6 +3838,32 @@ function assembleWith(
         ...(groupScenario ? {} : { scenario: f.scenario ?? char.scenario }) } as typeof char;
       if (groupScenario) groupScenario = f.scenario ?? groupScenario;
       me = { ...me, description: f.persona ?? me.description };
+    }
+  }
+  /*
+   * Prompt-side regex scripts, applied per message with its depth from the end
+   * of the transcript — the newest is 0. A preset's "remove older <status> from
+   * context" scripts stop every state block the scene has ever produced from
+   * being resent on every turn. Display-side scripts are the browser's business;
+   * this never touches the stored rows.
+   *
+   * Where the macro engine is in use, a script's find (when it asks) and its
+   * replacement are evaluated on the chat's variables, before the preset's own
+   * prompts, as upstream runs them (D-0057, probe s_regex): what a script sets —
+   * DEUS's "Reset last-turn checks" — is what the preset's Warning System reads.
+   */
+  {
+    const names = {
+      char: char.name, user: me.name,
+      ...(cardSt ? { macro: (t: string) => evaluateMacros(t, { locals: cardSt!.locals, globals: cardSt!.globals,
+        values: stValues(char, me, history, s, mode), pickKey: `${chat.id}:regex`, lastMessageAt: lastAt ? new Date(lastAt) : null }).text } : {}),
+    };
+    if (scripts.some((r) => r.enabled && r.prompt)) {
+      const last = history.length - 1;
+      history = history.map((h, i) => ({
+        ...h,
+        content: applyScripts(h.content, scripts, "prompt", h.role === "user" ? PLACEMENT.userInput : PLACEMENT.aiOutput, last - i, names),
+      }));
     }
   }
   const parts = buildParts(char, me.name, me.description);
@@ -4124,22 +4153,6 @@ function assembleWith(
    * every turn. Display-side scripts are the browser's business; the model
    * never sees them, and this never touches the stored rows.
    */
-  const scripts = liveScripts().filter((r) => r.active);
-  const names = { char: char.name, user: me.name };
-  if (scripts.some((r) => r.enabled && r.prompt)) {
-    const last = history.length - 1;
-    history = history.map((h, i) => ({
-      ...h,
-      content: applyScripts(
-        h.content,
-        scripts,
-        "prompt",
-        h.role === "user" ? PLACEMENT.userInput : PLACEMENT.aiOutput,
-        last - i,
-        names,
-      ),
-    }));
-  }
 
   /*
    * Everybody at this table, named, whichever mode it is being played in.
@@ -11553,6 +11566,34 @@ api.post("/extensions/delete", async (c) => {
 });
 
 api.get("/regex", (c) => c.json(liveScripts()));
+
+/**
+ * The display scripts that need the macro engine, evaluated for this chat (D-0057). The page cannot run the engine,
+ * so it is handed each such script's find and replacement as they stand on the chat's variables now, and uses them in
+ * place of the stored ones. Evaluated on copies: drawing a message changes nothing (no DEUS display script sets a
+ * variable). Asked for when a chat opens and after each reply.
+ */
+api.get("/chats/:id/spells", (c) => {
+  const chat = db.query("SELECT * FROM chats WHERE id = ?").get(c.req.param("id")) as any;
+  if (!chat) return c.json({});
+  const scripts = liveScripts().filter((r) => r.active && r.enabled && r.display && scriptUsesMacros(r));
+  if (!scripts.length) return c.json({});
+  const char = (membersOf(chat).find((m: any) => m.id === chat.character_id) ?? membersOf(chat)[0]) as any;
+  const me = whoAmI(chat.persona_id);
+  if (!engineOn(char, me.description)) return c.json({});
+  const history = db.query("SELECT id, role, content, swipe_index, st_vars, created_at FROM messages WHERE chat_id = ? ORDER BY created_at, rowid")
+    .all(chat.id) as any[];
+  let globals: Vars = {};
+  try { globals = JSON.parse(getSettings().st_globals || "{}") ?? {}; } catch {}
+  const locals = baseVars(history);
+  const lastAt = history.at(-1)?.created_at;
+  const values = stValues(char ?? { name: "" }, me, history, withPreset(getSettings()), "reply");
+  const macro = (t: string) => evaluateMacros(t, { locals: structuredClone(locals), globals: structuredClone(globals), values,
+    pickKey: `${chat.id}:spell`, lastMessageAt: lastAt ? new Date(lastAt) : null }).text;
+  const out: Record<string, { find: string; replace: string }> = {};
+  for (const r of scripts) out[r.id] = { find: findWith(r, { char: char?.name, user: me.name, macro }), replace: macro(r.replace) };
+  return c.json(out);
+});
 
 /** Which preset, if any, a request wants a script bound to; checked, so a typo cannot orphan one. */
 function presetFor(v: unknown): { ok: true; id: string | null } | { ok: false } {

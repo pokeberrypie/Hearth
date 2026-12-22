@@ -612,10 +612,24 @@ function prose(text) {
  * That is what sanitise() below is for.
  */
 let regexScripts = [];
+/**
+ * Display scripts that need SillyTavern's macro engine, as the server evaluated them for the open chat (D-0057):
+ * id → { find, replace }. Without these, DEUS's tripwire ("Macro engine off") matched every reply.
+ */
+let spellMacros = {};
+async function refreshSpellMacros() {
+  const id = S.chatId;
+  if (!id || !regexScripts.length) { spellMacros = {}; return; }
+  try {
+    const got = await api(`/chats/${id}/spells`);
+    if (S.chatId === id) spellMacros = got && typeof got === "object" && !got.error ? got : {};
+  } catch { spellMacros = {}; }
+}
 
 async function refreshRegex() {
   const list = await api("/regex");
   regexScripts = Array.isArray(list) ? list : [];
+  await refreshSpellMacros();
   renderRegexList();
   // The preset cards count their spells.
   if (typeof renderPresetList === "function" && presetsCache.length) renderPresetList();
@@ -655,14 +669,15 @@ function applyDisplayScripts(text, placement, depth) {
   const names = { char: S.charName, user: S.personaName };
   for (const s of regexScripts) {
     if (!scriptApplies(s, placement, depth)) continue;
-    const re = compileScript(scriptFind(s, names));
+    const ev = spellMacros[s.id];
+    const re = compileScript(ev ? ev.find : scriptFind(s, names));
     if (!re) continue;
     const trim = Array.isArray(s.trim) ? s.trim : [];
     try {
       out = out.replace(re, (...args) => {
         const groups = args.slice(0, -2).map((g) =>
           typeof g === "string" ? trim.reduce((acc, t) => acc.split(t).join(""), g) : "");
-        return String(s.replace ?? "")
+        return String(ev ? ev.replace : s.replace ?? "")
           .replace(/\{\{match\}\}/gi, groups[0] ?? "")
           .replace(/\{\{char\}\}/gi, () => names.char ?? "{{char}}")
           .replace(/\{\{user\}\}/gi, () => names.user ?? "{{user}}")
@@ -1410,6 +1425,7 @@ async function openChat(id) {
   }
   const { chat, messages, members } = got;
   S.chatId = id;
+  await refreshSpellMacros();
   renderTogether?.();
   S.charName = chat.character_name;
   S.charAvatar = chat.avatar || "";
@@ -3896,6 +3912,8 @@ async function run(mode, content = "", forcedGuide = "") {
           if (typeof evt.text === "string" && evt.impersonated === undefined) {
             existingText = "";
             text = evt.text;
+            // The reply may have moved the chat's variables, which a macro-using display script reads (D-0057).
+            if (Object.keys(spellMacros).length) await refreshSpellMacros();
             paint();
             if (document.body.dataset.mode === "tabletop") {
               refreshWorld();
