@@ -268,7 +268,7 @@ export function runScript(text: string, s: RegexScript, names: Names = {}): stri
         // $1..$9 are resolved here rather than handed back to String.replace,
         // because the group text has had `trim` applied and the platform would
         // otherwise substitute the untrimmed original.
-        .replace(/\$(\d)/g, (_, d) => groups[Number(d)] ?? "");
+        .replace(/\$(\d+)/g, (_, d) => groups[Number(d)] ?? "");
       // Then the rest of its macros, as upstream evaluates a replacement once the match is in it.
       return names.macro ? names.macro(out) : out;
     });

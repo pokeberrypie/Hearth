@@ -613,17 +613,31 @@ function prose(text) {
  */
 let regexScripts = [];
 /**
- * Display scripts that need SillyTavern's macro engine, as the server evaluated them for the open chat (D-0057):
- * id → { find, replace }. Without these, DEUS's tripwire ("Macro engine off") matched every reply.
+ * Display scripts that need SillyTavern's macro engine, and the open chat's variables for it (D-0057). The page runs
+ * the engine itself (public/stmacro.js): a replacement's macros are evaluated after its match is in it, as upstream
+ * does — DEUS's format check builds `{{#if .scratchpad$17}}` from the match. Evaluated on copies: drawing changes
+ * nothing. Without these, DEUS's tripwire ("Macro engine off") matched every reply.
  */
-let spellMacros = {};
+let spellEnv = null;
 async function refreshSpellMacros() {
   const id = S.chatId;
-  if (!id || !regexScripts.length) { spellMacros = {}; return; }
+  if (!id || !regexScripts.length || typeof STMacro === "undefined") { spellEnv = null; return; }
   try {
     const got = await api(`/chats/${id}/spells`);
-    if (S.chatId === id) spellMacros = got && typeof got === "object" && !got.error ? got : {};
-  } catch { spellMacros = {}; }
+    if (S.chatId === id) spellEnv = got && Array.isArray(got.ids) && got.ids.length ? { ...got, ids: new Set(got.ids) } : null;
+  } catch { spellEnv = null; }
+}
+function spellMacro(text) {
+  const e = spellEnv;
+  return STMacro.evaluate(text, { locals: structuredClone(e.locals), globals: structuredClone(e.globals), values: e.values,
+    pickKey: e.pickKey, lastMessageAt: e.lastMessageAt ? new Date(e.lastMessageAt) : null }).text;
+}
+/** Mirrors findWith() in src/regex.ts with the engine: raw, or each macro's value escaped. */
+function spellFind(s) {
+  if (!s.substitute) return s.find;
+  return s.substitute === 2
+    ? String(s.find).replace(/\{\{(?:(?!\{\{|\}\})[\s\S])*\}\}/g, (m) => spellMacro(m).replace(/[.*+?^${}()|[\]\\/]/g, "\\$&"))
+    : spellMacro(s.find);
 }
 
 async function refreshRegex() {
@@ -669,19 +683,21 @@ function applyDisplayScripts(text, placement, depth) {
   const names = { char: S.charName, user: S.personaName };
   for (const s of regexScripts) {
     if (!scriptApplies(s, placement, depth)) continue;
-    const ev = spellMacros[s.id];
-    const re = compileScript(ev ? ev.find : scriptFind(s, names));
+    const ev = !!spellEnv && spellEnv.ids.has(s.id);
+    const re = compileScript(ev ? spellFind(s) : scriptFind(s, names));
     if (!re) continue;
     const trim = Array.isArray(s.trim) ? s.trim : [];
     try {
       out = out.replace(re, (...args) => {
         const groups = args.slice(0, -2).map((g) =>
           typeof g === "string" ? trim.reduce((acc, t) => acc.split(t).join(""), g) : "");
-        return String(ev ? ev.replace : s.replace ?? "")
+        const filled = String(s.replace ?? "")
           .replace(/\{\{match\}\}/gi, groups[0] ?? "")
           .replace(/\{\{char\}\}/gi, () => names.char ?? "{{char}}")
           .replace(/\{\{user\}\}/gi, () => names.user ?? "{{user}}")
-          .replace(/\$(\d)/g, (_, d) => groups[Number(d)] ?? "");
+          .replace(/\$(\d+)/g, (_, d) => groups[Number(d)] ?? "");
+        // Then the rest of its macros, once the match is in it.
+        return ev ? spellMacro(filled) : filled;
       });
     } catch {
       // A pathological pattern is the script's bug, not a reason to lose the
@@ -829,10 +845,15 @@ function withoutSheets(text) {
 }
 
 function renderBody(text, placement, depth) {
-  const raw = showTrackers ? String(text ?? "") : withoutSheets(String(text ?? ""));
+  const full = String(text ?? "");
+  const raw = showTrackers ? full : withoutSheets(full);
   if (!regexScripts.length) return prose(raw);
-  const scripted = applyDisplayScripts(raw, placement, depth);
-  return scripted === raw ? prose(raw) : sanitise(scripted);
+  // A preset's display scripts see the reply whole (I-W35): DEUS draws its own <tracker> and <status> cards and checks
+  // that the reply has them. Hidden before they ran, its format check called them missing on every reply. A sheet no
+  // script drew is still hidden while "Show tracker sheets" is off.
+  const scripted = applyDisplayScripts(full, placement, depth);
+  if (scripted === full) return prose(raw);
+  return sanitise(showTrackers ? scripted : withoutSheets(scripted));
 }
 
 // ---- thread -------------------------------------------------------------
@@ -3913,7 +3934,7 @@ async function run(mode, content = "", forcedGuide = "") {
             existingText = "";
             text = evt.text;
             // The reply may have moved the chat's variables, which a macro-using display script reads (D-0057).
-            if (Object.keys(spellMacros).length) await refreshSpellMacros();
+            if (spellEnv) await refreshSpellMacros();
             paint();
             if (document.body.dataset.mode === "tabletop") {
               refreshWorld();

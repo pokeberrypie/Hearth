@@ -14,6 +14,7 @@ import { db, setSettings, wipe } from "./test-support";
 import { withTake } from "./stpreset";
 import { applyScripts, compile, normaliseScript, scriptUsesMacros } from "./regex";
 import FIXTURES from "./stregex.fixtures.json";
+import { evaluate as evaluateMacros } from "./stmacro";
 
 const { app } = await import("./index");
 const HOME = { incoming: { socket: { remoteAddress: "127.0.0.1" } } };
@@ -86,14 +87,22 @@ describe("regex scripts through the macro engine, as the reference ran them", ()
     expect((db.query("SELECT content FROM messages WHERE id = 'm1'").get() as any).content).toBe("user TOKA TOKB TOKE a.b axb");
   });
 
-  test("the page is handed the display scripts as evaluated: the tripwire matches nothing, the flagged one draws", async () => {
-    const got = await (await ask("/api/chats/t1/spells")).json() as Record<string, { find: string; replace: string }>;
-    const byName = (n: string) => { const r = db.query("SELECT id FROM regex_scripts WHERE script LIKE ?").get(`%"${n}"%`) as any; return got[r.id]; };
-    const warn = byName("dwarn"), flag = byName("dflag");
-    expect(warn.find).toBe("/$(?!)/");
-    expect("REPLY".replace(compile(warn.find)!, "<b>WARN</b>")).toBe("REPLY");
+  test("the page is handed what it needs to run display scripts: the tripwire matches nothing, the flagged one draws", async () => {
+    const got = await (await ask("/api/chats/t1/spells")).json() as any;
+    const idOf = (n: string) => (db.query("SELECT id FROM regex_scripts WHERE script LIKE ?").get(`%"${n}"%`) as any).id;
+    expect(got.ids.sort()).toEqual([idOf("dwarn"), idOf("dflag")].sort());
+    expect(got.locals).toMatchObject({ flag: "on" });
+    // The page's own run (public/app.js applyDisplayScripts), with the same engine it loads (public/stmacro.js).
+    const macro = (t: string) => evaluateMacros(t, { locals: structuredClone(got.locals), globals: structuredClone(got.globals), values: got.values }).text;
+    const draw = (find: string, replace: string, text: string) =>
+      text.replace(compile(macro(find))!, (...a) => macro(replace.replace(/\$(\d+)/g, (_, d) => (typeof a[Number(d)] === "string" ? a[Number(d)] : ""))));
+    expect(draw("/$(?!{{#if .TRIP}}{{/if}})/", "<b>WARN</b>", "REPLY")).toBe("REPLY");
     // As the reference drew the reply: "SHOWN-on".
-    expect("REPLY".replace(compile(flag.find)!, flag.replace)).toBe(FIXTURES.shown[2].replace(/<\/?p>/g, ""));
+    expect(draw("/{{#if .flag}}REPLY{{else}}(?!){{/if}}/", "SHOWN-{{getvar::flag}}", "REPLY")).toBe(FIXTURES.shown[2].replace(/<\/?p>/g, ""));
+    // A replacement's macros read the match: DEUS's format check builds "{{#if .scratchpad$17}}" (I-W34). A group that
+    // took part makes the name unknown, so nothing is drawn; one that did not leaves the switch itself.
+    expect(draw("/^(?:(a)|b)/", "{{#if .flag$1}}MISSED{{/if}}", "a")).toBe("");
+    expect(draw("/^(?:(a)|b)/", "{{#if .flag$1}}MISSED{{/if}}", "b")).toBe("MISSED");
   });
 
   test("without the engine, a script keeps only {{char}} and {{user}}, as before", () => {

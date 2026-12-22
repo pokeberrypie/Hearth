@@ -95,7 +95,7 @@ import { CAMPAIGNS, campaignById, campaignForPrompt, dreamCampaign, normaliseCam
 import {
   PLACEMENT, RUNS_HERE, applies, applyScripts, applyForSystem, compileError, matchesOf, normaliseScript, runScript,
   toSillyTavern as scriptToSillyTavern, type RegexScript, type BackgroundSystem,
-  scriptUsesMacros, findWith,
+  scriptUsesMacros,
 } from "./regex";
 
 const DATA = process.env.DATA_DIR ?? "./data";
@@ -11568,31 +11568,27 @@ api.post("/extensions/delete", async (c) => {
 api.get("/regex", (c) => c.json(liveScripts()));
 
 /**
- * The display scripts that need the macro engine, evaluated for this chat (D-0057). The page cannot run the engine,
- * so it is handed each such script's find and replacement as they stand on the chat's variables now, and uses them in
- * place of the stored ones. Evaluated on copies: drawing a message changes nothing (no DEUS display script sets a
- * variable). Asked for when a chat opens and after each reply.
+ * What the page needs to run macro-using display scripts for this chat (D-0057): their ids, and the chat's variables
+ * and context values as they stand now. The page runs the engine itself (public/stmacro.js), because a replacement's
+ * macros are evaluated after its match is in it — DEUS builds `{{#if .scratchpad$17}}` from the match. Asked for when a
+ * chat opens, when the scripts change, and after each reply.
  */
 api.get("/chats/:id/spells", (c) => {
   const chat = db.query("SELECT * FROM chats WHERE id = ?").get(c.req.param("id")) as any;
-  if (!chat) return c.json({});
-  const scripts = liveScripts().filter((r) => r.active && r.enabled && r.display && scriptUsesMacros(r));
-  if (!scripts.length) return c.json({});
+  const none = { ids: [] as string[] };
+  if (!chat) return c.json(none);
+  const ids = liveScripts().filter((r) => r.active && r.enabled && r.display && scriptUsesMacros(r)).map((r) => r.id);
+  if (!ids.length) return c.json(none);
   const char = (membersOf(chat).find((m: any) => m.id === chat.character_id) ?? membersOf(chat)[0]) as any;
   const me = whoAmI(chat.persona_id);
-  if (!engineOn(char, me.description)) return c.json({});
+  if (!engineOn(char, me.description)) return c.json(none);
   const history = db.query("SELECT id, role, content, swipe_index, st_vars, created_at FROM messages WHERE chat_id = ? ORDER BY created_at, rowid")
     .all(chat.id) as any[];
   let globals: Vars = {};
   try { globals = JSON.parse(getSettings().st_globals || "{}") ?? {}; } catch {}
-  const locals = baseVars(history);
-  const lastAt = history.at(-1)?.created_at;
-  const values = stValues(char ?? { name: "" }, me, history, withPreset(getSettings()), "reply");
-  const macro = (t: string) => evaluateMacros(t, { locals: structuredClone(locals), globals: structuredClone(globals), values,
-    pickKey: `${chat.id}:spell`, lastMessageAt: lastAt ? new Date(lastAt) : null }).text;
-  const out: Record<string, { find: string; replace: string }> = {};
-  for (const r of scripts) out[r.id] = { find: findWith(r, { char: char?.name, user: me.name, macro }), replace: macro(r.replace) };
-  return c.json(out);
+  const raw = stValues(char ?? { name: "" }, me, history, withPreset(getSettings()), "reply");
+  const values = Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, typeof v === "function" ? v() : v]));
+  return c.json({ ids, locals: baseVars(history), globals, values, pickKey: `${chat.id}:spell`, lastMessageAt: history.at(-1)?.created_at ?? null });
 });
 
 /** Which preset, if any, a request wants a script bound to; checked, so a typo cannot orphan one. */

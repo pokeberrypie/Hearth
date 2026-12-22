@@ -109,8 +109,11 @@ describe("what still wins", () => {
    * falls through to this when they changed nothing.
    */
   test("a display script the reader imported themselves", () => {
-    const fn = APP.slice(APP.indexOf("function renderBody("), APP.indexOf("function renderBody(") + 400);
+    const fn = APP.slice(APP.indexOf("function renderBody("), APP.indexOf("function renderBody(") + 900);
     expect(fn).toContain("if (!regexScripts.length) return prose(raw)");
-    expect(fn).toContain("scripted === raw ? prose(raw) : sanitise(scripted)");
+    // The scripts see the whole reply (I-W35); unchanged, it falls through to prose with the sheets hidden as before.
+    expect(fn).toContain("const scripted = applyDisplayScripts(full, placement, depth)");
+    expect(fn).toContain("if (scripted === full) return prose(raw)");
+    expect(fn).toContain("sanitise(showTrackers ? scripted : withoutSheets(scripted))");
   });
 });
